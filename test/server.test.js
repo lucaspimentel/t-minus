@@ -1087,6 +1087,33 @@ test('auto-route timed from now (now=1): first catchable rows, ranked by arrival
   } finally { await s.close(); }
 });
 
+test('public answers stop calling the MBTA past their budget (publicBudget 0)', async () => {
+  const s = await setup();
+  try {
+    s.world.network = smallNetwork();
+    const pub = await s.serve({ publicBudget: 0 });
+    await pub.call('GET', '/api/plan?from=25996&to=place-state'); // builds the network
+    const { id } = await (await s.call('POST', '/api/shares', shareBody())).json();
+    s.world.calls = [];
+    assert.equal((await (await pub.call('GET', `/api/shares/${id}`)).json()).status, 'live');
+    const body = { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null };
+    const near = await pub.call('GET', '/api/nearby?lat=42.4385&lon=-71.0711');
+    assert.deepEqual([near.status, await near.json()], [503, { error: 'Busy' }]);
+    assert.equal((await pub.call('POST', '/api/widget', body)).status, 503);
+    const plan = await pub.call('GET', '/api/plan?from=25996&to=place-state&now=1');
+    const p = await plan.json();
+    assert.deepEqual([plan.status, p.timedError, p.options.length > 0], [200, true, true]);
+    assert.deepEqual(s.world.calls.filter(c => ['/predictions', '/schedules', '/vehicles', '/stops'].includes(c)), []);
+    // The reminders' reserve is untouched.
+    s.world.clock = at('06:50');
+    await pub.call('POST', '/api/reminders', reminder());
+    await pub.app.tick();
+    assert.ok(s.world.calls.includes('/predictions'));
+    // Control: the default budgets answer.
+    assert.equal((await s.call('POST', '/api/widget', body)).status, 200);
+  } finally { await s.close(); }
+});
+
 test('auto-route timed: on the last leg, so the first leg is the latest that still makes it', async () => {
   const s = await setup();
   try {

@@ -1369,7 +1369,7 @@ still holds, to stay well inside it either way:
 - Expanding a row: one `/schedules?filter[trip]=…` per transit leg for its stop counts, once per
   trip and service date (memory); collapsed rows cost nothing. The request asks for the stop
   times too (2026-11-13: `stop_sequence,arrival_time,departure_time`).
-- The iOS widget (`POST /api/widget`, the server's key): 2 requests per transit leg per reload
+- The iOS widget (`POST /api/widget`, the server's key; 503 when the public budget is used up): 2 requests per transit leg per reload
   (shared cache). The large size (2026-11-13) adds, for "Trip timeline" and followed rides, one
   `/schedules?filter[trip]=…` per leg of the shown ride, once per trip and service date (kept on
   the server, up to 500 trips): about 2 per new first ride on a 2-leg commute, a dozen a commute
@@ -1878,6 +1878,10 @@ cache classes in `core.js`):
   past 800 MBTA calls in a minute, misses get 503 (copies are still served), keeping the rest
   of the key's 1,000/min for reminders and stop alerts. The server's own calls (reminders, stop
   alerts, auto-bell) stop at 1,000 a minute (the key's limit); a refused check retries in 20 s.
+  Three tiers in all: public server-computed answers (`/api/widget`, `/api/nearby`,
+  `/api/plan?now=1`, shares) stop at 600 a minute (the widget and nearby answer 503 `Busy`; the
+  plan returns the untimed options with `timedError`; shares show the saved legs moved on by the
+  clock), the proxy at 800, the server's own calls at 1,000.
 - **Kill switch:** `MBTA_PROXY=off` (Railway variable): `/api/mbta/*` answers 503 and the app
   goes direct.
 
@@ -2901,7 +2905,7 @@ is for now, so its options are timed (since 2026-10-28 in setup's planner too: o
   Orange and waited at Oak Grove for the 7:33 132. No departure within 2 hours: dropped. `timedOptions` ranks the rest by
   arrival, then fewer transfers, then the search's order (rail favored); each gets `leave`
   (leave-by), `arrive` and `deps` ([{ dep, arr, source, headsign? }] per leg); `timed: true`. All dropped: the
-  untimed 3 with `none`; the MBTA failing: the untimed 3 with `timedError` (not cached).
+  untimed 3 with `none`; the MBTA failing or the public budget used up: the untimed 3 with `timedError` (not cached).
   Answers are cached 30 s per pair, walks and slack.
 - **App:** the planner always asks (before 2026-10-28 setup's planner stayed untimed; a saved
   trip keeps only the route; the rail-only fallback stays untimed). "Finding ways…" until

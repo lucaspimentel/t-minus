@@ -56,6 +56,7 @@ const retryAfter = t => ({ 'retry-after': String(Math.ceil((MIN - (t % MIN)) / 1
 const MAX_TRIP_STOP_LISTS = 500; // the large widget's stop counts kept (per trip, service date and stops)
 const MBTA_BUDGET = 800; // MBTA calls per minute past which proxy misses are refused (the key allows 1,000)
 const MBTA_LIMIT = 1000; // the key's calls per minute: the server's own stop here (a backstop)
+const PUBLIC_BUDGET = 600; // calls per minute past which public answers (plan, widget, nearby, shares) stop calling the MBTA
 const MAX_MEMORY_COPIES = 2000; // the proxy's realtime copies, in memory
 const MAX_DISK_COPIES = 2000; // its static copies, in SQLite
 const MBTA_TIMEOUT_MS = 10_000;
@@ -204,7 +205,7 @@ function nominatimPlaces(list) {
   }));
 }
 
-export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, mbtaLimit = MBTA_LIMIT, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
+export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, mbtaLimit = MBTA_LIMIT, publicBudget = PUBLIC_BUDGET, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
   // A push that never finishes fails after sendTimeoutMs instead of stopping the loop (2026-10-19:
   // a hung APNs push held the loop for an hour: no reminders went out until a restart).
   const send = (sub, payload) => {
@@ -292,6 +293,8 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // The server's own requests (reminders, stop alerts, auto-bell): fresh copies only, stopping at the
   // key's limit. A refused check retries in RETRY_MS.
   const mbta = async (path, params) => docOf(await cached(path, params, { budget: mbtaLimit }));
+  // Public, server-computed answers are refused first, keeping the proxy's and the reminders' share.
+  const publicMbta = async (path, params) => docOf(await cached(path, params, { budget: publicBudget }));
 
   // GET /api/mbta/<path>?<params>: the app's MBTA requests under the server's key. Same origin
   // only, allowlisted, 120/min per IP; a stale copy carries `x-data-age` (seconds).
@@ -492,7 +495,8 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       const lat = Number(url.searchParams.get('lat'));
       const lon = Number(url.searchParams.get('lon'));
       if (!nearBoston(lat, lon)) return reply(res, 400, { error: 'lat/lon must be near Boston' });
-      return reply(res, 200, await nearby(lat, lon, t));
+      try { return reply(res, 200, await nearby(lat, lon, t)); }
+      catch (e) { log(`nearby: ${e.message}`); return reply(res, e.busy ? 503 : 502, { error: e.busy ? 'Busy' : 'MBTA unavailable' }); }
     }
 
     // A shared ride's answer (public: the link is the secret).
@@ -557,7 +561,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         return reply(res, 200, widgetView(trip.name, rows, t, null, big));
       } catch (e) {
         log(`widget: ${e.message}`);
-        return reply(res, 502, { error: 'MBTA unavailable' });
+        return reply(res, e.busy ? 503 : 502, { error: e.busy ? 'Busy' : 'MBTA unavailable' });
       }
     }
 
@@ -913,7 +917,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   async function shareLive(rec, t) {
     const { transit, walkAfter, walkBefore } = tripShape(rec.trip);
     // The vehicles depend on the trip's legs only: asked for at once, beside the rows.
-    const vehiclesP = Promise.all(transit.map(async l => { try { return vehiclePositions(await mbta('/vehicles', vehiclesQuery(l))); } catch { return []; } }));
+    const vehiclesP = Promise.all(transit.map(async l => { try { return vehiclePositions(await publicMbta('/vehicles', vehiclesQuery(l))); } catch { return []; } }));
     let docs;
     try {
       docs = await widgetDocs(rec.trip, rec.slack, t);
@@ -1022,7 +1026,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     const legDocs = l => {
       const query = legQuery(l);
       const k = JSON.stringify(query);
-      if (!docs.has(k)) docs.set(k, Promise.all([mbta('/predictions', query), mbta('/schedules', { ...query, ...win })]));
+      if (!docs.has(k)) docs.set(k, Promise.all([publicMbta('/predictions', query), publicMbta('/schedules', { ...query, ...win })]));
       return docs.get(k);
     };
     try {
@@ -1051,12 +1055,12 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // Each leg's predictions and today's schedules (the shared cache), and the trip's rows from
   // them (missed ones too), timed on the leg the page would pick from schedules. `toEnd`: the
   // rows are all of today's left (the window reaches the end of service, and `count` didn't cut them).
-  async function widgetDocs(trip, slack, t, count = WIDGET_ROWS + 1) {
+  async function widgetDocs(trip, slack, t, count = WIDGET_ROWS + 1, get = publicMbta) {
     const { transit } = tripShape(trip);
     const w = scheduleWindow(t);
     const [predictions, scheduleDocs] = await Promise.all([
-      Promise.all(transit.map(l => mbta('/predictions', predictionQuery(l)))),
-      Promise.all(transit.map(l => mbta('/schedules', { ...legQuery(l), ...winOf(w) }))),
+      Promise.all(transit.map(l => get('/predictions', predictionQuery(l)))),
+      Promise.all(transit.map(l => get('/schedules', { ...legQuery(l), ...winOf(w) }))),
     ]);
     const timing = scheduleTimingLeg(trip, scheduleDocs);
     const alerts = tripAlerts(predictions, t);
@@ -1088,7 +1092,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     else if (outlook?.earlier) ride = { ...ride, legs: withStopShares(outlook.legs, shares) };
     let stops = null;
     if (phase.kind === 'riding') {
-      try { stops = rideStops(await mbta('/predictions', rideStopsQuery(ride.legs[phase.leg].tripId)), transit[phase.leg].alight, t, transit[phase.leg].stop); } catch (e) {
+      try { stops = rideStops(await publicMbta('/predictions', rideStopsQuery(ride.legs[phase.leg].tripId)), transit[phase.leg].alight, t, transit[phase.leg].stop); } catch (e) {
         log(`widget stops: ${e.message}`); // the minutes fallback applies
       }
     }
@@ -1104,7 +1108,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     const docs = await widgetDocs(trip, slack, t);
     const rows = docs.rows.filter(r => !r.missed).slice(0, WIDGET_ROWS);
     if (rows.length >= WIDGET_ROWS || !w.coversEndOfService) return { rows, docs };
-    const nextDay = await Promise.all(transit.map(l => mbta('/schedules', { ...legQuery(l), ...winOf(nextServiceWindow(t)) })));
+    const nextDay = await Promise.all(transit.map(l => publicMbta('/schedules', { ...legQuery(l), ...winOf(nextServiceWindow(t)) })));
     return { rows: fillRows(rows, rowsFromDocs(trip, null, nextDay, docs.timing, t, slack, WIDGET_ROWS), WIDGET_ROWS), docs: { ...docs, nextDay } };
   }
 
@@ -1119,7 +1123,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         if (!id) return null;
         const key = `${id}@${date}:${transit[i].stop}>${transit[i].alight}`;
         if (tripStopCounts.has(key)) return tripStopCounts.get(key);
-        const count = tripStopCount(await mbta('/schedules', tripStopsQuery(id, date)), transit[i].stop, transit[i].alight);
+        const count = tripStopCount(await publicMbta('/schedules', tripStopsQuery(id, date)), transit[i].stop, transit[i].alight);
         return remember(tripStopCounts, key, count, MAX_TRIP_STOP_LISTS);
       } catch (e) {
         log(`widget stop count: ${e.message}`);
@@ -1225,7 +1229,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     const cell = `${Math.round(lat / NEARBY_CELL)},${Math.round(lon / NEARBY_CELL)}`;
     let hit = nearbyStopsCache.get(cell);
     if (!hit || t - hit.at >= DAY) {
-      const doc = await mbta('/stops', {
+      const doc = await publicMbta('/stops', {
         'filter[latitude]': lat, 'filter[longitude]': lon, 'filter[radius]': NEARBY_ME_DEGREES,
         'filter[route_type]': '0,1,2,3', 'fields[stop]': 'name,latitude,longitude',
       });
@@ -1237,10 +1241,10 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     const setKey = `${ids}@${w.date} ${w.minTime.slice(0, 2)}`;
     let set = nearbySetCache.get(setKey);
     if (!set) {
-      const routes = await mbta('/routes', { 'filter[stop]': ids, 'filter[type]': '0,1,2,3', 'fields[route]': 'short_name' });
+      const routes = await publicMbta('/routes', { 'filter[stop]': ids, 'filter[type]': '0,1,2,3', 'fields[route]': 'short_name' });
       let schedules = null;
       try {
-        schedules = (await mbta('/schedules', {
+        schedules = (await publicMbta('/schedules', {
           'filter[stop]': ids, 'filter[date]': w.date, 'filter[min_time]': w.minTime, 'filter[max_time]': w.maxTime,
           'fields[schedule]': 'stop_sequence',
         })).data;
@@ -1689,7 +1693,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     };
     if (!next || t < next.at) return save();
     let docs;
-    try { docs = await widgetDocs(a.trip, a.stopSlackMinutes, t, AUTO_BELL_ROWS); } catch (e) {
+    try { docs = await widgetDocs(a.trip, a.stopSlackMinutes, t, AUTO_BELL_ROWS, mbta); } catch (e) {
       log(`auto-bell ${a.id}: ${e.message}`);
       if (next.phase === 'lookup') {
         const failed = (a.pending?.date === next.date ? a.pending.failed ?? 0 : 0) + 1;
