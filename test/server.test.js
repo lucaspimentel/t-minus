@@ -543,6 +543,34 @@ test('a reminder deleted during a tick is not restored', async () => {
   } finally { await s.close(); }
 });
 
+test('POST /reminders with a requestId: a retry returns the first reminder', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('06:50');
+    const post = (n, requestId) => s.call('POST', '/api/reminders', { ...reminder({ subscription: subscription(n) }), ...(requestId !== undefined && { requestId }) });
+    const first = await post(1, 'a1');
+    assert.equal(first.status, 201);
+    const { id, headsUps } = await first.json();
+    const retry = await post(1, 'a1');
+    assert.equal(retry.status, 200);
+    assert.deepEqual(await retry.json(), { id, headsUps });
+    assert.equal(s.store.countFor(subscription(1).endpoint), 1);
+    const other = await post(1, 'a2');
+    assert.equal(other.status, 201);
+    assert.notEqual((await other.json()).id, id);
+    const phone2 = await post(2, 'a1'); // scoped per phone
+    assert.equal(phone2.status, 201);
+    assert.notEqual((await phone2.json()).id, id);
+    assert.equal((await post(3)).status, 201); // old clients send none
+    assert.equal((await post(4, 'x'.repeat(65))).status, 400);
+    assert.equal((await post(4, 5)).status, 400);
+    // A retry is not refused when the original filled the last slot.
+    for (const k of ['z1', 'z2', 'z3', 'z4', 'z9']) assert.equal((await post(5, k)).status, 201);
+    assert.equal((await post(5, 'z9')).status, 200);
+    assert.equal((await post(5, 'z10')).status, 429);
+  } finally { await s.close(); }
+});
+
 test('a change the app makes during a check is kept, and the next tick checks it', async () => {
   const s = await setup();
   try {

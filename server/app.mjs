@@ -393,6 +393,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     if (b.stopSlackMinutes != null && !(Number.isFinite(b.stopSlackMinutes) && b.stopSlackMinutes >= 0 && b.stopSlackMinutes <= 60)) return 'stopSlackMinutes is invalid';
     if (b.tripName != null && (typeof b.tripName !== 'string' || b.tripName.length > 100)) return 'tripName is invalid';
     if (b.startToken != null && !validToken(b.startToken)) return 'startToken is invalid';
+    if (b.requestId != null && !(typeof b.requestId === 'string' && /^[\w-]{1,64}$/.test(b.requestId))) return 'requestId is invalid';
     if (b.stopsAt != null) return stopSharesError(b.stopsAt, n); // the legs bar's stop shares (2026-11-13)
     return null;
   }
@@ -657,6 +658,9 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     if (req.method === 'POST' && path === '/reminders') {
       const err = checkReminder(body, t);
       if (err) return reply(res, 400, { error: err });
+      // A retry of the same bell attempt (its response was lost): the reminder already set.
+      const same = body.requestId && store.forEndpoint(body.subscription.endpoint).find(e => e.kind !== 'ride' && e.requestId === body.requestId);
+      if (same) return reply(res, 200, { id: same.id, headsUps: remHeadsUps(same) });
       if (store.countFor(body.subscription.endpoint) >= MAX_PER_SUBSCRIPTION) {
         return reply(res, 429, { error: `At most ${MAX_PER_SUBSCRIPTION} reminders at a time` });
       }
@@ -665,6 +669,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         stopSlackMinutes: body.stopSlackMinutes ?? 1, timingIdx: body.timingIdx, key: body.key,
         leaveBy: body.leaveBy, headsUps: headsUpsDue(body.leaveBy, t), missing: 0, nextPollAt: t, createdAt: t,
         ...(body.startToken && { startToken: body.startToken }), ...(body.leaveBy <= t && { late: true }), ...(body.stopsAt && { stopsAt: body.stopsAt }),
+        ...(body.requestId && { requestId: body.requestId }),
       };
       store.add(rem);
       log(`reminder ${rem.id} for ${rem.key}, leave by ${new Date(rem.leaveBy).toISOString()}`);

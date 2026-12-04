@@ -1593,7 +1593,9 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     diagnostics per device: 24 h, newest 200), and `GET /nearby` (setup's "Show nearby").
   - **What a reminder holds:** the subscription, the trip (checked with `validateConfig`), its
     slack, the timing leg, the row key (the timing-leg vehicle's trip id) and leave-by. Leave-by
-    must be ahead and within 12 h.
+    must be ahead and within 12 h. `POST /reminders` takes an optional `requestId`, one per bell
+    attempt: the app's Retry sends it again, and a `requestId` this phone already has returns that
+    reminder's `{ id, headsUps }` with 200 instead of a second reminder (also at the 5-reminder cap).
   - **Polling:** each reminder polls `/predictions` (and `/schedules`, cached 15 min) for its
     legs with the same `legQuery` as the page. It rebuilds rows (`rowsFromDocs`) and finds its
     key.
