@@ -33,17 +33,23 @@ function loadShapes(leg) {
     .finally(() => loading.delete(k));
 }
 
+let pollSeq = 0; // only the newest poll's answer counts (a return to the page starts one over an older one)
 async function poll() {
   clearTimeout(timer);
+  const mine = ++pollSeq;
   if (ended || document.visibilityState !== 'visible') return;
   let wait = POLL_MS;
+  let res = null;
+  let body = null;
   try {
-    const res = await fetch(`/api/shares/${encodeURIComponent(id)}`, { cache: 'no-store' });
-    if (res.status === 404) answer = { v: 1, at: Date.now(), name: '', status: 'ended', end: null };
-    else if (res.status === 429) wait = Math.max(wait, (Number(res.headers.get('retry-after')) || 60) * 1000);
-    else if (res.ok) answer = await res.json();
-    if (res.ok && answer.status === 'live') { mapLegsNow = mapLegs(answer.trip); legsSig = JSON.stringify(mapLegsNow); }
-  } catch { /* keep the last answer: the footer's "Updated" shows its age */ }
+    res = await fetch(`/api/shares/${encodeURIComponent(id)}`, { cache: 'no-store' });
+    if (res.ok) body = await res.json();
+  } catch { res = null; } // keep the last answer: the footer's "Updated" shows its age
+  if (mine !== pollSeq) return; // superseded: the newer poll answers and schedules the next
+  if (res?.status === 404) answer = { v: 1, at: Date.now(), name: '', status: 'ended', end: null };
+  else if (res?.status === 429) wait = Math.max(wait, (Number(res.headers.get('retry-after')) || 60) * 1000);
+  else if (body) answer = body;
+  if (body?.status === 'live') { mapLegsNow = mapLegs(answer.trip); legsSig = JSON.stringify(mapLegsNow); }
   render();
   if (!ended) timer = setTimeout(poll, wait);
 }

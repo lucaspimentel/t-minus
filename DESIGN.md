@@ -2628,7 +2628,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   the Arrive row has no time: the headline has it; the ridden leg's stops on its bar). Colors as the
   cards: green; amber (the bell past its leave-by, a tight connection); red (past the last chance, a
   late walk, a missed or no connection); the text color once arrived. Footer "Updated 7:10am · the link
-  ends 30 min after arrival". It reads the server every 20 s while visible and words the answer every
+  ends 30 min after arrival". It reads the server every 20 s while visible (only the newest look's answer counts: an older one
+  arriving late is dropped) and words the answer every
   second (`shareView`, the one wording function: the server uses it for the link preview too). Ended:
   "This ride has ended" (an unknown or purged id the same; "Missed Bus 132 7:36am" after a miss), no
   map, no polling; after an end the rider can undo (Cancel trip, a one-off's removal: reason `ended`)

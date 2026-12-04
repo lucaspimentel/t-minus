@@ -712,3 +712,42 @@ test('Reset ends the live share and removes the auto-bells on the server, again 
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:share')).pending)).toEqual([]);
   expect((await server.store.shareGet(id)).end.reason).toBe('stopped');
 });
+
+test('share page: a late live answer from an older look never replaces a newer ended one', async ({ page, context }) => {
+  const { mbta } = await openShareApp(page, context);
+  await belled(page);
+  const url = await share(page, 'Lucas');
+  const rp = await recipient(context, mbta, url, page);
+  const id = url.split('/').at(-1);
+  const live = await rp.evaluate(id => fetch(`/api/shares/${id}`).then(r => r.json()), id);
+  expect(live.status).toBe('live');
+  // Hold the next look on the recipient page only, answering it with the live body.
+  let looks = 0;
+  let done = false;
+  let release;
+  const gate = new Promise(r => { release = r; });
+  await rp.route(/\/api\/shares\/[\w-]{22}$/, async route => {
+    if (looks++) return route.fallback();
+    await gate;
+    await route.fulfill({ json: live });
+    done = true;
+  });
+  await tick(page, 21_000);
+  await expect.poll(() => looks).toBe(1);
+  // Stop sharing on the sharer, then start a newer look.
+  await page.locator('.row.tracked').getByRole('button', { name: 'Sharing', exact: true }).click();
+  await page.locator('#share-stop').click();
+  await expect.poll(() => mbta.shareCalls.some(c => c.method === 'DELETE')).toBe(true);
+  await tick(page, 1000);
+  await rp.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(head(rp)).toHaveText('This ride has ended');
+  // The older look's live answer arrives late: dropped.
+  release();
+  await expect.poll(() => done).toBe(true);
+  await tick(page, 1000);
+  await expect(head(rp)).toHaveText('This ride has ended');
+  await expect(rp.locator('#share-live')).toBeHidden();
+  await tick(page, 21_000);
+  await expect(head(rp)).toHaveText('This ride has ended');
+  expect(looks).toBe(2); // the page stopped polling
+});
