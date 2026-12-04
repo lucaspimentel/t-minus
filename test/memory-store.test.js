@@ -47,6 +47,9 @@ function run(store) {
   store.cachePut('k2', { text: 'b', at: 2 });
   store.cacheTouch('k1', 3);
   out.push(store.cacheGet('k1'), store.cachePrune(1), store.cacheGet('k2'));
+  store.cachePut('k3', { text: 'ccc', at: 4 });
+  store.cachePut('k4', { text: 'dddd', at: 5 });
+  out.push(store.cachePrune(10, 5), store.cacheGet('k3'), store.cacheGet('k4')?.text);
   return out;
 }
 

@@ -1867,13 +1867,14 @@ cache classes in `core.js`):
   | schedules | `/schedules` | 15 min | 24 h (the key holds `filter[date]`) | memory |
   | static | `/routes`, `/stops`, `/route_patterns` (2026-11-07: also `filter[direction_id]` and `fields[shape]`, the route map's shapes) | a day, then revalidated (`If-Modified-Since`) | no limit | SQLite `mbta_cache` |
 
-  Memory holds at most 2,000 copies (oldest dropped; past their stale limit, pruned each
-  tick); SQLite the newest 2,000 rows.
+  Memory and SQLite each hold at most 2,000 copies and 32 MB of JSON text, the oldest dropped
+  first (memory: also past a copy's stale limit, pruned each tick; SQLite is pruned on each write).
 - **MBTA failures** (error, timeout, 5xx, 429): a stale copy within its limit, with
   `x-data-age` (seconds); none: 502. An MBTA 4xx is passed through, not cached. The app sets
   the data's time back by the age (`Updated 5:41pm (3 min ago)`) and adds "MBTA down" (amber).
 - **Abuse limits:** the allowlist (paths, parameter names, values ≤ 2,000 chars, no
-  `api_key`; otherwise 400), same origin (`Sec-Fetch-Site` or `Origin` from elsewhere: 403),
+  `api_key`; `/stops` needs `filter[route]` or a point with a radius of at most 0.01°, and
+  `/route_patterns` needs `filter[route]`; otherwise 400), same origin (`Sec-Fetch-Site` or `Origin` from elsewhere: 403),
   120 requests/min per IP (429 with `Retry-After`; the app goes direct), and a budget guard:
   past 800 MBTA calls in a minute, misses get 503 (copies are still served), keeping the rest
   of the key's 1,000/min for reminders and stop alerts. The server's own calls (reminders, stop

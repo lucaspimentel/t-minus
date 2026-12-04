@@ -79,8 +79,14 @@ export function createMemoryStore() {
     cacheGet: key => (cache.has(key) ? { ...cache.get(key) } : null),
     cachePut: (key, e) => { cache.set(key, { text: e.text, lastModified: e.lastModified ?? null, at: e.at }); },
     cacheTouch: (key, at) => { if (cache.has(key)) cache.get(key).at = at; },
-    cachePrune: max => {
-      const keep = new Set([...cache].sort((a, b) => b[1].at - a[1].at).slice(0, max).map(([k]) => k));
+    cachePrune: (max, maxChars = Infinity) => {
+      const keep = new Set();
+      let chars = 0;
+      for (const [k, e] of [...cache].sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : 1))) {
+        chars += e.text.length;
+        if (keep.size >= max || chars > maxChars) break;
+        keep.add(k);
+      }
       let n = 0;
       for (const k of [...cache.keys()]) if (!keep.has(k)) { cache.delete(k); n++; }
       return n;

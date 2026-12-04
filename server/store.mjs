@@ -94,8 +94,10 @@ export function openStore(dir) {
     cacheGet: db.prepare('SELECT body, last_modified, fetched_at FROM mbta_cache WHERE key = ?'),
     cachePut: db.prepare('INSERT OR REPLACE INTO mbta_cache (key, body, last_modified, fetched_at) VALUES (?, ?, ?, ?)'),
     cacheTouch: db.prepare('UPDATE mbta_cache SET fetched_at = ? WHERE key = ?'),
-    // The newest `max` rows stay (a revalidation moves fetched_at).
-    cachePrune: db.prepare('DELETE FROM mbta_cache WHERE key NOT IN (SELECT key FROM mbta_cache ORDER BY fetched_at DESC LIMIT ?)'),
+    // The newest rows within `max` rows and `maxChars` of JSON text (a revalidation moves fetched_at).
+    cachePrune: db.prepare(`DELETE FROM mbta_cache WHERE key IN (SELECT key FROM (SELECT key,
+      ROW_NUMBER() OVER w AS n, SUM(length(body)) OVER w AS total FROM mbta_cache WINDOW w AS (ORDER BY fetched_at DESC, key))
+      WHERE n > ? OR total > ?)`),
   };
   const parse = rows => rows.map(r => JSON.parse(r.body));
   return {
@@ -152,7 +154,7 @@ export function openStore(dir) {
     },
     cachePut: (key, e) => { q.cachePut.run(key, e.text, e.lastModified ?? null, e.at); },
     cacheTouch: (key, at) => { q.cacheTouch.run(at, key); },
-    cachePrune: max => q.cachePrune.run(max).changes,
+    cachePrune: (max, maxChars = Number.MAX_SAFE_INTEGER) => q.cachePrune.run(max, maxChars).changes,
     close: () => db.close(),
   };
 }

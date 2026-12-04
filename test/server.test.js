@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { createApp, declarativePush, apnsPush, apnsActivityPush, STAGING_SW } from '../server/app.mjs';
 import { openStore } from '../server/store.mjs';
 import { nodeDeps, hash } from '../server/node-deps.mjs';
-import { legQuery, predictionQuery, tripShape, shapesQuery } from '../core.js';
+import { legQuery, predictionQuery, tripShape, shapesQuery, mbtaCacheKey } from '../core.js';
 
 const at = hhmm => Date.parse(`2026-09-30T${hhmm}:00-04:00`);
 const iso = hhmm => `2026-09-30T${hhmm}:00-04:00`;
@@ -1111,6 +1111,31 @@ test('public answers stop calling the MBTA past their budget (publicBudget 0)', 
     assert.ok(s.world.calls.includes('/predictions'));
     // Control: the default budgets answer.
     assert.equal((await s.call('POST', '/api/widget', body)).status, 200);
+  } finally { await s.close(); }
+});
+
+test('the MBTA cache stays within its byte budget (disk and memory)', async () => {
+  const s = await setup();
+  try {
+    const tight = await s.serve({ cacheBytes: 30 }); // each fake document is 25 characters
+    const key = r => mbtaCacheKey('/stops', { 'filter[route]': r });
+    await tight.call('GET', '/api/mbta/stops?filter[route]=Red');
+    await tight.call('GET', '/api/mbta/stops?filter[route]=Blue');
+    assert.equal(s.store.cacheGet(key('Red')), null);
+    assert.ok(s.store.cacheGet(key('Blue')));
+    assert.ok(['Red', 'Blue'].map(r => s.store.cacheGet(key(r))?.text.length ?? 0).reduce((a, b) => a + b) <= 30);
+    // Memory: Red was evicted by Blue, so Red again is a new call; with the default budget it is a copy.
+    const get = async (c, r) => c.call('GET', `/api/mbta/alerts?filter[route]=${r}`);
+    s.world.calls = [];
+    for (const r of ['Red', 'Blue', 'Red']) await get(tight, r);
+    assert.equal(s.world.calls.filter(c => c === '/alerts').length, 3);
+    s.world.calls = [];
+    for (const r of ['Green', 'Orange', 'Green']) await get(s, r);
+    assert.equal(s.world.calls.filter(c => c === '/alerts').length, 2);
+    // A broad static query is refused without an MBTA call.
+    s.world.calls = [];
+    assert.equal((await s.call('GET', '/api/mbta/stops?fields[stop]=name')).status, 400);
+    assert.deepEqual(s.world.calls, []);
   } finally { await s.close(); }
 });
 

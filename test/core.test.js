@@ -11,7 +11,7 @@ import {
   boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, RIDE_BOARDING_REFETCH_FOR_MS,
   reverseTrip, returnName, nearestStop, windowLabel, shortRouteLabel, labelLegs,
   validAutoBell, bostonMs, autoBellNext, autoBellHeadsUps, autoBellRetryAt, autoBellRow, autoBellLabel, autoBellTrips,
-  MBTA_PROXY_PATHS, CACHE_CLASSES, proxyRequestError, mbtaCacheKey, rideStopsQuery, tripStopsQuery, tripStopCount, tripStopShares, withStopShares, legAtError, stopSharesError, stopCountTrip, stopCountText, rideLine,
+  MBTA_PROXY_PATHS, CACHE_CLASSES, proxyRequestError, mbtaCacheKey, NEARBY_ME_DEGREES, shapesQuery, rideStopsQuery, tripStopsQuery, tripStopCount, tripStopShares, withStopShares, legAtError, stopSharesError, stopCountTrip, stopCountText, rideLine,
   legQuery, predictionQuery, rowsFromDocs, reminderStep, reminderText, reminderPollMs, headsUpsDue, HEADS_UP_MINS, remHeadsUps, UPDATE_MIN, testPushText,
   lineLabel, toward, vehicleArrow, withoutArrived, stopConnections, groupConnections, rowConnections,
   shownTrip, widgetRequest, widgetRequestError, scheduleTimingLeg, widgetView, widgetTimeline, widgetTimelineMarks, WIDGET_HORIZON_MIN, widgetState, widgetFollow,
@@ -2430,6 +2430,16 @@ test('proxyRequestError: the allowlist of paths and parameters', () => {
     '/predictions': 'predictions', '/schedules': 'schedules', '/alerts': 'alerts', '/routes': 'static', '/stops': 'static', '/route_patterns': 'static', '/vehicles': 'vehicles',
   });
   assert.equal(CACHE_CLASSES.predictions.stale, 2 * 60_000);
+  // Static lists too broad to keep need a route or a point, and a small radius.
+  assert.equal(proxyRequestError('/stops', [['fields[stop]', 'name']]), 'filter[route] or filter[latitude] is required');
+  assert.equal(proxyRequestError('/route_patterns', [['filter[canonical]', 'true']]), 'filter[route] is required');
+  const at = r => [['filter[latitude]', '42.4'], ['filter[longitude]', '-71.0'], ['filter[radius]', r]];
+  assert.equal(proxyRequestError('/stops', at('1')), 'filter[radius] is too large');
+  assert.equal(proxyRequestError('/stops', at('abc')), 'filter[radius] is too large');
+  assert.equal(proxyRequestError('/stops', at(String(NEARBY_ME_DEGREES))), null);
+  assert.equal(proxyRequestError('/stops', at('0.003')), null);
+  assert.equal(proxyRequestError('/stops', [['filter[route]', 'Red'], ['filter[direction_id]', '0'], ['fields[stop]', 'name'], ['include', 'child_stops']]), null);
+  assert.ok(Object.entries(shapesQuery('132', 1)).length > 0 && proxyRequestError('/route_patterns', Object.entries(shapesQuery('132', 1))) === null);
 });
 
 test('mbtaCacheKey: sorted parameters, without the API key', () => {

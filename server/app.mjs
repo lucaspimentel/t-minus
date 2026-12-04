@@ -57,6 +57,7 @@ const MAX_TRIP_STOP_LISTS = 500; // the large widget's stop counts kept (per tri
 const MBTA_BUDGET = 800; // MBTA calls per minute past which proxy misses are refused (the key allows 1,000)
 const MBTA_LIMIT = 1000; // the key's calls per minute: the server's own stop here (a backstop)
 const PUBLIC_BUDGET = 600; // calls per minute past which public answers (plan, widget, nearby, shares) stop calling the MBTA
+const MAX_CACHE_BYTES = 32 * 1024 * 1024; // each cache's JSON text (MBTA JSON is ASCII: characters ~ bytes)
 const MAX_MEMORY_COPIES = 2000; // the proxy's realtime copies, in memory
 const MAX_DISK_COPIES = 2000; // its static copies, in SQLite
 const MBTA_TIMEOUT_MS = 10_000;
@@ -205,7 +206,7 @@ function nominatimPlaces(list) {
   }));
 }
 
-export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, mbtaLimit = MBTA_LIMIT, publicBudget = PUBLIC_BUDGET, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
+export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, mbtaLimit = MBTA_LIMIT, publicBudget = PUBLIC_BUDGET, cacheBytes = MAX_CACHE_BYTES, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
   // A push that never finishes fails after sendTimeoutMs instead of stopping the loop (2026-10-19:
   // a hung APNs push held the loop for an hour: no reminders went out until a restart).
   const send = (sub, payload) => {
@@ -239,6 +240,17 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   const docOf = e => (e.doc ??= JSON.parse(e.text));
   const textOf = e => (e.text ??= JSON.stringify(e.doc));
 
+  let copyBytes = 0; // the JSON text held in `copies`
+  const dropCopy = key => { copyBytes -= copies.get(key)?.size ?? 0; copies.delete(key); };
+  // Oldest first, past either limit (a copy larger than the whole budget isn't kept).
+  function keepCopy(key, e) {
+    dropCopy(key);
+    e.size = textOf(e).length;
+    copies.set(key, e);
+    copyBytes += e.size;
+    for (const k of copies.keys()) { if (copies.size <= MAX_MEMORY_COPIES && copyBytes <= cacheBytes) break; dropCopy(k); }
+  }
+
   async function fetchMbta(path, params, key, prev, cls, t) {
     const minute = Math.floor(t / MIN);
     calls = calls.minute === minute ? { minute, count: calls.count + 1 } : { minute, count: 1 };
@@ -255,8 +267,8 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     }
     if (!res.ok) throw Object.assign(new Error(`MBTA ${path}: HTTP ${res.status}`), { status: res.status });
     const e = { at, doc: await res.json(), lastModified: res.headers?.get?.('last-modified') ?? null };
-    if (cls.disk) store.cachePut(key, { ...e, text: textOf(e) });
-    else remember(copies, key, e, MAX_MEMORY_COPIES);
+    if (cls.disk) { store.cachePut(key, { ...e, text: textOf(e) }); store.cachePrune(MAX_DISK_COPIES, cacheBytes); }
+    else keepCopy(key, e);
     return e;
   }
 
@@ -327,12 +339,11 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     res.end(body);
   }
 
-  // Drops copies past their stale limit (memory) and old static rows (SQLite).
+  // Drops copies past their stale limit (the SQLite rows are pruned on each write).
   function pruneCopies(t) {
     for (const [key, e] of copies) {
-      if (t - e.at > CACHE_CLASSES[MBTA_PROXY_PATHS[key.slice(0, key.indexOf('?'))].cache].stale) copies.delete(key);
+      if (t - e.at > CACHE_CLASSES[MBTA_PROXY_PATHS[key.slice(0, key.indexOf('?'))].cache].stale) dropCopy(key);
     }
-    store.cachePrune(MAX_DISK_COPIES);
   }
 
   // ---------- HTTP ----------

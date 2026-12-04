@@ -5198,6 +5198,7 @@ export const MBTA_PROXY_PATHS = {
   '/vehicles': proxyPath('vehicles', ['route', 'direction_id', 'trip']),
 };
 const MAX_PARAM_LENGTH = 2000;
+const MAX_RADIUS = 0.01; // degrees (~1 km); the app asks for 0.003 and 0.0072
 
 // Why a proxy request is refused (null when allowed): `params` is a list of [name, value].
 export function proxyRequestError(path, params) {
@@ -5210,6 +5211,11 @@ export function proxyRequestError(path, params) {
     if (v.length > MAX_PARAM_LENGTH) return `${k} is too long`;
     seen.add(k);
   }
+  // Static lists too broad to keep (an unfiltered /stops is over 3 MB): a route or a point is required.
+  if (path === '/stops' && !seen.has('filter[route]') && !seen.has('filter[latitude]')) return 'filter[route] or filter[latitude] is required';
+  if (path === '/route_patterns' && !seen.has('filter[route]')) return 'filter[route] is required';
+  const radius = params.find(([k]) => k === 'filter[radius]')?.[1];
+  if (radius != null && !(Number(radius) <= MAX_RADIUS)) return 'filter[radius] is too large';
   return null;
 }
 
