@@ -13,6 +13,10 @@ the main screen and in setup, pull-to-refresh, "Tracking ✕", the ride stop lis
 
 The widget’s large size is done: “More rides” or the trip timeline before leaving, then the app’s timeline while walking and riding, with the stops left (2026-11-13).
 
+## Code audit (2026-12-03)
+
+The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings, with outbound request limits and stale reminder writes first.
+
 ## Rides (2026-11-10, one by one)
 
 1. "I'm already on…": pick the vehicle on any leg (e.g. the Orange trains near you in the last
