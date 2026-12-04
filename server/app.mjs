@@ -357,12 +357,14 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   function readBody(req) {
     return new Promise((resolve, reject) => {
       let size = 0;
-      const chunks = [];
+      let chunks = [];
       req.on('data', c => {
+        if (!chunks) return; // over the limit: the rest is read and dropped, so the 413 reaches the client
         size += c.length;
-        if (size > MAX_BODY) { reject(Object.assign(new Error('Too large'), { status: 413 })); req.destroy(); } else chunks.push(c);
+        if (size > MAX_BODY) { chunks = null; reject(Object.assign(new Error('Too large'), { status: 413 })); } else chunks.push(c);
       });
       req.on('end', () => {
+        if (!chunks) return;
         const all = new Uint8Array(size);
         let at = 0;
         for (const c of chunks) { all.set(c, at); at += c.length; }

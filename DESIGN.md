@@ -1623,7 +1623,7 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     - Same origin only: a request whose `Origin` isn't this host gets 403 (no CORS).
     - 30 API requests/min per IP (the app's files don't count).
     - 5 active reminders per push subscription.
-    - A 16 KB body.
+    - A 16 KB body (413; the rest is read and dropped, so the answer arrives).
     - A 404/410 from the push service drops the reminder.
 - **Stop alerts (a tracked ride, followed by the server):**
   - **App:** every tracked ride (boarding detected, "I got on", a "Did you get on?" Yes) is posted

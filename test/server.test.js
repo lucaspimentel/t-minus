@@ -572,6 +572,20 @@ test('POST /reminders with a requestId: a retry returns the first reminder', asy
   } finally { await s.close(); }
 });
 
+test('a body over 16 KB gets 413, and the connection still works', async () => {
+  const s = await setup();
+  try {
+    const pad = 'x'.repeat(17 * 1024);
+    const big = await s.call('POST', '/api/reminders', { ...reminder(), pad });
+    assert.equal(big.status, 413);
+    assert.equal((await big.json()).error, 'Body too large');
+    assert.equal((await s.call('GET', '/api/vapid')).status, 200);
+    s.world.clock = at('06:50');
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    assert.equal((await s.call('PUT', `/api/reminders/${id}`, { pad })).status, 413);
+  } finally { await s.close(); }
+});
+
 test('a change the app makes during a check is kept, and the next tick checks it', async () => {
   const s = await setup();
   try {
