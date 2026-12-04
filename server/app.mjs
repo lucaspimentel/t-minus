@@ -55,6 +55,7 @@ function minuteLimiter(max) {
 const retryAfter = t => ({ 'retry-after': String(Math.ceil((MIN - (t % MIN)) / 1000)) });
 const MAX_TRIP_STOP_LISTS = 500; // the large widget's stop counts kept (per trip, service date and stops)
 const MBTA_BUDGET = 800; // MBTA calls per minute past which proxy misses are refused (the key allows 1,000)
+const MBTA_LIMIT = 1000; // the key's calls per minute: the server's own stop here (a backstop)
 const MAX_MEMORY_COPIES = 2000; // the proxy's realtime copies, in memory
 const MAX_DISK_COPIES = 2000; // its static copies, in SQLite
 const MBTA_TIMEOUT_MS = 10_000;
@@ -203,7 +204,7 @@ function nominatimPlaces(list) {
   }));
 }
 
-export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
+export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, mbtaLimit = MBTA_LIMIT, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
   // A push that never finishes fails after sendTimeoutMs instead of stopping the loop (2026-10-19:
   // a hung APNs push held the loop for an hour: no reminders went out until a restart).
   const send = (sub, payload) => {
@@ -260,15 +261,16 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
 
   // An MBTA document through the cache: { at, doc | text, stale }. A fresh copy is reused and
   // concurrent requests share one call. When the MBTA fails (error, 5xx, 429), `stale` allows a
-  // copy within its class's limit. `guard`: refuse a call past the budget (proxy requests).
-  async function cached(path, params, { stale = false, guard = false } = {}) {
+  // copy within its class's limit. `budget`: refuse a new call once this minute's calls reach it.
+  async function cached(path, params, { stale = false, budget = Infinity } = {}) {
     const cls = CACHE_CLASSES[MBTA_PROXY_PATHS[path].cache];
     const key = mbtaCacheKey(path, params);
     const t = now();
     const prev = cls.disk ? store.cacheGet(key) : copies.get(key);
     if (prev && t - prev.at < cls.fresh) return prev;
     const usable = () => stale && prev && now() - prev.at <= cls.stale ? { ...prev, stale: true } : null;
-    if (guard && !inFlight.has(key) && calls.minute === Math.floor(t / MIN) && calls.count >= mbtaBudget) {
+    const used = calls.minute === Math.floor(t / MIN) ? calls.count : 0;
+    if (!inFlight.has(key) && used >= budget) {
       const copy = usable();
       if (copy) return copy;
       throw Object.assign(new Error('Busy'), { busy: true });
@@ -287,8 +289,9 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     }
   }
 
-  // The server's own requests (reminders, stop alerts, nearby): fresh copies only.
-  const mbta = async (path, params) => docOf(await cached(path, params));
+  // The server's own requests (reminders, stop alerts, auto-bell): fresh copies only, stopping at the
+  // key's limit. A refused check retries in RETRY_MS.
+  const mbta = async (path, params) => docOf(await cached(path, params, { budget: mbtaLimit }));
 
   // GET /api/mbta/<path>?<params>: the app's MBTA requests under the server's key. Same origin
   // only, allowlisted, 120/min per IP; a stale copy carries `x-data-age` (seconds).
@@ -304,7 +307,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     if (err) return reply(res, 400, { error: err });
     let e;
     try {
-      e = await cached(mbtaPath, Object.fromEntries(params), { stale: true, guard: true });
+      e = await cached(mbtaPath, Object.fromEntries(params), { stale: true, budget: mbtaBudget });
     } catch (x) {
       if (x.busy) return reply(res, 503, { error: 'Busy' });
       if (x.status && x.status < 500 && x.status !== 429) return reply(res, x.status, { error: x.message });

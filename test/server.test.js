@@ -1756,6 +1756,34 @@ test('GET /api/config serves the RUM IDs that are set, null otherwise', async ()
   } finally { await s.close(); }
 });
 
+test('an oversized trip is refused before any MBTA call', async () => {
+  const s = await setup();
+  try {
+    const big = { ...trip, legs: Array.from({ length: 30 }, () => trip.legs.filter(l => l.kind === 'transit')).flat() };
+    assert.equal((await s.call('POST', '/api/reminders', reminder({ trip: big }))).status, 400);
+    assert.equal((await s.call('POST', '/api/widget', { trips: [{ ...big, id: 'big' }], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null })).status, 400);
+    assert.equal((await s.call('PUT', '/api/auto-bells', autoBells({ days: [3], arriveBy: '08:10' }, { trips: [{ tripRef: 'home', tripName: 'x', trip: big, autoBell: { days: [3], arriveBy: '08:10' } }] }))).status, 400);
+    assert.equal((await s.call('POST', '/api/shares', shareBody({ trip: { ...big, id: 'home' } }))).status, 400);
+    await s.app.tick();
+    assert.deepEqual(s.world.calls, []);
+  } finally { await s.close(); }
+});
+
+test('the server\'s own MBTA calls stop at the per-minute limit; the check retries in 20 s', async () => {
+  const s = await setup();
+  try {
+    const tight = await s.serve({ mbtaLimit: 2 });
+    s.world.clock = at('06:50');
+    assert.equal((await tight.call('POST', '/api/reminders', reminder())).status, 201);
+    await tight.app.tick();
+    assert.deepEqual(s.world.calls, ['/predictions', '/predictions']); // the schedules were refused
+    assert.equal(s.store.all()[0].nextPollAt, at('06:50') + 20_000);
+    s.world.clock += 60_000;
+    await s.app.tick(); // the default limit checks it normally
+    assert.ok(s.world.calls.includes('/schedules'));
+  } finally { await s.close(); }
+});
+
 // ---------- auto-bell ----------
 
 // 2026-09-30 is a Wednesday (3). Bus b1 7:10 → Orange o1 7:33, arriving 8:00 (10-min walk), leave

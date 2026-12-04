@@ -69,6 +69,21 @@ test('validateConfig rejects the old format and bad legs, windows, timingLeg', (
     ['Trip "x": needs at least one transit leg.']);
 });
 
+test('validateConfig: at most 8 transit legs and 4,000 characters per trip', () => {
+  const [base] = structuredClone(EXAMPLE).trips;
+  const bus = base.legs.find(l => l.kind === 'transit');
+  const transfer = { kind: 'transfer', minutes: 5 };
+  const chain = n => Array.from({ length: n }, (_, i) => (i ? [transfer, { ...bus }] : [{ ...bus }])).flat();
+  const cfg = trip => ({ trips: [trip] });
+  assert.deepEqual(validateConfig(cfg({ ...base, legs: chain(8) })), []);
+  assert.deepEqual(validateConfig(cfg({ ...base, legs: chain(9) })), ['Trip "Home to office": has more than 8 transit legs.']);
+  // A realistic Green Line trip with every optional field stays valid.
+  const green = { ...bus, route: 'Green-B', also: ['Green-C', 'Green-D', 'Green-E'], routeLabels: { 'Green-B': 'B', 'Green-C': 'C', 'Green-D': 'D', 'Green-E': 'E' }, lat: 42.35, lon: -71.06, label: 'Green', color: '00843D' };
+  const real = { ...base, name: 'n'.repeat(100), window: { from: '06:00', to: '10:00' }, timingLeg: 0, autoBell: { days: [1, 2], arriveBy: '09:00' }, legs: chain(4).map(l => (l.kind === 'transit' ? { ...green } : l)) };
+  assert.deepEqual(validateConfig(cfg(real)), []);
+  assert.match(validateConfig(cfg({ ...base, name: 'x'.repeat(5000) })).join('\n'), /is too large \(over 4000 characters\)\./);
+});
+
 test('departureCount and stopSlackMinutes default and validate', () => {
   const { departureCount: _, stopSlackMinutes: __, ...bare } = EXAMPLE;
   assert.equal(departureCount(bare), 4);

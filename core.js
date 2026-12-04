@@ -26,6 +26,8 @@ export const ALERT_EFFECTS = new Set([
 
 const HHMM_RE = /^\d{1,2}:\d{2}$/;
 const COLOR_RE = /^[0-9A-Fa-f]{6}$/;
+export const MAX_TRANSIT_LEGS = 8; // each costs the server 2 MBTA requests per check (AUDIT.md #1)
+const MAX_TRIP_CHARS = 4000; // the trip as JSON (a 4-leg Green trip with labels is ~1,600)
 
 function parseHHMM(s) {
   const [h, m] = s.split(':').map(Number);
@@ -60,6 +62,7 @@ export function validateConfig(cfg, { requireIds = false } = {}) {
   }
   cfg.trips.forEach((t, i) => {
     const p = `${tripLabel(cfg.trips, i)}:`;
+    if (JSON.stringify(t)?.length > MAX_TRIP_CHARS) errors.push(`${p} is too large (over ${MAX_TRIP_CHARS} characters).`);
     if (!t?.name) errors.push(`${p} name is required.`);
     if (t?.id === undefined) {
       if (requireIds) errors.push(`${p} id is required.`);
@@ -71,6 +74,7 @@ export function validateConfig(cfg, { requireIds = false } = {}) {
     if (!Array.isArray(t?.legs)) { errors.push(`${p} legs must be an array.`); return; }
     const transitCount = t.legs.filter(l => l?.kind === 'transit').length;
     if (transitCount < 1) errors.push(`${p} needs at least one transit leg.`);
+    if (transitCount > MAX_TRANSIT_LEGS) errors.push(`${p} has more than ${MAX_TRANSIT_LEGS} transit legs.`);
     t.legs.forEach((l, j) => {
       const q = `${p} legs[${j}]`;
       if (l?.kind === 'walk' || l?.kind === 'transfer') {

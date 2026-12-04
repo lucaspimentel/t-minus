@@ -1038,6 +1038,8 @@ maps (the sheet, the planner's options, the trip editor).
 }
 ```
 
+- A trip has at most 8 transit legs and 4,000 characters as JSON (`validateConfig`): the server
+  makes 2 MBTA requests per transit leg on each check.
 - `departureCount`, `stopSlackMinutes`, `wakeMinutes`, `wakeRiding` (boolean), `apiKey`: optional, app-wide.
 - `shareName`: optional text (up to 40 characters), the name on shared rides ("Share my ride"); unset until asked.
 - `trips[].id`: the trip's id (`t` + 8 base36 characters, `newTripId`), set by the app: a new
@@ -1874,7 +1876,8 @@ cache classes in `core.js`):
   `api_key`; otherwise 400), same origin (`Sec-Fetch-Site` or `Origin` from elsewhere: 403),
   120 requests/min per IP (429 with `Retry-After`; the app goes direct), and a budget guard:
   past 800 MBTA calls in a minute, misses get 503 (copies are still served), keeping the rest
-  of the key's 1,000/min for reminders and stop alerts.
+  of the key's 1,000/min for reminders and stop alerts. The server's own calls (reminders, stop
+  alerts, auto-bell) stop at 1,000 a minute (the key's limit); a refused check retries in 20 s.
 - **Kill switch:** `MBTA_PROXY=off` (Railway variable): `/api/mbta/*` answers 503 and the app
   goes direct.
 
