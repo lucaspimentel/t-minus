@@ -1129,7 +1129,11 @@ maps (the sheet, the planner's options, the trip editor).
 - Reset (last section of setup): "Delete all trips and settings" asks to confirm ("Delete all
   trips and settings?", no Undo), cancels pending reminders on the push server, removes every
   `t-minus:*` key except the API key (kept as `{ trips: [], apiKey }`), and reloads to
-  the empty main screen.
+  the empty main screen. It also ends a live share and removes the phone's auto-bell schedules on the
+  server. What those need is kept until the server acknowledges it: `t-minus:share` (the secret and the
+  pending DELETEs, the live share's included, reason `stopped`), the `t-minus:auto-bells` marker (its next
+  sync sends the empty list) and the iOS app's `t-minus:apns-token`. The next launch sends them, and each
+  return to the app until they get through (nothing is sent from the page that reloads).
 - Undo toasts (the main screen's bottom toast, 5 s): Cancel with edits → "Edits discarded ·
   Undo" (reopens the editor with the form; messages and pickers not restored; a generated
   return trip counts as edited); Delete trip (no confirm dialog) → "Trip deleted · Undo";
@@ -2536,7 +2540,7 @@ A trip can be belled automatically on chosen weekdays: "arrive by 10:00am on Tue
   list adds "🔔 Tue Thu · by 10:00am" (`autoBellLabel`). Return trips don't copy it.
 - **To the server:** `PUT /api/auto-bells { subscription, startToken?, stopSlackMinutes, trips:
   [{ tripRef, tripName, trip, autoBell }] }` (`autoBellTrips`; `tripRef`: the trip's id; at most 10), the phone's whole set
-  (empty: none). The app sends it when it changes (stored as `t-minus:auto-bells`, with the
+  (empty: none; Reset keeps the marker so the empty list still goes). The app sends it when it changes (stored as `t-minus:auto-bells`, with the
   subscription and the start token) and at least daily, at launch and on return; from setup's
   Save it may ask for notifications. Stored per phone in the `auto_bells` table; a trip sent
   again with the same id keeps the day it last belled (`lastDate`; a row from before trip ids,
@@ -2601,7 +2605,7 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   the bell moved to a later ride of the trip, "Leaving now" / "At the stop" after the bell.
   Ends at once: "Missed it" (the question's, and the ride card's: the page says "Missed Bus 132
   7:36am"), the bell off, Cancel trip (its Undo resumes the link: the server revives an `ended` share
-  within a minute), Stop sharing, a one-off trip's ✕ removal (Undo resumes), the shared trip deleted or
+  within a minute), Stop sharing, Reset (Delete all trips and settings), a one-off trip's ✕ removal (Undo resumes), the shared trip deleted or
   its state without the bell or a ride (the bell moved to another trip). Ends later: 30 min after the
   arrival as tracked (`SHARE_AFTER_MIN`; the server times it in `shareLive` from the ride's live legs, so
   a late train keeps the link; at most 12 h from creation, `endsAt`). A state that simply goes away

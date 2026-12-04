@@ -37,7 +37,7 @@
       <div class="t">New version available</div>
       <button id="reload-new" class="big-btn" type="button">Reload</button></div>
     <p class="status" id="status"><span id="status-text">Loading…</span><span id="retry-wrap" hidden> · <button class="link" id="retry" type="button">Retry</button></span></p>
-    <footer class="version">Version 2026-12-03 · d5dca7d512</footer>
+    <footer class="version">Version 2026-12-03 · e9bbb81edd</footer>
   </div>
   <section id="setup" class="setup" hidden></section>
   <div id="map-sheet" class="map-sheet" role="dialog" aria-modal="true" aria-labelledby="map-title" hidden>
@@ -2555,9 +2555,16 @@ $('oneoff-remove').onclick = () => removeOneOff();
 // stored except the API key (and the tests' push-server override), and reloads to first run.
 function resetApp(apiKey) {
   for (const rem of Object.values(reminders)) pushApi('DELETE', `/reminders/${rem.id}`).catch(() => {});
+  // Kept until the server has them, and sent by the next launch (sendRevocations, syncAutoBells): the
+  // live share's DELETE with the pending ones and their secret, and the auto-bell marker (an empty list
+  // goes then), with the iOS app's device token its subscription needs.
+  const sh = shareStore();
+  const pending = [...(sh.pending ?? []), ...(sh.share ? [{ id: sh.share.id, reason: 'stopped' }] : [])].map(({ retryAt, ...d }) => d);
+  const keep = new Set(['t-minus:push-server', ...(pending.length ? [KEY_SHARE] : []), ...(store.get(KEY_AUTO_BELLS) ? [KEY_AUTO_BELLS, KEY_APNS] : [])]);
   try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith(P) && k !== 't-minus:push-server') localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(P) && !keep.has(k)) localStorage.removeItem(k);
   } catch {}
+  if (pending.length) saveShare({ secret: sh.secret, pending }); // without `share`: nothing live is left
   if (apiKey) store.set(KEY_CONFIG, { trips: [], apiKey });
   location.reload();
 }
@@ -3082,6 +3089,7 @@ document.addEventListener('visibilitychange', () => {
     widgetSent = null; // the widget may have fallen behind
     if (!setupView) { refresh(); locate(); }
     syncAutoBells();
+    sendRevocations();
     if (native) {
       adoptBells().then(checkDismissedCards).then(takeBoarding);
       // Back from iOS Settings: the permissions (setup's rows, the boarding setting, the bell).

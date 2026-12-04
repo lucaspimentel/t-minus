@@ -4,7 +4,7 @@
 // Orange 7:56 → 8:11, a 10-min walk: arrive 8:21.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, commute } from './helpers.js';
+import { openApp, tick, tickTo, at, commute, CONFIG } from './helpers.js';
 import { series } from './fake-mbta.js';
 
 test.beforeEach(({ page }) => {
@@ -635,4 +635,55 @@ test('a new share keeps the DELETEs still pending', async ({ page, context }) =>
   await tick(page, 1000);
   await share(page);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:share')).pending)).toHaveLength(1);
+});
+
+test('Reset ends the live share and removes the auto-bells on the server, again at the next launch when the first try fails', async ({ page, context }) => {
+  const sub = { endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } };
+  await page.addInitScript(sub => {
+    Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', { get: () => Promise.resolve({ pushManager: { getSubscription: async () => ({ toJSON: () => sub }) } }) });
+  }, sub);
+  const config = { ...CONFIG, apiKey: 'k1', shareName: 'Lucas', trips: [{ ...CONFIG.trips[0], autoBell: { days: [1], arriveBy: '09:00' } }, CONFIG.trips[1]] };
+  let down = false;
+  const autoBells = [];
+  const deletes = [];
+  await page.route(/\/api\/bells/, route => route.fulfill({ json: { bells: [] } }));
+  await page.route(/\/api\/auto-bells/, route => {
+    autoBells.push(route.request().postDataJSON());
+    return down ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { next: [] } });
+  });
+  await page.route(/\/api\/shares\/[\w-]{22}\?/, route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    deletes.push(route.request().url());
+    return down ? route.fulfill({ status: 503, json: {} }) : route.fallback();
+  });
+  const { server } = await openShareApp(page, context, { config });
+  await expect.poll(() => autoBells.at(-1)?.trips.length).toBe(1);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('t-minus:auto-bells'))).not.toBeNull();
+  await belled(page);
+  const url = await share(page);
+  const id = url.split('/').at(-1);
+
+  // The server is down for the reset: nothing gets through, and what the next launch needs is kept.
+  down = true;
+  await page.locator('#open-setup').click();
+  page.once('dialog', d => d.accept());
+  await page.getByRole('button', { name: 'Delete all trips and settings' }).click();
+  await page.locator('.empty .big-btn').waitFor();
+  await expect.poll(() => autoBells.at(-1)?.trips).toEqual([]);
+  await expect.poll(() => deletes.length).toBeGreaterThanOrEqual(1);
+  const kept = await page.evaluate(() => ({ marker: localStorage.getItem('t-minus:auto-bells'), share: JSON.parse(localStorage.getItem('t-minus:share')), config: JSON.parse(localStorage.getItem('t-minus:config')) }));
+  expect(kept.marker).not.toBeNull();
+  expect(kept.share).toMatchObject({ secret: expect.any(String), pending: [{ id, reason: 'stopped' }] });
+  expect(kept.share.share ?? null).toBeNull();
+  expect(kept.config).toEqual({ trips: [], apiKey: 'k1' });
+  expect((await server.store.shareGet(id)).end).toBeNull(); // the link is still live
+
+  // The next launch, with the server back: the empty list and the DELETE go, and the keys are dropped.
+  down = false;
+  await tick(page, 31_000);
+  await page.reload();
+  await expect.poll(() => autoBells.at(-1)?.trips).toEqual([]);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('t-minus:auto-bells'))).toBeNull();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:share')).pending)).toEqual([]);
+  expect((await server.store.shareGet(id)).end.reason).toBe('stopped');
 });
