@@ -9,7 +9,7 @@ links, with SQLite on one Railway instance.
 Load assumed: one author and a few devices, but the API is public. The abuse findings assume one
 client can call it repeatedly for an hour.
 
-Status: findings 1-4, 16, 17 and 20 are fixed (group A). The rest are grouped by area below, to be planned one group at a
+Status: findings 1-4, 10, 16, 17 and 20 are fixed (groups A and B). The rest are grouped by area below, to be planned one group at a
 time in the order shown, with one commit per finding. Each finding keeps its original number and
 severity (must, should or nice to fix).
 
@@ -22,6 +22,7 @@ severity (must, should or nice to fix).
 17. **Retrying a reminder can create duplicate pushes**: fixed in `ca115e2`.
 16. **Two thousand share requests can block sharing for everyone**: fixed in `1863f34`.
 20. **An oversized request gets a connection reset instead of the intended 413**: fixed in `6dcc919`.
+10. **The local server and browser tests use broken Windows file paths**: fixed in `8e9d6fd`.
 
 <details>
 <summary>Original findings 1-3</summary>
@@ -47,14 +48,6 @@ severity (must, should or nice to fix).
 </details>
 
 The line numbers below are from `c743a07`. Recheck them when planning each group.
-
-## Group B: Windows paths (unblocks the browser tests for groups C and E)
-
-10. **The local server and browser tests use broken Windows file paths** (should; `server/main.mjs:L57`, `server/node-deps.mjs:L9`, `test/browser/server.mjs:L8-L21`, `test/browser/fake-mbta.js:L97`)
-    - **What this is:** These files turn a file URL into a path with `.pathname`.
-    - **Problem:** On this Windows checkout the root is `/D:/source/...`, and `join` produces `D:\D:\source\...`; a direct read failed with ENOENT. The browser server returned 404 for `/index.html`, so `npm run test:browser` timed out before running tests.
-    - **Fix:** Use `fileURLToPath()` for all three roots. Add a Windows smoke test for `readStaticFile` and run the browser suite on Windows once.
-    - **If we skip it:** The documented local run and browser tests remain unusable on Windows, although Linux production and CI are unaffected.
 
 ## Group C: shares and reset (`index.html`, `share.js`, browser specs)
 
