@@ -751,9 +751,11 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     if (req.method === 'PUT' && sh) {
       let b;
       try { b = JSON.parse(await readBody(req)); } catch (e) { return reply(res, e.status ?? 400, { error: e.status ? 'Body too large' : 'Invalid JSON' }); }
-      const rec = store.shareGet(sh[1]);
+      let rec = store.shareGet(sh[1]);
       if (!rec) return reply(res, 404, { error: 'Not found' });
       if (!(await shareAuthorized(req, rec))) return reply(res, 401, { error: 'Not authorized' });
+      rec = store.shareGet(sh[1]); // read again: a DELETE may have ended it during the wait
+      if (!rec) return reply(res, 404, { error: 'Not found' });
       if (sharePutLimited(rec.id, t)) return reply(res, 429, { error: 'Too many requests' }, retryAfter(t));
       if (rec.end) {
         if (!(b?.resume === true && rec.end.reason === 'ended' && t - rec.end.at <= SHARE_RESUME_MS)) return reply(res, 410, { error: 'Ended' });
@@ -777,9 +779,11 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       return reply(res, 204, undefined);
     }
     if (req.method === 'DELETE' && sh) {
-      const rec = store.shareGet(sh[1]);
+      let rec = store.shareGet(sh[1]);
       if (!rec) return reply(res, 204, undefined);
       if (!(await shareAuthorized(req, rec))) return reply(res, 401, { error: 'Not authorized' });
+      rec = store.shareGet(sh[1]); // read again: a PUT may have changed it during the wait
+      if (!rec) return reply(res, 204, undefined);
       const q = url.searchParams;
       const reason = ['ended', 'missed'].includes(q.get('reason')) ? q.get('reason') : 'stopped';
       const extra = {};
@@ -1713,6 +1717,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       } else a.nextAt = t + RETRY_MS;
       return store.updateAutoBell(a);
     }
+    if (!store.autoBellsFor(a.subscription.endpoint).some(x => x.id === a.id)) return; // replaced or removed while it waited
     const row = autoBellRow(docs.rows, next.target);
     if (!row) return done('no ride');
     const iso = ms => new Date(ms).toISOString();
@@ -1763,8 +1768,12 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       limited.prune(now());
       proxyLimited.prune(now());
       for (const a of store.dueAutoBells(now())) await checkAutoBell(a);
-      for (const rem of store.due(now())) {
-        if (!(await (rem.kind === 'ride' ? checkFollowed(rem) : check(rem)))) store.update(rem);
+      for (const { id } of store.due(now())) {
+        const rem = store.get(id); // read again: an earlier check's waits may have let the app change it
+        if (!rem) continue;
+        // A lost write leaves the row due: the next tick checks the app's version, so a push the lost
+        // check sent can go out once more, with the same tag.
+        if (!(await (rem.kind === 'ride' ? checkFollowed(rem) : check(rem))) && !store.update(rem)) log(`${id}: changed during its check, checked again next tick`);
       }
     } finally {
       ticking = false;

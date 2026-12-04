@@ -61,8 +61,9 @@ export function openStore(dir) {
   `);
   const q = {
     add: db.prepare('INSERT INTO reminders (id, endpoint, next_poll_at, body) VALUES (?, ?, ?, ?)'),
-    // Never inserts: a reminder deleted while a tick waited on the MBTA stays deleted.
-    update: db.prepare('UPDATE reminders SET next_poll_at = ?, body = ? WHERE id = ?'),
+    // Never inserts, and writes only over the revision it read: a reminder deleted or changed
+    // while a tick waited on the MBTA stays as the app left it.
+    update: db.prepare("UPDATE reminders SET next_poll_at = ?, body = ? WHERE id = ? AND coalesce(json_extract(body, '$.rev'), 0) = ?"),
     delete: db.prepare('DELETE FROM reminders WHERE id = ?'),
     get: db.prepare('SELECT body FROM reminders WHERE id = ?'),
     due: db.prepare('SELECT body FROM reminders WHERE next_poll_at <= ? ORDER BY next_poll_at'),
@@ -102,7 +103,12 @@ export function openStore(dir) {
   const parse = rows => rows.map(r => JSON.parse(r.body));
   return {
     add: r => { q.add.run(r.id, r.subscription.endpoint, r.nextPollAt, JSON.stringify(r)); },
-    update: r => { q.update.run(r.nextPollAt, JSON.stringify(r), r.id); },
+    update: r => {
+      const rev = r.rev ?? 0;
+      const ok = q.update.run(r.nextPollAt, JSON.stringify({ ...r, rev: rev + 1 }), r.id, rev).changes > 0;
+      if (ok) r.rev = rev + 1;
+      return ok;
+    },
     delete: id => q.delete.run(id).changes > 0,
     get: id => parse([q.get.get(id)].filter(Boolean))[0] ?? null,
     due: t => parse(q.due.all(t)),

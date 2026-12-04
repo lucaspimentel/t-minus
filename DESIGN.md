@@ -1659,7 +1659,9 @@ service on Railway (`server/`), which also serves the app (see Hosting).
   `$DATA_DIR/reminders.db` on a Railway volume: columns for what the server queries (`id`,
   `endpoint`, `next_poll_at`) and the whole reminder as JSON (`body`), so its shape can change
   without a migration. Writes are per row; a tick's update never inserts, so a reminder deleted
-  while the tick waited on the MBTA stays deleted. The old `reminders.json` was not imported.
+  while the tick waited on the MBTA stays deleted. Each reminder carries a `rev` in its JSON, and an
+  update writes only over the revision it read: a change the app made while the tick waited on the
+  MBTA is kept, the row stays due, and the next tick checks it from the new state. The old `reminders.json` was not imported.
   Every push sent (reminders, stop alerts, tests; failures with their status) is logged in
   `push_log` (endpoint, time, kind, ref, trip name, title, body, ok, error): kept 24 h, the
   newest 50 per phone. Each check also stores `lastCheckAt` on its entry.
@@ -2563,7 +2565,7 @@ A trip can be belled automatically on chosen weekdays: "arrive by 10:00am on Tue
   until the target.
 - **Not belled** that day: this phone already has a bell (one at a time; a manual bell stays),
   or rides that trip (by its id), both checked at the bell; or no ride at all (at the lookup or
-  the bell). Each is logged.
+  the bell); or its schedule was replaced or removed while the bell's check waited. Each is logged.
 - **In the app:** `POST /api/bells { subscription }` lists the server's bells (`adoptBells`, at
   launch and on return; `tripRef: null` for one from before trip ids, deleted): each is pinned on its trip and kept as that trip's reminder, as if
   belled here; one already under way on that trip keeps its state and the server's bell is
@@ -2655,7 +2657,7 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   timing of the answer (`shareInflight`; a change or end drops it); `GET /r/<id>` counts against the IP's
   and the link's limits, and over them serves the page with the plain preview ("Lucas shared a ride",
   "Live on T-Minus") without timing anything. Records are
-  kept 24 h past the end, then pruned. Limits: a link 120 looks and 20 changes a minute (429 with
+  kept 24 h past the end, then pruned. A PUT or DELETE reads the record again after checking the secret. Limits: a link 120 looks and 20 changes a minute (429 with
   `retry-after`), 2000 live shares (503), the IP's 30 a minute.
 - **App (`index.html`):** `KEY_SHARE` `{ secret, share: { id, tripRef, sig, tripJson, sentAt, resume,
   retryAt } | null, pending: [{ id, reason, leg, dep, retryAt }] }`; `syncShare` (from each render) PUTs the changed state at most every 4 s, retries after 30 s,

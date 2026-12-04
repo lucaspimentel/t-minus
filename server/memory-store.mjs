@@ -22,7 +22,11 @@ export function createMemoryStore() {
     },
     update: r => {
       const row = reminders.get(r.id);
-      if (row) Object.assign(row, { nextPollAt: r.nextPollAt, body: copy(r) });
+      const rev = r.rev ?? 0;
+      if (!row || (row.body.rev ?? 0) !== rev) return false;
+      Object.assign(row, { nextPollAt: r.nextPollAt, body: copy({ ...r, rev: rev + 1 }) });
+      r.rev = rev + 1;
+      return true;
     },
     delete: id => reminders.delete(id),
     get: id => (reminders.has(id) ? copy(reminders.get(id).body) : null),

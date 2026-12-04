@@ -543,6 +543,56 @@ test('a reminder deleted during a tick is not restored', async () => {
   } finally { await s.close(); }
 });
 
+test('a change the app makes during a check is kept, and the next tick checks it', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('06:50');
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    s.world.clock = at('06:54');
+    let release;
+    s.world.gate = new Promise(r => { release = r; });
+    const ticking = s.app.tick();
+    assert.equal((await s.call('PUT', `/api/reminders/${id}`, { started: { atStop: at('07:08') } })).status, 204);
+    release();
+    await ticking;
+    assert.deepEqual(s.store.get(id).started, { atStop: at('07:08') });
+    s.world.gate = null;
+    for (const t of [at('06:54') + 5000, at('06:59'), at('07:04')]) { s.world.clock = t; await s.app.tick(); }
+    assert.deepEqual(s.sent.map(p => p.title), ['Leave in 10 min · Home to office']); // the stale check's; none after it started
+  } finally { await s.close(); }
+});
+
+test('a ride changed during its check keeps the change', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    const { id } = await (await s.call('POST', '/api/rides', followed())).json();
+    let release;
+    s.world.gate = new Promise(r => { release = r; });
+    const ticking = s.app.tick();
+    assert.equal((await s.call('PUT', `/api/rides/${id}`, { alerts: false })).status, 204);
+    release();
+    await ticking;
+    assert.equal(s.store.get(id).alerts, false);
+  } finally { await s.close(); }
+});
+
+test('auto-bell: a schedule removed while its bell step waited creates no reminder', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('06:30');
+    withB2(s);
+    await s.call('PUT', '/api/auto-bells', autoBells({ days: [3], arriveBy: '08:10' }));
+    let release;
+    s.world.gate = new Promise(r => { release = r; });
+    const ticking = s.app.tick();
+    await s.call('PUT', '/api/auto-bells', { subscription: subscription(), stopSlackMinutes: 1, trips: [] });
+    release();
+    await ticking;
+    assert.equal(autoRems(s).length, 0);
+  } finally { await s.close(); }
+});
+
 test('an old reminders.json is ignored', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'leave-by-'));
   await writeFile(join(dir, 'reminders.json'), JSON.stringify([{ id: 'old', nextPollAt: 0 }]));
@@ -1883,7 +1933,7 @@ test('auto-bell: looked up 4 h before the target, belled 1 h before its leave-by
     // Next Wednesday's lookup.
     assert.equal(autoRow(s).nextAt, at('04:10') + 7 * 24 * 3600_000);
     // A bell from before trip ids (`auto.index`): listed without a tripRef (the app deletes it).
-    s.store.update({ ...rem, auto: { index: 0, dep: rem.auto.dep, legs: rem.auto.legs } });
+    s.store.update({ ...s.store.get(rem.id), auto: { index: 0, dep: rem.auto.dep, legs: rem.auto.legs } });
     const old = (await (await s.call('POST', '/api/bells', { subscription: subscription() })).json()).bells;
     assert.equal(old[0].tripRef, null);
   } finally { await s.close(); }
