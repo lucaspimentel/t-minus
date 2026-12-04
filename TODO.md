@@ -15,7 +15,7 @@ The widget’s large size is done: “More rides” or the trip timeline before 
 
 ## Code audit (2026-12-03)
 
-The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound request limits) are fixed; the rest are grouped there (A-E) and go one group at a time, starting with A (stale reminder writes).
+The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound request limits) and group A (server state: 4, 16, 17, 20) are fixed; the rest are grouped there (B-E) and go one group at a time, starting with B (Windows paths).
 
 ## Rides (2026-11-10, one by one)
 

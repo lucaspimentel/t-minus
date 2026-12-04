@@ -9,7 +9,7 @@ links, with SQLite on one Railway instance.
 Load assumed: one author and a few devices, but the API is public. The abuse findings assume one
 client can call it repeatedly for an hour.
 
-Status: findings 1-3 are fixed. The rest are grouped by area below, to be planned one group at a
+Status: findings 1-4, 16, 17 and 20 are fixed (group A). The rest are grouped by area below, to be planned one group at a
 time in the order shown, with one commit per finding. Each finding keeps its original number and
 severity (must, should or nice to fix).
 
@@ -18,6 +18,10 @@ severity (must, should or nice to fix).
 1. **A small trip can flood the MBTA API**: fixed in `100a8f1`.
 2. **Public planning and widget calls bypass the MBTA budget guard**: fixed in `2f71909`.
 3. **The MBTA cache limits rows, not bytes**: fixed in `990e4ba`.
+4. **A polling check can overwrite a newer user action**: fixed in `3ed3603`.
+17. **Retrying a reminder can create duplicate pushes**: fixed in `ca115e2`.
+16. **Two thousand share requests can block sharing for everyone**: fixed in `1863f34`.
+20. **An oversized request gets a connection reset instead of the intended 413**: fixed in `6dcc919`.
 
 <details>
 <summary>Original findings 1-3</summary>
@@ -43,32 +47,6 @@ severity (must, should or nice to fix).
 </details>
 
 The line numbers below are from `c743a07`. Recheck them when planning each group.
-
-## Group A: server state (`server/app.mjs`, the stores, `test/server.test.js`)
-
-4. **A polling check can overwrite a newer user action** (must; `server/app.mjs:L1325-L1360`, `L1748-L1749`)
-   - **What this is:** `tick()` reads a reminder, waits on MBTA requests, then writes that same object back.
-   - **Problem:** A `PUT` that arrives during the wait is overwritten. With a gated test fetch, setting `started` for "Leaving now" was lost when the tick finished, so the server can keep sending alerts for a trip the rider already started.
-   - **Fix:** Store a revision with each row and make the tick's write conditional on it; on conflict, re-read and apply the check to the new state. Test the gated case and assert the `started` value survives.
-   - **If we skip it:** Card tokens, dismissed cards, vehicle picks and "Leaving now" state can silently revert while a request is in flight.
-
-17. **Retrying a reminder can create duplicate pushes** (should; `server/app.mjs:L640-L657`, `index.html:L1378-L1394`)
-    - **What this is:** Every `POST /api/reminders` creates a fresh UUID and row.
-    - **Problem:** If the server saves a reminder but the response is lost, the user's retry creates a second row. The app only remembers the second ID, so both can send the same heads-ups and the invisible one also consumes the five-reminder cap.
-    - **Fix:** Send an idempotency key for each bell attempt and enforce it server-side, returning the original ID on retry. Test two POSTs with the same key and one with a new key.
-    - **If we skip it:** A normal network retry can produce duplicate notifications that the user cannot clear from the app.
-
-16. **Two thousand share requests can block sharing for everyone** (should; `server/app.mjs:L38`, `L714-L729`, `L895-L905`, `server/store.mjs:L146-L147`)
-    - **What this is:** `MAX_SHARES` is a global count of all rows in the share table.
-    - **Problem:** Valid POSTs from one client can fill that count in about 67 minutes at the normal rate limit. Untouched records can remain until 12 hours plus one day, and the client can refill them, so new shares get 503 even though there is no per-user quota.
-    - **Fix:** Count only live shares and add a per-IP creation limit, as the TODO already suggests. Test that expired rows do not block creation and one source cannot fill the global pool.
-    - **If we skip it:** One person can turn off ride sharing for every user for more than a day.
-
-20. **An oversized request gets a connection reset instead of the intended 413** (nice; `server/app.mjs:L339-L349`, `L506`)
-    - **What this is:** `readBody()` rejects bodies over 16 KiB and immediately destroys the request socket.
-    - **Problem:** A local 17 KiB POST failed with `ECONNRESET`; the caller cannot receive the `413 Body too large` response the handler tries to send. A naive fix must also avoid allocating the final buffer using the oversized byte count.
-    - **Fix:** Stop buffering, reject once, drain or close after the response, and skip the final allocation. Test that a 17 KiB body receives status 413.
-    - **If we skip it:** Clients and logs see a network failure instead of a useful request error.
 
 ## Group B: Windows paths (unblocks the browser tests for groups C and E)
 
