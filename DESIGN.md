@@ -2603,7 +2603,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
 - **What the link follows:** the trip's ride, as the app's state changes (`followState`, the widget's
   `state` shape): a missed connection re-planned, "Different train?" / "Different connection?" picks,
   the bell moved to a later ride of the trip, "Leaving now" / "At the stop" after the bell.
-  Ends at once: "Missed it" (the question's, and the ride card's: the page says "Missed Bus 132
+  Ends at once: a cancel or bell off while Share is still waiting for the server (the new link is
+  deleted and the share sheet doesn't open), "Missed it" (the question's, and the ride card's: the page says "Missed Bus 132
   7:36am"), the bell off, Cancel trip (its Undo resumes the link: the server revives an `ended` share
   within a minute), Stop sharing, Reset (Delete all trips and settings), a one-off trip's ✕ removal (Undo resumes), the shared trip deleted or
   its state without the bell or a ride (the bell moved to another trip). Ends later: 30 min after the

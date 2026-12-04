@@ -153,6 +153,31 @@ test('Cancel trip in the bar ends the page; a blank name reads "Shared ride"', a
   await expect(page.getByRole('button', { name: /^Shar/ })).toHaveCount(0);
 });
 
+test('Cancel trip while Share waits for the server: the link is deleted and never offered', async ({ page, context }) => {
+  const { mbta, server } = await openShareApp(page, context, { config: { ...CONFIG, shareName: 'Lucas' } });
+  await belled(page);
+  let posted = false;
+  let release;
+  const gate = new Promise(r => { release = r; });
+  await page.route(/\/api\/shares$/, async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    posted = true;
+    await gate;
+    await route.fallback(); // the context route (the real server) then creates it
+  });
+  await page.locator('.row.tracked').getByRole('button', { name: 'Share', exact: true }).click();
+  await expect.poll(() => posted).toBe(true);
+  await bar(page).getByRole('button', { name: 'Cancel' }).click();
+  release();
+  await tick(page, 1000);
+  await expect.poll(() => mbta.shareCalls.find(c => c.method === 'DELETE')?.path).toMatch(/^\/api\/shares\/[\w-]{22}$/);
+  const id = mbta.shareCalls.find(c => c.method === 'DELETE').path.split('/').at(-1);
+  expect(await page.evaluate(() => window.sharedWith)).toEqual([]);
+  await expect(page.getByRole('button', { name: /^Shar/ })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => { const s = JSON.parse(localStorage.getItem('t-minus:share')); return [s.share ?? null, s.pending]; })).toEqual([null, []]);
+  expect((await server.store.shareGet(id)).end.reason).toBe('stopped');
+});
+
 test('the Undo of Cancel trip resumes the same link', async ({ page, context }) => {
   const { mbta } = await openShareApp(page, context);
   await belled(page);

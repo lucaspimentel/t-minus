@@ -37,7 +37,7 @@
       <div class="t">New version available</div>
       <button id="reload-new" class="big-btn" type="button">Reload</button></div>
     <p class="status" id="status"><span id="status-text">Loading…</span><span id="retry-wrap" hidden> · <button class="link" id="retry" type="button">Retry</button></span></p>
-    <footer class="version">Version 2026-12-03 · e9bbb81edd</footer>
+    <footer class="version">Version 2026-12-03 · 1fcaa61cca</footer>
   </div>
   <section id="setup" class="setup" hidden></section>
   <div id="map-sheet" class="map-sheet" role="dialog" aria-modal="true" aria-labelledby="map-title" hidden>
@@ -1647,6 +1647,9 @@ async function startShare() {
   if (!res?.ok) { showToast("Couldn't start sharing"); return; }
   const { id, secret } = await res.json();
   saveShare({ ...shareStore(), secret: secret ?? sh.secret, share: { id, tripRef: ref, sig: p.sig, tripJson: p.tripJson, sentAt: Date.now() } });
+  // Cancelled (bell off, Cancel trip) while the POST was out: the new link is revoked, never offered.
+  const now = store.get(KEY_EN_ROUTE)?.[ref];
+  if (!(now?.ride || now?.pinned)) { endShare('stopped'); render(); return; }
   render();
   await shareLink(id, true);
 }
