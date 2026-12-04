@@ -36,20 +36,21 @@ const SHARE_VIEW_TTL = 15_000; // a share's answer is timed once per this, howev
 const SHARE_GET_LIMIT = 120; // a link's looks per minute
 const SHARE_PUT_LIMIT = 20; // its changes per minute
 const MAX_SHARES = 2000;
+const SHARE_CREATE_LIMIT = 10; // new shares per IP per hour
 const SHARE_MAX_MIN = 12 * 60; // a link lasts at most this long from its creation
 const HTML_HEADERS = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' };
 
-// A fixed window per key (an IP, a link): true once the key passes `max` requests this minute.
-// `prune(t)` drops the keys of earlier minutes.
-function minuteLimiter(max) {
+// A fixed window per key (an IP, a link): true once the key passes `max` requests this window
+// (a minute unless given). `prune(t)` drops the keys of earlier windows.
+function minuteLimiter(max, window = MIN) {
   const hits = new Map(); // key -> { minute, count }
   const limited = (key, t) => {
-    const minute = Math.floor(t / MIN);
+    const minute = Math.floor(t / window);
     let h = hits.get(key);
     if (!h || h.minute !== minute) { h = { minute, count: 0 }; hits.set(key, h); }
     return ++h.count > max;
   };
-  limited.prune = t => { for (const [k, h] of hits) if (h.minute !== Math.floor(t / MIN)) hits.delete(k); };
+  limited.prune = t => { for (const [k, h] of hits) if (h.minute !== Math.floor(t / window)) hits.delete(k); };
   return limited;
 }
 const retryAfter = t => ({ 'retry-after': String(Math.ceil((MIN - (t % MIN)) / 1000)) });
@@ -206,7 +207,7 @@ function nominatimPlaces(list) {
   }));
 }
 
-export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, mbtaLimit = MBTA_LIMIT, publicBudget = PUBLIC_BUDGET, cacheBytes = MAX_CACHE_BYTES, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
+export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey, publicKey, publicUrl = PUBLIC_URL, staticRoot = null, proxy = true, mbtaBudget = MBTA_BUDGET, mbtaLimit = MBTA_LIMIT, publicBudget = PUBLIC_BUDGET, maxShares = MAX_SHARES, cacheBytes = MAX_CACHE_BYTES, log = () => {}, sendTimeoutMs = SEND_TIMEOUT_MS, rum = {}, env = null, commit = null, hash = null, gzip = null, readStaticFile = null }) {
   // A push that never finishes fails after sendTimeoutMs instead of stopping the loop (2026-10-19:
   // a hung APNs push held the loop for an hour: no reminders went out until a restart).
   const send = (sub, payload) => {
@@ -738,7 +739,9 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     if (req.method === 'POST' && path === '/shares') {
       const err = shareRequestError(body);
       if (err) return reply(res, 400, { error: err });
-      if (store.shareCount() >= MAX_SHARES) return reply(res, 503, { error: 'Too many shared rides' });
+      if (shareCreateLimited(ip, t)) return reply(res, 429, { error: 'Too many new shares' });
+      // Only live shares count: an ended share, or one past its end, expires within a day (shareTimes).
+      if (store.shareCount(t + DAY) >= maxShares) return reply(res, 503, { error: 'Too many shared rides' });
       const secret = body.secret ?? randomToken(32);
       const owner = await hashSecret(secret);
       const rec = {
@@ -910,12 +913,14 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   const shareInflight = new Map(); // id -> the answer being timed: a look meanwhile joins it
   const shareGetLimited = minuteLimiter(SHARE_GET_LIMIT); // a link's looks
   const sharePutLimited = minuteLimiter(SHARE_PUT_LIMIT); // its changes
+  const shareCreateLimited = minuteLimiter(SHARE_CREATE_LIMIT, 60 * MIN); // an IP's new shares, in memory: reset by a restart
   const stateLegs = st => st.ride?.legs ?? st.target.legs;
   // The tick drops answers past their time and the limits' earlier minutes.
   function pruneShareMemo(t) {
     for (const [id, m] of shareMemo) if (t - m.at >= SHARE_VIEW_TTL) shareMemo.delete(id);
     shareGetLimited.prune(t);
     sharePutLimited.prune(t);
+    shareCreateLimited.prune(t);
   }
 
   // The link works until SHARE_AFTER_MIN after the arrival as tracked (shareLive: a late train keeps

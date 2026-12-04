@@ -91,7 +91,7 @@ export function openStore(dir) {
     shareGet: db.prepare('SELECT body FROM shares WHERE id = ?'),
     sharesFor: db.prepare('SELECT body FROM shares WHERE owner = ?'),
     sharePrune: db.prepare('DELETE FROM shares WHERE expires_at < ?'),
-    shareCount: db.prepare('SELECT count(*) AS n FROM shares'),
+    shareCount: db.prepare('SELECT count(*) AS n FROM shares WHERE expires_at > ?'),
     cacheGet: db.prepare('SELECT body, last_modified, fetched_at FROM mbta_cache WHERE key = ?'),
     cachePut: db.prepare('INSERT OR REPLACE INTO mbta_cache (key, body, last_modified, fetched_at) VALUES (?, ?, ?, ?)'),
     cacheTouch: db.prepare('UPDATE mbta_cache SET fetched_at = ? WHERE key = ?'),
@@ -152,7 +152,7 @@ export function openStore(dir) {
     shareGet: id => parse([q.shareGet.get(id)].filter(Boolean))[0] ?? null,
     sharesFor: owner => parse(q.sharesFor.all(owner)),
     sharePrune: t => Number(q.sharePrune.run(t).changes),
-    shareCount: () => q.shareCount.get().n,
+    shareCount: after => q.shareCount.get(after).n,
     // { text, lastModified, at } or null.
     cacheGet: key => {
       const r = q.cacheGet.get(key);

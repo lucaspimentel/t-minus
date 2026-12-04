@@ -79,7 +79,7 @@ export function createMemoryStore() {
       for (const [id, r] of shares) if (r.expiresAt < t) { shares.delete(id); n++; }
       return n;
     },
-    shareCount: () => shares.size,
+    shareCount: after => [...shares.values()].filter(r => r.expiresAt > after).length,
     cacheGet: key => (cache.has(key) ? { ...cache.get(key) } : null),
     cachePut: (key, e) => { cache.set(key, { text: e.text, lastModified: e.lastModified ?? null, at: e.at }); },
     cacheTouch: (key, at) => { if (cache.has(key)) cache.get(key).at = at; },

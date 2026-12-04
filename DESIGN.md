@@ -2660,7 +2660,7 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   and the link's limits, and over them serves the page with the plain preview ("Lucas shared a ride",
   "Live on T-Minus") without timing anything. Records are
   kept 24 h past the end, then pruned. A PUT or DELETE reads the record again after checking the secret. Limits: a link 120 looks and 20 changes a minute (429 with
-  `retry-after`), 2000 live shares (503), the IP's 30 a minute.
+  `retry-after`), 2000 live shares (503; ended records and those past their end don't count), 10 new shares an hour per IP (429), the IP's 30 a minute.
 - **App (`index.html`):** `KEY_SHARE` `{ secret, share: { id, tripRef, sig, tripJson, sentAt, resume,
   retryAt } | null, pending: [{ id, reason, leg, dep, retryAt }] }`; `syncShare` (from each render) PUTs the changed state at most every 4 s, retries after 30 s,
   and ends the share where the rider does; `endShare`, `resumeShare`, `startShare`.

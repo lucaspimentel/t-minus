@@ -12,6 +12,7 @@ import { openStore } from '../server/store.mjs';
 import { nodeDeps, hash } from '../server/node-deps.mjs';
 import { legQuery, predictionQuery, tripShape, shapesQuery, mbtaCacheKey } from '../core.js';
 
+const DAY = 24 * 3600_000;
 const at = hhmm => Date.parse(`2026-09-30T${hhmm}:00-04:00`);
 const iso = hhmm => `2026-09-30T${hhmm}:00-04:00`;
 const [trip] = JSON.parse(readFileSync('test/fixtures/bus-orange.json', 'utf8')).trips;
@@ -2304,6 +2305,32 @@ const shareBody = (extra = {}) => ({
 });
 const auth = (secret = SECRET) => ({ authorization: `Bearer ${secret}` });
 const look = async (s, id, headers = {}) => (await s.call('GET', `/api/shares/${id}`, undefined, null, headers)).json();
+
+test('shares: ended and expired records do not count against the cap, live ones do', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:00');
+    const tight = await s.serve({ maxShares: 2 });
+    for (const n of [1, 2]) s.store.shareAdd({ id: `${'e'.repeat(20)}${n}`, owner: 'o', expiresAt: at('07:00') + DAY - 1 }); // ended
+    const post = ip => tight.call('POST', '/api/shares', shareBody(), null, { 'x-forwarded-for': ip });
+    assert.equal((await post('10.2.0.1')).status, 201);
+    assert.equal((await post('10.2.0.2')).status, 201);
+    assert.equal((await post('10.2.0.3')).status, 503);
+  } finally { await s.close(); }
+});
+
+test('shares: one IP can start 10 an hour', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:00');
+    const post = ip => s.call('POST', '/api/shares', shareBody(), null, { 'x-forwarded-for': ip });
+    for (let i = 0; i < 10; i++) assert.equal((await post('10.3.0.1')).status, 201);
+    assert.equal((await post('10.3.0.1')).status, 429);
+    assert.equal((await post('10.3.0.2')).status, 201);
+    s.world.clock += 60 * 60_000;
+    assert.equal((await post('10.3.0.1')).status, 201);
+  } finally { await s.close(); }
+});
 
 test('shares: created without the trip name; the answer follows the bell, then moves on with the app closed', async () => {
   const s = await setup();

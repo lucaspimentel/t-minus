@@ -42,7 +42,7 @@ function run(store) {
   out.push(store.shareGet('s1').n); // a copy
   store.shareUpdate({ ...s1, expiresAt: 300 });
   store.shareUpdate(sh('gone', 'o1', 1)); // never inserts
-  out.push(store.shareGet('gone'), store.sharesFor('o1').map(x => x.id).sort(), store.shareCount(), store.sharePrune(150), store.shareCount(), store.shareGet('s3'));
+  out.push(store.shareGet('gone'), store.sharesFor('o1').map(x => x.id).sort(), store.shareCount(0), store.shareCount(150), store.sharePrune(150), store.shareCount(0), store.shareGet('s3'));
   store.cachePut('k1', { text: 'a', lastModified: 'L', at: 1 });
   store.cachePut('k2', { text: 'b', at: 2 });
   store.cacheTouch('k1', 3);
