@@ -736,6 +736,12 @@ test('the app\'s files: an allowlist from the repo root, with cache headers and 
   } finally { await s.close(); }
 });
 
+test('the app\'s root is a real path on every OS (Windows: not /D:/...)', async () => {
+  const { appRoot, readStaticFile } = await import('../server/node-deps.mjs');
+  assert.match(String(await readStaticFile(appRoot, 'index.html')), /<title>T-Minus/);
+  assert.match(String(await readStaticFile(appRoot, 'icons/icon.svg')), /<svg/);
+});
+
 test('staging (APP_ENV): nothing cached, and a service worker that unregisters itself; /health has the commit', async () => {
   const s = await setup({ staticRoot: process.cwd() });
   try {

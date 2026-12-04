@@ -5,7 +5,10 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+// The repo root as a native path: a file URL's .pathname is /D:/... on Windows.
+export const appRoot = fileURLToPath(new URL('..', import.meta.url));
 export const hash = s => createHash('sha256').update(s).digest('base64url');
 export const gzip = body => gzipSync(body);
 export const readStaticFile = (root, file) => readFile(join(root, file));

@@ -10,7 +10,7 @@ import { createFakeMbta, series } from '../../sim-mbta.js';
 import { createServer } from 'node:http';
 import { createApp } from '../../server/app.mjs';
 import { createMemoryStore } from '../../server/memory-store.mjs';
-import { nodeDeps } from '../../server/node-deps.mjs';
+import { nodeDeps, appRoot } from '../../server/node-deps.mjs';
 
 export { series };
 
@@ -94,7 +94,7 @@ export async function fakeMbta(context, scenario, { now }) {
         if (body === undefined) return { ok: false, status: 503 };
         return body === null ? { ok: false, status: 404 } : { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
       },
-      send: async () => {}, store, now: () => mbta.now, publicKey: 'TEST', staticRoot: new URL('../..', import.meta.url).pathname, proxy: false, ...nodeDeps,
+      send: async () => {}, store, now: () => mbta.now, publicKey: 'TEST', staticRoot: appRoot, proxy: false, ...nodeDeps,
     });
     const server = createServer(app.handler);
     await new Promise(r => server.listen(0, '127.0.0.1', r));

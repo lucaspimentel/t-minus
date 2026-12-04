@@ -4,7 +4,7 @@ import webpush from 'web-push';
 import { createApp, APNS_PREFIX } from './app.mjs';
 import { apnsClient, APNS_HOSTS } from './apns.mjs';
 import { openStore } from './store.mjs';
-import { nodeDeps } from './node-deps.mjs';
+import { nodeDeps, appRoot } from './node-deps.mjs';
 
 const env = process.env;
 for (const k of ['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT']) {
@@ -54,7 +54,7 @@ const app = createApp({
   apiKey: env.MBTA_API_KEY,
   publicKey: env.VAPID_PUBLIC_KEY,
   publicUrl: env.PUBLIC_URL || undefined,
-  staticRoot: new URL('..', import.meta.url).pathname,
+  staticRoot: appRoot,
   proxy: env.MBTA_PROXY !== 'off',
   rum,
   env: env.APP_ENV || null,

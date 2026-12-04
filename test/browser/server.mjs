@@ -4,8 +4,8 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
+import { appRoot as ROOT } from '../../server/node-deps.mjs';
 
-const ROOT = new URL('../..', import.meta.url).pathname;
 const PORT = Number(process.env.PORT ?? 8765);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 let mode = 'normal';
@@ -17,11 +17,11 @@ createServer(async (req, res) => {
   if (mode === '502') { res.writeHead(502, { 'content-type': 'text/html' }); res.end('<h1>Application failed to respond</h1>'); return; }
   if (mode === '404') { res.writeHead(404, { 'content-type': 'text/html' }); res.end('<h1>Not found</h1>'); return; }
   if (mode.startsWith('slow')) await new Promise(r => setTimeout(r, 8000));
-  const path = normalize(url.pathname === '/' ? '/index.html' : url.pathname);
+  const name = url.pathname === '/' ? '/index.html' : url.pathname;
   try {
-    let body = await readFile(join(ROOT, path));
-    if ((mode === 'slow-new' || mode === 'new') && path === '/index.html') body = Buffer.from(body.toString().replace(/Version [^<]*/, 'Version NEW'));
-    res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    let body = await readFile(join(ROOT, normalize(name)));
+    if ((mode === 'slow-new' || mode === 'new') && name === '/index.html') body = Buffer.from(body.toString().replace(/Version [^<]*/, 'Version NEW'));
+    res.writeHead(200, { 'content-type': TYPES[extname(name)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(body);
   } catch {
     res.writeHead(404); res.end('not found');
