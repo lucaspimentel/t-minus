@@ -9,7 +9,7 @@ links, with SQLite on one Railway instance.
 Load assumed: one author and a few devices, but the API is public. The abuse findings assume one
 client can call it repeatedly for an hour.
 
-Status: findings 1-4, 10, 16, 17 and 20 are fixed (groups A and B). The rest are grouped by area below, to be planned one group at a
+Status: findings 1-6, 10, 15, 16, 17 and 20 are fixed (groups A, B and C). The rest are grouped by area below, to be planned one group at a
 time in the order shown, with one commit per finding. Each finding keeps its original number and
 severity (must, should or nice to fix).
 
@@ -23,6 +23,9 @@ severity (must, should or nice to fix).
 16. **Two thousand share requests can block sharing for everyone**: fixed in `1863f34`.
 20. **An oversized request gets a connection reset instead of the intended 413**: fixed in `6dcc919`.
 10. **The local server and browser tests use broken Windows file paths**: fixed in `8e9d6fd`.
+5. **Reset leaves server-side auto-bells and shares behind**: fixed in `12d3b12`.
+6. **Cancelling while Share is loading can still publish the ride**: fixed in `d5e1947`.
+15. **An old share response can overwrite a newer ended state**: fixed in `156e1d2`.
 
 <details>
 <summary>Original findings 1-3</summary>
@@ -48,26 +51,6 @@ severity (must, should or nice to fix).
 </details>
 
 The line numbers below are from `c743a07`. Recheck them when planning each group.
-
-## Group C: shares and reset (`index.html`, `share.js`, browser specs)
-
-5. **Reset leaves server-side auto-bells and shares behind** (must; `index.html:L2556-L2563`, `L1736-L1747`, `L1656-L1676`)
-   - **What this is:** "Delete all trips and settings" clears local storage and reloads the page.
-   - **Problem:** It deletes the auto-bell sync marker without sending an empty schedule, so `syncAutoBells()` returns early forever and the server keeps creating bells for deleted trips. It also erases the share secret and pending revocations, leaving any live link usable until its normal end while the app can no longer authenticate a delete.
-   - **Fix:** Send the empty auto-bell list and share revocations before clearing data; if offline, keep a small cleanup record and retry after reload. Test reset with both an auto-bell and a live share, including a failed first cleanup.
-   - **If we skip it:** A user who asked to delete everything can keep receiving auto-belled notifications and leave a private ride link alive.
-
-6. **Cancelling while Share is loading can still publish the ride** (must; `index.html:L1632-L1650`, `L1692-L1700`)
-   - **What this is:** `startShare()` waits for `POST /api/shares`, then saves the returned link and opens the share sheet.
-   - **Problem:** If the rider cancels the trip during that wait, there is no local share ID to revoke. When the response arrives, the app saves a share for state that no longer exists and still offers its URL; `syncShare()` can drop the local record without deleting the server record.
-   - **Fix:** Re-check that the same trip is still belled or ridden after the POST. If not, put the returned ID and secret straight into the revocation queue and do not open the share sheet. Test with a delayed POST and cancellation before release.
-   - **If we skip it:** A cancelled ride can still be shared, and its live link can become orphaned on the server.
-
-15. **An old share response can overwrite a newer ended state** (should; `share.js:L36-L48`, `L100-L104`, `L137-L139`)
-    - **What this is:** Opening or foregrounding the page starts a new poll without cancelling an older one.
-    - **Problem:** If the newer request draws "ended" and the older request then returns `live`, the old answer replaces it. `ended` stays true, so no new timer is scheduled and the page freezes on a live-looking ride.
-    - **Fix:** Give each poll a sequence number and let only the newest response update `answer`; also abort or ignore superseded requests. Test a delayed live response completing after a newer ended response.
-    - **If we skip it:** Recipients can keep watching a ride that has already ended until they reload.
 
 ## Group D: ride and time logic (mostly `core.js`, unit tests)
 
