@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   validateConfig, TRIP_ID_RE, newTripId, withTripIds, withoutTripIds, tripIndex, reminderKeyOf, reminderRef, tripReminders, staleServerEntries, legsKey, sameLegsAs, setupSavePlan, tripShape, scheduleWindow, mergeTrips, legVehicles, averageHeadway, pickTimingLeg,
   tripRows, rememberLive, withRemembered, liveKey, storeLive, loadLive, nextPush, rowState, targetRow, timelineSteps, stopNames, startEnRoute, tripStarted, pinTarget, isSubwayRoute, predictionsFirst, tripVehicles, subwayHeadway, legTime, sourceText, unpinTarget, advanceEnRoute, answerBoarding, askAnswerMatches, migrateEnRoute, askActivityState, boardingQuestion, enRouteActive, enRouteStatus, trackLegs, ridePhase, canUndoBoarding, legBoardedAt, replanFrom, rideHeadline, rideStops, getOffText, shownStops, transferOutlook, outlookText, otherVehicles, connectionChoices, vehicleNoun, previousRides, switchLeg, rideAlertStep, rideAlertText, liveActivityState, islandLabel, checkRide, pickTrip, inWindow, countdownState, pollIntervalMs, dataAgeText, retryDelayMs, rateLimitDelayMs, pullOffset, PULL_MAX, pageVersion, isNewerPage, scrubApiKey, rumInitOptions, isStagingHost, stagingPlugins, STAGING_BLOCKED,
-  filterAlerts, expandStops, childToParentMap, commuteEntities, formatCountdown, countdownLabel, statusProblem, rowAriaLabel, formatDistance, routeDistances, byDistance, trimStopsDoc, isStale,
+  filterAlerts, expandStops, childToParentMap, commuteEntities, formatCountdown, countdownLabel, statusProblem, vehicleNote, rowAriaLabel, formatDistance, routeDistances, byDistance, trimStopsDoc, isStale,
   nextServiceWindow, fillRows, formatTime, departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, stopQueries, checkStops, stopsKey, tripLabel,
   tripToForm, formToTrip, locateLegs, distanceMeters, pickByLocation, routeLabel, routeEnds, searchRoutes, searchStops, stopsAfter, boardGroups, dropOffGroups, alightGroups, stopPairs, normalStopName, commonLabel, railConnections, servesInOrder, legRoutes, vehicleLabel, onVehicle,
   railNetwork, networkStation, railStopsFrom, searchStations, reachableFrom, legBetween, trimRoutes, planRoutes, planToForm, transitNetwork, planTrips, pointEnds, timedOptions, optionSteps, transferText, shownMinutes, rideMinutes, widgetNextRide, optionKey, nextWeekday, optionToForm, defaultTransferMinutes,
@@ -2136,6 +2136,24 @@ test('statusProblem: errors, the rate limit and notices, without times', () => {
   assert.equal(statusProblem({ notice: 'No service', locationOff: true, savedCopy: true }), 'No service · Location off · Saved copy');
   assert.equal(statusProblem({ lastError: 'x', lastOk: 1, savedCopy: true }), 'Stale (x)'); // as the status line shows it
   assert.equal(statusProblem({ lastOk: 1, mbtaDown: true, savedCopy: true }), 'MBTA down · Saved copy');
+});
+
+test('statusProblem: the map note leads the notices; a data error alone wins', () => {
+  assert.equal(statusProblem({ lastOk: 1, mapNote: 'Map: vehicles unavailable' }), 'Map: vehicles unavailable');
+  assert.equal(statusProblem({ lastOk: 1, mapNote: 'Map: rate limited', mbtaDown: true }), 'Map: rate limited · MBTA down');
+  assert.equal(statusProblem({ lastError: 'x', lastOk: 1, mapNote: 'Map: rate limited' }), 'Stale (x)');
+});
+
+test('vehicleNote: null when every leg answered; a 429 wins over other failures', () => {
+  const ok = { status: 'fulfilled', value: {} };
+  const down = { status: 'rejected', reason: new Error('HTTP 503') };
+  const limited = { status: 'rejected', reason: Object.assign(new Error('Rate limited (429)'), { rateLimited: true }) };
+  assert.equal(vehicleNote([]), null);
+  assert.equal(vehicleNote([ok, ok]), null);
+  assert.equal(vehicleNote([ok, down]), 'Map: vehicles unavailable');
+  assert.equal(vehicleNote([down, down]), 'Map: vehicles unavailable');
+  assert.equal(vehicleNote([limited, ok]), 'Map: rate limited');
+  assert.equal(vehicleNote([down, limited]), 'Map: rate limited');
 });
 
 test('rowAriaLabel', () => {

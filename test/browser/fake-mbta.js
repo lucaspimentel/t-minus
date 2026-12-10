@@ -42,16 +42,21 @@ export async function fakeMbta(context, scenario, { now }) {
   const fake = createFakeMbta(scenario, STATIC);
   const mbta = {
     scenario, now, mode: 'ok', hits: [],
+    // pathname → status (or (query) => status | null): answers that path with that error, whatever the mode.
+    failPaths: {},
     held: [], // requests held while mode is 'hang'
     release() { const h = this.held.splice(0); this.mode = 'ok'; for (const r of h) respond(r); },
   };
   const answer = url => fake.answer(url, mbta.now);
+  const failStatus = url => { const f = mbta.failPaths[url.pathname]; return typeof f === 'function' ? f(url.searchParams) : f ?? null; };
 
   function respond(route) {
     const url = new URL(route.request().url());
     const headers = { 'access-control-allow-origin': '*', 'content-type': 'application/vnd.api+json' };
     if (mbta.mode === '503') return route.fulfill({ status: 503, headers, body: '{}' }).catch(() => {});
     if (mbta.mode === '429') return route.fulfill({ status: 429, headers, body: '{}' }).catch(() => {});
+    const failed = failStatus(url);
+    if (failed) return route.fulfill({ status: failed, headers, body: '{}' }).catch(() => {});
     const body = answer(url);
     if (body === undefined) return route.fulfill({ status: 503, headers, body: '{}' }).catch(() => {});
     return route.fulfill({ status: body ? 200 : 404, headers, body: JSON.stringify(body ?? {}) }).catch(() => {});
@@ -75,6 +80,8 @@ export async function fakeMbta(context, scenario, { now }) {
     url.pathname = url.pathname.replace(/^\/api\/mbta/, '');
     mbta.proxyHits.push({ at: mbta.now, path: url.pathname, query: url.searchParams });
     if (status !== 200) return route.fulfill({ status, contentType: 'application/json', body: '{}' }).catch(() => {});
+    const failed = failStatus(url);
+    if (failed) return route.fulfill({ status: failed, contentType: 'application/json', body: '{}' }).catch(() => {});
     const body = answer(url);
     if (body === undefined) return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }).catch(() => {});
     return route.fulfill({
