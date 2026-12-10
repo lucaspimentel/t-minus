@@ -1732,7 +1732,7 @@ browser, never installed.
     3:40pm".
   - **How:** `MainViewController.instanceDescriptor()` sets Capacitor's `serverURL` to the staging
     host (`ServerSwitch`), so the bridge and plugins work there as on production; switching
-    replaces the root controller with a new bridge (`SceneDelegate.reloadIfServerChanged`). The
+    replaces the bridge with a new one (`BridgeHost.reloadIfServerChanged`, a new SwiftUI view id). The
     native calls (`LiveActivityObserver.baseURL`, boarding, RUM's `/api/config`) and the widget
     keep the bundled production URL.
   - **The page on staging** (`isStagingHost`, known at once): its plugins go through
@@ -1945,7 +1945,7 @@ the setup data is small on the wire. In order, if more people use the app keyles
 A native shell around the web app, for what a Home Screen PWA can't do (Live Activities,
 widgets; APNs instead of Web Push). Plan for the later phases (leave-time Live Activity, widget): `IOS.md`.
 
-- **Shape:** Capacitor 8 (WKWebView + plugins), project in `ios/`. The WebView loads the live site
+- **Shape:** Capacitor 9 (WKWebView + plugins; SwiftUI entry point, `App.swift`), project in `ios/`. The WebView loads the live site
   (`server.url` `https://t-minus.lucasp.net` in `capacitor.config.json`; staging by a switch, see "Staging"), so pushes to `main`
   update the app with no new build; `SERVER_API` stays `/api` (same origin, no CORS). The app has
   its own `localStorage`: trips move with setup's Export / Import. A bundled "Can't reach
@@ -1970,8 +1970,8 @@ widgets; APNs instead of Web Push). Plan for the later phases (leave-time Live A
   copied config) and `CapApp-SPM/Package.swift`. New files and build settings go in with the
   `xcodeproj` Ruby gem. `experimental.ios.spm.swiftToolsVersion` is `6.0`: `cap sync` writes
   `.iOS(.v18)` from the deployment target, which the default 5.9 manifest can't declare.
-- **Builds:** `.github/workflows/ios.yml`, manual (`workflow_dispatch`), `macos-15` with the latest
-  stable Xcode; free (public repo). `xcodebuild archive` is signed ad hoc (it carries the
+- **Builds:** `.github/workflows/ios.yml`, manual (`workflow_dispatch`), the `xcode-27` image (Xcode 27, which
+  Capacitor 9 needs); free (public repo). `xcodebuild archive` is signed ad hoc (it carries the
   entitlements; automatic signing at archive time needs a development profile, which needs a
   registered device); `-exportArchive` with automatic signing and an App Store Connect API key
   (Admin, so Xcode creates the distribution certificate and profile in Apple's cloud) re-signs
@@ -2684,7 +2684,7 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
 
 ## Development
 
-- Unit tests: `npm test` (runs `node --test test/*.test.js`; Node 22+): the pure logic in
+- Unit tests: `npm test` (runs `node --test test/*.test.js`; Node 24+): the pure logic in
   `core.js`.
 - Browser tests: `npm run test:browser` (Playwright, Chromium only, phone viewport, New York time):
   `test/browser/*.spec.js` cover the main list, en route / ride card, setup, the planner,

@@ -69,7 +69,7 @@ struct RideState: Codable, Hashable {
     var askDep: Double? = nil
 
     // `tminus://answer?a=yes|missed&dep=<s>`: opens the app, which answers the question for that
-    // departure (SceneDelegate → TMinusPlugin's `answer` event → index.html).
+    // departure (App.swift's .onOpenURL → TMinusPlugin's `answer` event → index.html).
     static func answerURL(yes: Bool, dep: Double) -> URL {
         URL(string: "tminus://answer?a=\(yes ? "yes" : "missed")&dep=\(Int(dep))")!
     }

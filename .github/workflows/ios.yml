@@ -21,7 +21,7 @@ on:
 
 jobs:
   testflight:
-    runs-on: macos-15
+    runs-on: xcode-27 # Capacitor 9 needs Xcode 27 (macOS 27 image)
     timeout-minutes: 45
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -46,7 +46,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npx cap sync ios

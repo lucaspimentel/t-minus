@@ -3,8 +3,8 @@ import Capacitor
 
 // The app's bridge view controller: registers the plugins that live in this target.
 class MainViewController: CAPBridgeViewController {
-    // The server this bridge loaded (ServerSwitch): SceneDelegate replaces the controller when
-    // the setting no longer matches.
+    // The server this bridge loaded (ServerSwitch): BridgeHost replaces the bridge when the
+    // setting no longer matches.
     private(set) var loadedStaging = false
 
     // Staging (ServerSwitch): the WebView loads the staging host as the app's own server, so the
