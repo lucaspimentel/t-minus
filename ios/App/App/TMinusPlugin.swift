@@ -42,7 +42,7 @@ public class TMinusPlugin: CAPPlugin, CAPBridgedPlugin {
     // An answer opened before the plugin loaded (a cold start), sent once it has.
     private static var pendingAnswer: [String: Any]?
 
-    // `tminus://answer?a=yes|missed&dep=<s>` (SceneDelegate): the `answer` event { answer, dep }.
+    // `tminus://answer?a=yes|missed&dep=<s>` (App.swift's .onOpenURL): the `answer` event { answer, dep }.
     static func open(_ url: URL) {
         guard url.scheme == "tminus", url.host == "answer",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
@@ -117,7 +117,7 @@ public class TMinusPlugin: CAPPlugin, CAPBridgedPlugin {
         ServerSwitch.set(staging: call.getBool("staging") ?? false)
         call.resolve()
         // After the answer reaches the page: replacing the controller ends this bridge.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { SceneDelegate.current?.reloadIfServerChanged() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { BridgeHost.shared.reloadIfServerChanged() }
     }
 
     // ---------- boarding from location (BoardingLocation, DESIGN.md) ----------

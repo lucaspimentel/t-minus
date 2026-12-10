@@ -88,7 +88,7 @@ ride, and against these rules:
 
 ## Commands
 
-- Unit tests: `npm test` (Node 22+, `node --test test/*.test.js`). CI runs the same on push.
+- Unit tests: `npm test` (Node 24+, `node --test test/*.test.js`). CI runs the same on push.
 - Browser tests: `npm run test:browser` (`@playwright/test`, specs in `test/browser/*.spec.js`;
   `npm ci` first). MBTA calls go to a fake API built from scenarios (`test/browser/fake-mbta.js`
   over `sim-mbta.js`, `helpers.js`), so they need no key, relay, or network; CI runs them on every push. Add or
