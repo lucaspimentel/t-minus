@@ -140,7 +140,10 @@
   .status .link {
     padding: 0; border: 0; background: none; color: inherit; font: inherit;
     text-decoration: underline; cursor: pointer; box-shadow: none !important; transform: none !important;
+    position: relative;
   }
+  /* 44 px touch target (test/browser/webkit-layout.spec.js): an invisible hit area around the 18 px link. */
+  .status .link::before { content: ''; position: absolute; inset: -13px -7px; }
   .alerts { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
   .alerts li {
     background: var(--alert-bg); border: 1px solid var(--alert-border); border-radius: 10px;
