@@ -415,7 +415,7 @@
   .enroute-bar.wide .en-status { flex-basis: 100%; }
   .version { color: var(--muted); font-size: 12px; text-align: center; margin-top: 20px; }
   /* Reload prompts: a 44 px target. The new-version card sits above the footer version. */
-  .big-btn { min-height: 44px; padding: 0 22px; font-size: 17px; font-weight: 600; border-radius: 12px;
+  .big-btn { min-height: 44px; padding: 0 22px; font: inherit; font-size: 17px; font-weight: 600; border-radius: 12px;
     background: var(--accent); border: 1px solid var(--accent); color: #1c1f24; }
   #loadfail .big-btn { display: block; margin-top: 8px; }
   .update-card { margin-top: 20px; border: 1px solid var(--accent); border-radius: 14px; padding: 14px; text-align: center; }
