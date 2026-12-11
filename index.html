@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <!-- The simulator's clock (DESIGN.md "Simulator"): inert unless the simulator is on. -->
 <script src='./sim.js?v=d5fd243061'></script>
-<link rel="stylesheet" href='./app.css?v=4a15509296'>
+<link rel="stylesheet" href='./app.css?v=70676c80c3'>
 </head>
 <body>
 <main>
@@ -37,7 +37,7 @@
       <div class="t">New version available</div>
       <button id="reload-new" class="big-btn" type="button">Reload</button></div>
     <p class="status" id="status"><span id="status-text">Loading…</span><span id="retry-wrap" hidden> · <button class="link" id="retry" type="button">Retry</button></span></p>
-    <footer class="version">Version 2026-12-03 · 4e45f406cb</footer>
+    <footer class="version">Version 2026-12-10 · fdafa5f739</footer>
   </div>
   <section id="setup" class="setup" hidden></section>
   <div id="map-sheet" class="map-sheet" role="dialog" aria-modal="true" aria-labelledby="map-title" hidden>
@@ -92,13 +92,13 @@ import {
   departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, mergeTrips, legVehicles, rememberLive, liveKey, storeLive, loadLive, tripVehicles, legTime, sourceText, averageHeadway, pickTimingLeg, tripRows,
   rowState, targetRow, timelineSteps, stopNames, tripStopsQuery, tripStopCount, tripStopShares, withStopShares, legsKey, stopCountTrip, rideLine, serviceDate, startEnRoute, tripStarted, pinTarget, advanceEnRoute, enRouteActive, enRouteStatus, pollIntervalMs, dataAgeText, retryDelayMs, rateLimitDelayMs, pullOffset, PULL_READY, PULL_HOLD, pageVersion, isNewerPage, RUM_SDK_URL, rumInitOptions, isStagingHost, stagingPlugins,
   unpinTarget, autoBellTrips, answerBoarding, askAnswerMatches, migrateEnRoute, askActivityState, ASK_MINUTES, onVehicle, vehicleLabel, toward, NO_TRIPS_HELP, legRoutes, trackLegs, ridePhase, canUndoBoarding, legBoardedAt, replanFrom, rideHeadline, liveActivityState, walkActivityState, rideStops, rideStopsQuery, boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, shownStops, transferOutlook, outlookText, otherVehicles, connectionChoices, vehicleNoun, previousRides, switchLeg,
-  filterAlerts, tripAlerts, withTripAlerts, flagStop, expandStops, childToParentMap, formatTime, formatCountdown, countdownLabel, statusProblem, rowAriaLabel, legQuery, predictionQuery,
+  filterAlerts, tripAlerts, withTripAlerts, flagStop, expandStops, childToParentMap, formatTime, formatCountdown, countdownLabel, statusProblem, vehicleNote, rowAriaLabel, legQuery, predictionQuery,
   missLeg, boardingSession, boardingWindow, boardingBase, legPoints, mapLegs, followState, shareTrip,
   simCurrentRide, simJumpTargets, simPhaseKey, dayRides, simRideLabel, nextWeekday, bostonMs,
-  stopsKey, shapesQuery, trimShapesDoc, stopListStretch, routeMapModel, mapPoint, zoomedOut, vehicleShown, viewLimits, zoomView, panView, areaRect, insideReach, wholeView, easeView, FOLLOW_SPANS, nextFollowLevel, viewAt, projector, fitChoice, fitTap, sameView, TAP_SLOP_PX, DOUBLE_TAP_MS, TAP_ZOOM, doubleTap, twoFingerTap, wheelZoom, vehiclesQuery, vehiclePositions, BOARDING_POLL_MS, basemapLayers, basemapNames, stopsToShow, PIN_LABEL_X, rideFollow, followAsk,
-} from './core.js?v=cf0b7c3812';
-import { el, badge, BELL_SVG, SHARE_SVG, WALK_SVG, walkStep, fullStops, renderTimeline, rideStopRows as uiRideStopRows, SVG_NS, svgEl, textOn, mapColor, basemap, loadBasemap, basemapFor, basemapGroup, basemapWidgets, toolIcon, mapToolButton, mapWidget, replaceKeepingFocus } from './ui.js?v=08ea3a625b';
-import { openSetup, keptCopy, keepInPlace, SAVED_TTL } from './setup.js?v=2babc634c8';
+  stopsKey, shapesQuery, trimShapesDoc, stopListStretch, routeMapModel, mapPoint, zoomedOut, vehicleShown, viewLimits, zoomView, panView, areaRect, insideReach, wholeView, easeView, FOLLOW_SPANS, nextFollowLevel, viewAt, projector, fitChoice, fitTap, sameView, TAP_SLOP_PX, DOUBLE_TAP_MS, TAP_ZOOM, doubleTap, twoFingerTap, wheelZoom, vehiclesQuery, vehiclePositions, BOARDING_POLL_MS, VEHICLE_REFRESH_MIN_MS, basemapLayers, basemapNames, stopsToShow, PIN_LABEL_X, rideFollow, followAsk,
+} from './core.js?v=3299d7ccd8';
+import { el, badge, BELL_SVG, SHARE_SVG, WALK_SVG, walkStep, fullStops, renderTimeline, rideStopRows as uiRideStopRows, SVG_NS, svgEl, textOn, mapColor, basemap, loadBasemap, basemapFor, basemapGroup, basemapWidgets, toolIcon, mapToolButton, mapWidget, replaceKeepingFocus } from './ui.js?v=992d51d53f';
+import { openSetup, keptCopy, keepInPlace, SAVED_TTL } from './setup.js?v=5cc6436119';
 
 const API = 'https://api-v3.mbta.com';
 // The simulator (DESIGN.md "Simulator"; sim.js, sim-page.js): on, the app's keys are its own copies.
@@ -385,6 +385,9 @@ async function refresh({ force = false } = {}) {
   if (inFlight) { pending = true; return; }
   inFlight = true;
   clearTimeout(pollTimer);
+  // A manual refresh also polls the main map's vehicles, alongside the data (2026-12-10); its
+  // failure shows as the status line's map note, never as the rows' error.
+  const vehiclesDone = force ? pollMainVehicles({ force: true }) : null;
   const idx = tripIdx;
   const trip = config.trips[idx];
   const c = (cache[trip.id] ??= { lastLive: loadLive(store.get(KEY_LAST_LIVE), liveKey(tripShape(trip).transit), Date.now()) });
@@ -436,6 +439,7 @@ async function refresh({ force = false } = {}) {
     c.failures = (c.failures ?? 0) + 1;
     c.rateLimited = !!e.rateLimited;
   } finally {
+    await vehiclesDone; // the spinner (and the pull's gap) wait for the map too; never rejects
     proxyAge = null;
     inFlight = false;
     loading = null;
@@ -752,7 +756,7 @@ function serverFetch(path, init) {
   return fetch(`${SERVER_API}${path}`, init);
 }
 // The simulator, started before anything uses it (sim-page.js; null when off).
-const SIM = SIM_ON ? await import('./sim-page.js?v=90b90d6ddc').then(m => m.startSimPage(window.tminusSim, { mbtaApi })) : null;
+const SIM = SIM_ON ? await import('./sim-page.js?v=324fb4433c').then(m => m.startSimPage(window.tminusSim, { mbtaApi })) : null;
 // The iOS app (IOS.md): this page in a WKWebView with Capacitor's bridge (`window.Capacitor`).
 // There, pushes come from APNs (the PushNotifications plugin; the subscription is
 // `{ endpoint: 'apns:<token>' }`), the screen stays on through the app's own plugin
@@ -1211,7 +1215,7 @@ if (native) {
 // event, or at the next open: the latest action, with Undo) and sends the setting: on while
 // Location is While Using or Always (`t-minus:boarding-location`, the toggle before 2026-11-10, is
 // ignored). Coordinates stay in the native code: nothing here logs or sends them.
-const CORE_JS = './core.js?v=cf0b7c3812'; // the native code loads the same core.js (npm run stamp)
+const CORE_JS = './core.js?v=3299d7ccd8'; // the native code loads the same core.js (npm run stamp)
 let boardingOk = null; // the build has it (null: not known yet)
 let boardingSent = null; // the last session armed ('off': disarmed)
 let boardingSettingSent = null;
@@ -1823,7 +1827,9 @@ function render() {
   const statusText = $('status-text');
   const { lastOk, lastError, rateLimited, retryAt, mbtaDown } = cache[refOf(tripIdx)] ?? {};
   // Retry after an error (not while rate limited: that retries by itself at the reset).
-  $('retry-wrap').hidden = !config || !lastError || rateLimited || inFlight;
+  // The map note (the main map's vehicle polls; the sheet's don't count) hides behind a rows' error.
+  const mapNote = !mapSheet && mainMap?.idx === tripIdx ? mainMap.note ?? null : null;
+  $('retry-wrap').hidden = !config || inFlight || (lastError ? rateLimited : !mapNote);
   if (!config) {
     syncWakeLock(false);
     status.className = 'status';
@@ -1852,13 +1858,13 @@ function render() {
   } else {
     // Older than two poll intervals (e.g. just back in the app): the age, in amber.
     const age = lastOk && dataAgeText(lastOk, pollIntervalMs(currentRows(now), now, !!enRouteState()?.ride), now);
-    status.className = notice ? 'status stale' : age || mbtaDown ? 'status old' : 'status';
+    status.className = notice ? 'status stale' : age || mbtaDown || mapNote ? 'status old' : 'status';
     const slow = loading?.idx === tripIdx && now - loading.since >= 5000;
-    statusText.textContent = [lastOk ? `Updated ${formatTime(lastOk)}${age ? ` (${age})` : ''}` : slow ? 'Still loading… (MBTA is slow)' : 'Loading…', mbtaDown && 'MBTA down', notice,
+    statusText.textContent = [lastOk ? `Updated ${formatTime(lastOk)}${age ? ` (${age})` : ''}` : slow ? 'Still loading… (MBTA is slow)' : 'Loading…', mapNote, mbtaDown && 'MBTA down', notice,
       locationOff && usesLocation() && 'Location off', savedCopy && 'Saved copy'].filter(Boolean).join(' · ');
   }
   // Announce a new problem once, not the per-second retry count or "Updated …".
-  const problem = statusProblem({ lastError, lastOk, rateLimited, notice, locationOff: locationOff && usesLocation(), savedCopy, mbtaDown });
+  const problem = statusProblem({ lastError, lastOk, rateLimited, notice, locationOff: locationOff && usesLocation(), savedCopy, mbtaDown, mapNote });
   if (problem !== lastProblem && problem) announce(problem);
   lastProblem = problem;
 
@@ -2355,14 +2361,14 @@ const setupSimulator = () => ({
   presets: () => import('./sim-presets.js?v=8ad9deb13b').then(m => m.PRESETS.map(p => ({ id: p.id, name: p.name }))),
   async rides(i, date) {
     const trip = savedConfig.trips[i];
-    const { dayDocs } = await import('./sim-page.js?v=90b90d6ddc');
+    const { dayDocs } = await import('./sim-page.js?v=324fb4433c');
     const { docs, coverage } = await dayDocs(trip, date, mbtaApi);
     simSeed = { tripRef: trip.id, date, coverage };
     return dayRides(trip, docs, date, stopSlackMinutes(savedConfig)).filter(r => !r.missed && r.leaveBy != null)
       .map(r => ({ label: simRideLabel(r), leaveBy: r.leaveBy }));
   },
   async start({ mode, tripIdx: i, date, leaveBy, early, presetId }) {
-    const m = await import('./sim-page.js?v=90b90d6ddc');
+    const m = await import('./sim-page.js?v=324fb4433c');
     if (mode === 'preset') {
       const { PRESETS } = await import('./sim-presets.js?v=8ad9deb13b');
       const preset = PRESETS.find(p => p.id === presetId);
@@ -2784,15 +2790,23 @@ function drawMainMap() {
   e.cap.textContent = e.loc.off ? 'Location off' : e.loc.asked && out ? 'Outside the map' : '';
   e.cap.hidden = !e.cap.textContent;
 }
-async function pollMainVehicles() {
+// `force`: a manual refresh's poll (skipped under 5 s after the last good one, the proxy's cache;
+// restarts the 10 s timer). `e.note`: the status line's map note (vehicleNote), cleared when polling stops.
+async function pollMainVehicles({ force = false } = {}) {
   const e = mainMap;
-  if (!e || mapSheet || setupView || document.hidden) return; // the sheet polls; setup covers it
-  if (zoomedOut(e.widget.view, e.widget.fit) && !e.mine?.some(Boolean)) return; // nothing would show
+  if (!e || mapSheet) return; // the sheet polls; its failures don't count
+  if (setupView) { e.note = null; return; } // setup covers it
+  if (document.hidden) return;
+  if (zoomedOut(e.widget.view, e.widget.fit) && !e.mine?.some(Boolean)) { e.note = null; return; } // nothing would show
+  if (force && !e.note && Date.now() - e.polled < VEHICLE_REFRESH_MIN_MS) return; // a failed poll isn't cached: retry at once
+  if (force) { clearInterval(e.timer); e.timer = setInterval(() => pollMainVehicles(), BOARDING_POLL_MS); }
   e.polled = Date.now();
   const res = await Promise.allSettled(e.legs.map(l => api('/vehicles', vehiclesQuery(l))));
   if (mainMap !== e) return;
   e.vehicles = res.map((r, i) => (r.status === 'fulfilled' ? vehiclePositions(r.value) : e.vehicles[i] ?? []));
+  e.note = vehicleNote(res);
   drawMainMap();
+  render();
 }
 // The list's first item: the map, or "Show map ▾" while hidden.
 function mainMapItem() {
@@ -2847,7 +2861,7 @@ function mainMapItem() {
   allShapes(legs).then(() => { if (mainMap === e) drawMainMap(); });
   drawMainMap();
   pollMainVehicles();
-  e.timer = setInterval(pollMainVehicles, BOARDING_POLL_MS);
+  e.timer = setInterval(() => pollMainVehicles(), BOARDING_POLL_MS);
   return li;
 }
 function closeMainMap() {
@@ -2961,6 +2975,7 @@ function closeMapSheet() {
     Object.assign(mainMap, { vehicles: snap.vehicles, rideHold: snap.rideHold });
     mainMap.widget.snapVehicles?.(); // the main map froze while the sheet was open: no glide between them
     drawMainMap();
+    pollMainVehicles(); // sets or clears the status line's map note (the sheet's polls don't)
   } else tripMapView = snap;
   render();
   // Back to what opened it from the keyboard ("Open the full map"). After a tap, nothing: focusing
@@ -3046,7 +3061,8 @@ function onPullCancel() {
   if (pull?.active) setPull(0, null, true);
   pull = null;
 }
-$('retry').onclick = () => { $('retry-wrap').hidden = true; refresh(); };
+// After a data error: the normal refresh; with only the map note showing: ↻'s (data and vehicles).
+$('retry').onclick = () => { $('retry-wrap').hidden = true; refresh({ force: !cache[refOf(tripIdx)]?.lastError }); };
 
 // Location for "near" trips: the last fix, re-taken on launch and on return to the app.
 let here = null;
@@ -3280,7 +3296,7 @@ if (!SIM_ON) {
   let ctl = null;
   try { ctl = JSON.parse(localStorage.getItem('t-minus-simctl')); } catch { /* none */ }
   if (ctl && !ctl.on) {
-    const purge = () => import('./sim-page.js?v=90b90d6ddc').then(m => m.purgeSim()).catch(() => {});
+    const purge = () => import('./sim-page.js?v=324fb4433c').then(m => m.purgeSim()).catch(() => {});
     if (ctl.endedAt && Date.now() - ctl.endedAt < 10_000) {
       showToast('Simulator ended', 'Undo', () => {
         localStorage.setItem('t-minus-simctl', JSON.stringify({ ...ctl, on: true, endedAt: null, clock: { ...ctl.clock, keepPlaying: false } }));

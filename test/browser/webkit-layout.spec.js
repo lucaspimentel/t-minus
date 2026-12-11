@@ -82,6 +82,20 @@ test('main list: a service alert', async ({ page }) => {
   await check(page, 'alerts');
 });
 
+// The status line's map note (2026-12-10): a failed /vehicles poll, with Retry, on one line or wrapped.
+test('status line: the map note with Retry, vehicles unavailable and rate limited', async ({ page }) => {
+  const mbta = await openApp(page, { time: '07:00', map: true });
+  mbta.failPaths['/vehicles'] = 503;
+  await tick(page, 10_000);
+  await expect(page.locator('#status-text')).toContainText('Map: vehicles unavailable');
+  await expect(page.locator('#retry')).toBeVisible();
+  await check(page, 'status line: map note');
+  mbta.failPaths['/vehicles'] = 429;
+  await tick(page, 10_000);
+  await expect(page.locator('#status-text')).toContainText('Map: rate limited');
+  await check(page, 'status line: map rate limited');
+});
+
 test('commuter rail rows: train, track, alert, flag stop', async ({ page }) => {
   await openApp(page, { time: '17:20', config: CR_CONFIG, scenario: crCommute() });
   await check(page, 'commuter rail collapsed');

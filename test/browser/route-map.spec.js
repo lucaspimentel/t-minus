@@ -196,7 +196,7 @@ test('vehicles on the legs every 10 s while open, yours outlined; nothing after 
   await closeMap(page);
   const after = vehicleHits(mbta).length;
   await tick(page, 30_000);
-  expect(vehicleHits(mbta).length).toBeLessThanOrEqual(after + 6); // the main screen's map's again, no more
+  expect(vehicleHits(mbta).length).toBeLessThanOrEqual(after + 8); // the main screen's map's again (3 polls, and one at closing, 2026-12-10), no more
 });
 
 test('riding: the first walk is gone and finished legs fade', async ({ page }) => {

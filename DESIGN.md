@@ -38,7 +38,7 @@ The infrequent leg (here the bus) constrains the trip; the app detects it automa
 | Persistence | `localStorage` per browser; sharing = app URL + self-serve config |
 | Default config | None: first run opens the setup view |
 | Trips | Any number of named trips, each with any number of transit legs; optional time window per trip picks the trip shown |
-| Refresh | Adaptive: fetch every 60s when the next `leave_by` is ≤ 15 min away, else every 120s. Local 1s countdown tick. Manual refresh button. Paused while hidden; refetch on `visibilitychange` to visible |
+| Refresh | Adaptive: fetch every 60s when the next `leave_by` is ≤ 15 min away, else every 120s. Local 1s countdown tick. Manual refresh button (also polls the main map's vehicles, 2026-12-10: see "Status line"). Paused while hidden; refetch on `visibilitychange` to visible |
 | Departures shown | Next `departureCount` departures (config, 1-8, default 4) |
 | Config editing | Full-screen setup view (gear button) with route and stop pickers (no direction step); JSON only via Export/Import |
 | Extras | Service-impacting alerts; live data on every leg; schedule fallback for missing predictions; next-service-day fill |
@@ -586,12 +586,25 @@ tap, for browsers that want a gesture). Nothing happens where the API is missing
   counting down to the next whole minute + 1 s (`rateLimitDelayMs`; the keyless limit resets
   on whole minutes, and `x-ratelimit-reset` isn't exposed to the page), then retries. The ↻ icon spins during every fetch (polls
   included), stopping at the end of a full turn (0.8 s); with reduced motion it dims instead.
+  Map note (2026-12-10): ↻, a pull and Retry also poll the main map's `/vehicles` (one per leg, in
+  parallel with the data; `pollMainVehicles({ force })`). The poll is skipped when the map is hidden,
+  the sheet or setup is open, the view is zoomed out with no ride of yours, or the last good poll is
+  under 5 s old (`VEHICLE_REFRESH_MIN_MS`, the proxy's cache; a failed poll isn't cached, so it is
+  never skipped while the note shows), and it restarts the 10 s timer. ↻ and the pull's "Refreshing…"
+  wait for it. Background refreshes don't poll vehicles. A failed leg in any main-map poll, regular
+  or forced, adds an amber note after the time: "Updated 8:04pm · Map: vehicles unavailable", or
+  "Map: rate limited" if any leg got a 429 (`vehicleNote`), with Retry (= ↻). The map keeps the failed
+  leg's last positions. The note clears on the next poll where every leg answers, and when polling
+  stops (map hidden, trip switched, setup open, zoomed out with no ride); it hides behind a rows'
+  error and returns once they recover. It isn't the rows' error: no backoff, `lastError` untouched.
+  The sheet's polls don't set or clear it; closing the sheet polls the main map at once.
 - Pull-to-refresh (the Home Screen app has no browser pull): a downward drag that starts with
   the main list scrolled to the top moves the list down at half the finger's speed (`pullOffset`,
   up to 110 px), revealing a thin ↓ arrow and "Pull down to refresh"; past 64 px the arrow turns
   to ↑ (150 ms rotation, instant with reduced motion) and reads "Release to refresh". Released
   there, it runs the same forced refresh as ↻ and holds a 48 px gap with a spinning ring and
-  "Refreshing…" until the header ↻ stops (`whenIdle`; a pull during a refresh joins it).
+  "Refreshing…" until the header ↻ stops (`whenIdle`; a pull during a refresh joins it; the map's
+  vehicles are polled too, 2026-12-10).
   Updates (2026-10-31): the release also fetches the page (`pageIsNewer`, as the update check);
   a newer version reads "Updating…" and reloads the app (`location.reload()`; trips, the bell and
   rides are stored, only view state resets), else the data refresh is all (also when the check
@@ -1360,7 +1373,8 @@ still holds, to stay well inside it either way:
   (2026-11-12; the first time only, kept 7 days); one `/vehicles` per leg every 10 s (6 a minute per leg, 12 for a 2-leg trip) from the
   main screen's map whenever it's shown (2026-11-12; until then only while the sheet was open,
   or the map of an empty screen) or from the sheet while open (the main map pauses: never
-  both), through the proxy (its 5 s `vehicles` cache, 120/min per IP). None while the map is
+  both), through the proxy (its 5 s `vehicles` cache, 120/min per IP); a manual refresh adds one
+  per leg (2026-12-10: not within 5 s of a good poll; the 10 s timer restarts). None while the map is
   hidden, setup is open, the app is in the background, or zoomed out with no ride of yours on it. Keyless and direct (the
   proxy unreachable), a 2-leg trip's polls with the list's come near the 20-a-minute limit; a
   429 only skips a round, and "Hide map" stops them.

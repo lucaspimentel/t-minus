@@ -3897,9 +3897,18 @@ export function windowLabel(window) {
 
 // The parts of the status line worth announcing to a screen reader: errors, the rate limit,
 // and notices, without the times and counts that change every second or poll.
-export function statusProblem({ lastError, lastOk, rateLimited, notice, locationOff, savedCopy, mbtaDown }) {
+export function statusProblem({ lastError, lastOk, rateLimited, notice, locationOff, savedCopy, mbtaDown, mapNote }) {
   if (lastError) return rateLimited ? 'Rate limited' : lastOk ? `Stale (${lastError})` : `Error: ${lastError}`;
-  return [mbtaDown && 'MBTA down', notice, locationOff && 'Location off', savedCopy && 'Saved copy'].filter(Boolean).join(' · ');
+  return [mapNote, mbtaDown && 'MBTA down', notice, locationOff && 'Location off', savedCopy && 'Saved copy'].filter(Boolean).join(' · ');
+}
+
+// The status line's note for the main map's /vehicles polls (`Promise.allSettled` results, one per
+// leg; 2026-12-10): null when every leg answered, else "Map: rate limited" if any got a 429, else
+// "Map: vehicles unavailable". The map keeps a failed leg's last positions.
+export function vehicleNote(results) {
+  const failed = results.filter(r => r.status === 'rejected');
+  if (!failed.length) return null;
+  return failed.some(r => r.reason?.rateLimited) ? 'Map: rate limited' : 'Map: vehicles unavailable';
 }
 
 // The spoken name of a row's expand button: "Leave in 5 min, 7:04am, Bus 132, Orange, scheduled,
@@ -3961,6 +3970,7 @@ export const VEHICLE_FRESH_SECONDS = 90;
 export const SAMPLE_GAP_SECONDS = 20; // a vehicle position is compared with a phone fix this close in time
 export const BOARD_CHECK_MIN = 10; // a leg's vehicle is confirmed (or corrected) until this long after its departure
 export const BOARDING_POLL_MS = 10_000; // /vehicles while GPS is on
+export const VEHICLE_REFRESH_MIN_MS = 5_000; // the proxy's /vehicles cache: a forced refresh skips a poll younger than this
 export const DOCS_POLL_MS = 60_000; // predictions
 export const SCHEDULES_POLL_MS = 30 * MIN;
 export const BOARDING_KEEP_MIN = 10; // phone fixes and vehicle positions kept
