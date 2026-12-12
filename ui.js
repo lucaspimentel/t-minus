@@ -793,10 +793,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
   // ends it; a pinch, the wheel, a double-tap or a two-finger tap keeps it, zooming about you, at
   // the new span. A single tap waits DOUBLE_TAP_MS for a second one (2026-11-13).
   // A gesture: px moved, a drag, a pinch, the most fingers down, when the first went down, the
-  // first two's midpoint (a two-finger tap). A finger ends wherever its lift lands (2026-12-11): the
-  // window while one is down, or the mark it went down on even after a redraw detached it (iOS sends
-  // the lift there, and it never reached the map: every later one-finger drag zoomed against it); a
-  // first finger down drops any whose lift never came.
+  // first two's midpoint (a two-finger tap).
   let moved = 0, dragged = false, pinched = false, maxPointers = 0, downAt = 0, downMid = null;
   let lastTap = null, tapTimer = 0;
   const stopFit = () => { fitAnim++; animGoal = null; };
@@ -846,13 +843,13 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
   svg.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     stopFit();
-    if (e.isPrimary && pointers.size) pointers.clear(); // no other finger is down: their lifts were lost
+    if (e.isPrimary) pointers.clear(); // no other finger is down: any left lost their lift
     if (!pointers.size) { moved = 0; dragged = false; pinched = false; maxPointers = 0; downMid = null; downAt = performance.now(); }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     maxPointers = Math.max(maxPointers, pointers.size);
     if (pointers.size === 2) { const [a, b] = pointers.values(); downMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
-    listen(true);
-    if (e.target !== svg) for (const t of LIFTS) e.target.addEventListener(t, up, { once: true });
+    // A redraw can detach the pressed mark, and iOS still sends the lift there (DESIGN.md 2026-12-11).
+    if (e.target !== svg) for (const t of ['pointerup', 'pointercancel']) e.target.addEventListener(t, up, { once: true });
   });
   svg.addEventListener('pointermove', e => {
     const prev = pointers.get(e.pointerId);
@@ -877,7 +874,6 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
   });
   const up = e => {
     if (!pointers.delete(e.pointerId) || pointers.size) return;
-    listen(false);
     if (!dragged && twoFingerTap({ pointers: maxPointers, moved, ms: performance.now() - downAt })) {
       lastTap = null;
       clearTimeout(tapTimer);
@@ -885,16 +881,8 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     }
     setTimeout(() => { dragged = false; });
   };
-  // Every lift while a finger is down, wherever it lands (capture: before anything can stop it); a
-  // map no longer on the page lets go.
-  const LIFTS = ['pointerup', 'pointercancel'];
-  let listening = false;
-  const lift = e => { if (svg.isConnected) up(e); else { pointers.clear(); listen(false); } };
-  const listen = on => {
-    if (on === listening) return;
-    listening = on;
-    for (const t of LIFTS) window[on ? 'addEventListener' : 'removeEventListener'](t, lift, true);
-  };
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', up);
   // The wheel (2026-11-13): the main map's plain wheel scrolls the page; ctrl (a trackpad pinch) zooms.
   svg.addEventListener('wheel', e => {
     if (!w.view) return;

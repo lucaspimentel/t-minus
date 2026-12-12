@@ -689,7 +689,7 @@ Web app only (the PWA and the iOS app's WebView); no native surface shows it.
   A lift ends its finger wherever it lands (2026-12-11, both maps): the marks are redrawn on each
   fix and poll, and on iOS a finger lifted after its stop, leg or vehicle was redrawn went unseen,
   so every later one-finger drag zoomed against it until the map was rebuilt; the lift is now heard
-  on the window and on the replaced mark, and a first finger down drops any whose lift never came.
+  on the replaced mark too, and a first finger down drops any whose lift never came.
   Page scrolls and pull-to-refresh start only outside it. A tap on a stop shows its name as a
   label on the map (no caption), until a tap elsewhere; a single tap waits 250 ms for a second.
   Its stops aren't buttons (dozens of Tab stops before the rows): the sheet has them. Until
