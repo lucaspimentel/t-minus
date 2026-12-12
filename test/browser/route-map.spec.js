@@ -1558,6 +1558,65 @@ test('the main screen\'s map: a tap on a stop shows its name, a tap elsewhere cl
   await expect(pic.locator('.map-label')).toHaveCount(3);
 });
 
+// A finger lifted after a redraw replaced what it pressed (2026-12-11): iOS sends the lift to the
+// detached mark, so it never reached the map, and every later one-finger drag zoomed against it.
+// Synthetic pointer events mirror that (Chromium retargets a CDP touch's lift to the map).
+const press = (s, sel) => s.evaluate((root, sel) => {
+  const node = [...root.querySelectorAll(sel)].find(n => !n.closest('[display]'));
+  const r = node.getBoundingClientRect();
+  const init = { bubbles: true, pointerId: 9999, pointerType: 'touch', isPrimary: true, button: 0, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+  window.held = { node, init };
+  node.dispatchEvent(new PointerEvent('pointerdown', init));
+}, sel);
+const heldDetached = page => page.evaluate(() => !window.held.node.isConnected);
+const release = page => page.evaluate(() => window.held.node.dispatchEvent(new PointerEvent('pointerup', window.held.init)));
+// A one-finger drag right from the center: the view pans (left), its scale kept.
+const expectDragPans = async (page, s) => {
+  const box = await s.boundingBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const touch = await touchOn(page);
+  const before = await viewOf(s);
+  await touch('touchStart', [{ x: cx, y: cy, id: 1 }]);
+  for (let i = 1; i <= 8; i++) await touch('touchMove', [{ x: cx + i * 10, y: cy, id: 1 }]);
+  await touch('touchEnd', []);
+  const panned = await viewOf(s);
+  expect(panned[0]).toBeLessThan(before[0]);
+  expect(panned[2]).toBeCloseTo(before[2]);
+};
+for (const [where, lifted] of [['main', true], ['sheet', true], ['main', false]]) {
+  test(`a finger ${lifted ? 'lifted after a redraw replaced what it pressed' : 'whose lift never came'}: the next one-finger drag pans (${where} map)`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page, { map: true, time: '07:00', init: DENIED });
+    if (where === 'sheet') await openMap(page);
+    const s = where === 'sheet' ? svg(page) : mapSvg(page);
+    await pauseClock(page);
+    await press(s, '.map-stop[data-stop] circle');
+    await tick(page, 10_000); // the vehicle poll redraws
+    await expect.poll(() => heldDetached(page)).toBe(true);
+    if (lifted) await release(page);
+    await expectDragPans(page, s);
+  });
+}
+
+test('following: a finger lifted after a redraw replaced the dot lets the next position recenter', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openApp(page, { map: true, time: '07:00', init: GEO });
+  const s = mapSvg(page);
+  const btn = locateTool(mainMap(page));
+  await btn.click();
+  await tick(page, 50);
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  await pauseClock(page);
+  await press(s, '.map-here circle.dot');
+  await move(page, 42.4741, -71.0900);
+  await tick(page, 50);
+  await expect.poll(() => heldDetached(page)).toBe(true);
+  await release(page);
+  await move(page, 42.4758, -71.0900); // ~200 m north
+  await tick(page, 50);
+  expect(await dotIn(s)).toEqual({ x: 0.5, y: 0.5, w: 400 });
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('the main screen\'s map while following: a drag ends it; a double-tap keeps it, zoomed about you', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openApp(page, { map: true, time: '07:00', init: GEO });

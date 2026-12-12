@@ -607,7 +607,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
   new ResizeObserver(() => { if (!w.touched && w.redraw) w.redraw({ jump: true }); else apply(); }).observe(svg);
   // Inside an option card: a tap on the map doesn't toggle the card (a picture too).
   el.addEventListener('click', e => e.stopPropagation());
-  const pointers = new Map(); // the sheet's fingers on the map (a gesture holds off follow's recenter)
+  const pointers = new Map(); // the fingers on the map (a gesture holds off follow's recenter)
   if (!pan && !locate && !followRide) return w;
 
   // Pan and zoom limits once the base map is in: the view's edges within commuter rail's farthest
@@ -843,10 +843,13 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
   svg.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     stopFit();
+    if (e.isPrimary) pointers.clear(); // no other finger is down: any left lost their lift
     if (!pointers.size) { moved = 0; dragged = false; pinched = false; maxPointers = 0; downMid = null; downAt = performance.now(); }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     maxPointers = Math.max(maxPointers, pointers.size);
     if (pointers.size === 2) { const [a, b] = pointers.values(); downMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+    // A redraw can detach the pressed mark, and iOS still sends the lift there (DESIGN.md 2026-12-11).
+    if (e.target !== svg) for (const t of ['pointerup', 'pointercancel']) e.target.addEventListener(t, up, { once: true });
   });
   svg.addEventListener('pointermove', e => {
     const prev = pointers.get(e.pointerId);
