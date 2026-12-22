@@ -2633,8 +2633,9 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   share: the app forgets it without a `DELETE`, and the server ends it 30 min after the arrival. No answer at "Did you get on?": the page assumes the rider is on board
   ("not confirmed") until the app says so, however long ago; "Missed it" ends it.
 - **The page (`share.html`, `share.js`):** "Lucas shared a ride" with a green Live pill (blank name:
-  "Shared ride"); the route map (the trip's shapes, its stops, the vehicles' MBTA positions; never the
-  phone's location, nothing stored; a follow button below back to the trip, 2026-11-19: while the
+  "Shared ride"); the route map (the trip's shapes, its stops, the MBTA positions of the ride's own vehicles only,
+  the one ridden and those expected on the later legs, `ownVehicles`, 2026-12-22: an expected one shows once the MBTA
+  lists it on that trip; never the phone's location, nothing stored; a follow button below back to the trip, 2026-11-19: while the
   rider is on a leg whose vehicle has a position, the bus or train glyph (`rideFollow`, "Follow Bus 132" /
   "Follow the Orange Line", filled while following) keeps the map on that vehicle's MBTA position per
   answer, at 400 m for a bus and 2 km for rail, then toggles the levels; tapped, never automatic; a

@@ -2,8 +2,8 @@
 // with the link. It reads the server's answer (`GET /api/shares/:id`) every 20 s while visible and
 // words it every second (`shareView`). It never touches this origin's storage, the location or
 // RUM: the recipient's own T-Minus data stays out of it.
-import { shareView, mapLegs, SHARE_RESUME_MS, shapesQuery, trimShapesDoc, stopsKey, rideFollow } from './core.js?v=3299d7ccd8';
-import { el, renderTimeline, rideStopRows, mapWidget, replaceKeepingFocus } from './ui.js?v=361772ee38';
+import { shareView, mapLegs, SHARE_RESUME_MS, shapesQuery, trimShapesDoc, stopsKey, rideFollow, ownVehicles } from './core.js?v=18cfa7e5d8';
+import { el, renderTimeline, rideStopRows, mapWidget, replaceKeepingFocus } from './ui.js?v=34a5831342';
 
 const id = location.pathname.split('/').filter(Boolean).at(-1) ?? '';
 const POLL_MS = 20_000;
@@ -75,11 +75,12 @@ function drawMap(phase, now) {
   // The follow button's ride (2026-11-19): the leg being ridden, in its mode.
   const rideLeg = phase?.kind === 'riding' && answer.follow?.kind === 'ride' ? answer.follow.ride.legs[phase.leg] : null;
   const follow = rideLeg ? { leg: phase.leg, ...rideFollow(rideLeg) } : null;
+  const mine = answer.mine ?? legs.map(() => null);
   const stop = (leg, p) => ({ id: leg, ...p, name: p.name ?? leg });
   widget.draw({
     legs, shapes: legs.map(l => shapes.get(stopsKey(l.route, l.direction_id)) ?? null),
     fallback: legs.map((l, i) => { const p = answer.points?.[i]; return p?.board && p?.alight ? [stop(l.stop, p.board), stop(l.alight, p.alight)] : null; }),
-    fitAlso: [], finished, fitFrom: finished, vehicles: answer.vehicles ?? [], mine: answer.mine ?? legs.map(() => null),
+    fitAlso: [], finished, fitFrom: finished, vehicles: ownVehicles(answer.vehicles, mine, finished), mine,
     nowMs: now, incoming: true, also: legs.map(() => []), follow,
   }, null);
 }

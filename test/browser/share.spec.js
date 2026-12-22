@@ -358,6 +358,24 @@ async function rideShare(page, context, { scenario = { ...commute(), moving: tru
   return { mbta, rp, scenario };
 }
 
+test('share page: the map shows only the ride\'s own vehicles, not the lines\' others', async ({ page, context }) => {
+  // Two buses on the 132 and two trains at Oak Grove: the ride's (7:08 bus, 7:32 train) and one other each.
+  const bus = { route: '132', direction: 1, lat: 42.462267, lon: -71.091766 };
+  const train = { route: 'Orange', direction: 0, lat: 42.43668, lon: -71.071097 };
+  const scenario = { ...commute(), vehicles: [
+    { ...bus, id: 'my-bus', trip: '132in-0708' }, { ...bus, id: 'other-bus', trip: 'other-bus-trip' },
+    { ...train, id: 'my-train', trip: 'OLin-0732' }, { ...train, id: 'other-train', trip: 'other-train-trip' },
+  ] };
+  const { rp } = await rideShare(page, context, { scenario });
+  const shown = () => shareMap(rp).locator('.map-vehicle').evaluateAll(gs => gs.map(g => g.dataset.vehicle).sort());
+  await expect.poll(shown).toEqual(['my-bus', 'my-train']);
+  // On the train: the bus of the finished leg goes.
+  await tickTo(page, '07:35');
+  await tick(page, 21_000);
+  await expect(rp.locator('.share-phase')).toHaveText(/^On Orange/);
+  await expect.poll(shown).toEqual(['my-train']);
+});
+
 test('share page: the follow button shows while riding, follows the vehicle at 400 m, and the levels toggle', async ({ page, context }) => {
   const { mbta } = await openShareApp(page, context, { scenario: { ...commute(), moving: true }, map: true });
   await bar(page).getByRole('button', { name: 'At the stop' }).click();

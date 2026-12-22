@@ -4656,6 +4656,9 @@ export function rideMarker({ path, fix, vehicle, left, hold, nowMs }) {
 export const ZOOMED_OUT = 1.5;
 export const zoomedOut = (view, fit) => !!(view && fit) && view.w > fit.w * ZOOMED_OUT;
 export const vehicleShown = (vehicle, out) => !out || !!vehicle.mine;
+// The share page's vehicles (2026-12-22): per leg, only the one the ride is on or expected to take
+// (`mine[i]`: its trip id), none on the legs before `finished`.
+export const ownVehicles = (vehicles, mine, finished = 0) => mine.map((tripId, i) => (tripId && i >= finished ? (vehicles?.[i] ?? []).filter(v => v.tripId === tripId) : []));
 
 // The view box ({ x, y, w, h }, meters) around `points`: padded, at least `minSpan` wide and
 // tall, widened or heightened to `aspect` (width / height). `boxes` ([{ x, y, left, right, up,

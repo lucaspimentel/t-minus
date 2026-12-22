@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  shapesQuery, decodePolyline, trimShapesDoc, pickPattern, projector, nearestOnPath, pointAtAlong, headingAtAlong, pathKey, trimPath, splitPath, isBusRoute, vehiclesOnStretch, pathHeading, zoomedOut, vehicleShown, ZOOMED_OUT,
+  shapesQuery, decodePolyline, trimShapesDoc, pickPattern, projector, nearestOnPath, pointAtAlong, headingAtAlong, pathKey, trimPath, splitPath, isBusRoute, vehiclesOnStretch, pathHeading, zoomedOut, vehicleShown, ownVehicles, ZOOMED_OUT,
   fitView, viewLimits, areaRect, insideReach, wholeView, easeView, easeOut, nextFollowLevel, viewAt,
   VEHICLE_GLIDE_MS, VEHICLE_GLIDE_MAX_METERS, vehicleGlide, glideAt, viewShiftPx, FOLLOW_SPANS, zoomView, panView, routeMapModel, mapPoint, stopListStretch, encodePolyline, basemapLayers, basemapNames, nameBox, stopsToShow, proxyRequestError, distanceMeters,
   placeLabel, PIN_BOX, PIN_LABEL_X, vehicleRouteLabel, ME_MIN, mapFits, firstFit, fitChoice, fitTap, sameView,
@@ -259,6 +259,16 @@ test('pathHeading: the travel direction at a segment, skipping zero-length ones'
   near(pathHeading(path, 3), 180); // west
   near(pathHeading(path, 4), 180); // the last point: the segment before
   near(pathHeading([{ x: 5, y: 5 }, { x: 5, y: 5 }], 0), 0); // no length anywhere
+});
+
+test('ownVehicles: per leg the ride\'s vehicle only; none on finished legs, without a trip or a position', () => {
+  const v = tripId => ({ id: `v-${tripId}`, tripId });
+  const all = [[v('b1'), v('b2')], [v('o1'), v('o2'), v('o3')]];
+  assert.deepEqual(ownVehicles(all, ['b1', 'o2']), [[v('b1')], [v('o2')]]);
+  assert.deepEqual(ownVehicles(all, ['b1', 'o2'], 1), [[], [v('o2')]]);
+  assert.deepEqual(ownVehicles(all, ['b1', 'o2'], 2), [[], []]);
+  assert.deepEqual(ownVehicles(all, [null, 'o9']), [[], []]);
+  assert.deepEqual(ownVehicles(undefined, ['b1', 'o2']), [[], []]);
 });
 
 test('zoomedOut and vehicleShown: past 1.5x the fit, your ride\'s vehicle only', () => {
