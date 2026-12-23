@@ -15,6 +15,7 @@ import {
   legQuery, predictionQuery, rowsFromDocs, reminderStep, reminderText, reminderPollMs, headsUpsDue, HEADS_UP_MINS, remHeadsUps, UPDATE_MIN, testPushText,
   lineLabel, toward, vehicleArrow, withoutArrived, stopConnections, groupConnections, rowConnections,
   shownTrip, widgetRequest, widgetRequestError, scheduleTimingLeg, widgetView, widgetTimeline, widgetTimelineMarks, WIDGET_HORIZON_MIN, widgetState, widgetFollow,
+  enRouteByClock, tripUnderWay, tripsUnderWay, leftoverTrips, LEFTOVER_MIN, replaceTripText, keptPushDeletes, addPushDelete, pushDeletePath, PUSH_DELETE_KEEP_MS, PUSH_DELETE_MAX,
   toMinute, leavePhase, leaveActivityState, modeEmoji, tripMarker, leaveCancelledState, walkActivityState, leaveCardStarts, LEAVE_CARD_MIN, LEAVE_CARD_EARLY_MIN, LEAVE_CARD_MAX_MIN, leaveCardEarly, leaveStartText, firstVehicleLine,
 } from '../core.js';
 
@@ -3506,4 +3507,107 @@ test('shareView: ended shares say why, without the trip', () => {
 
 test('mapLegs: the transit legs the route map draws', () => {
   assert.deepEqual(mapLegs(WITH_IDS.trips[0]).map(l => [l.route, l.label, l.color]), [['132', '132', null], ['Orange', 'Orange', null]]);
+});
+
+// ---------- one trip at a time ----------
+
+const oneTrips = [
+  { id: 'home', name: 'Home to office', legs: [{ kind: 'transit', route: '132' }, { kind: 'walk', minutes: 10 }] },
+  { id: 'office', name: 'Office to home', legs: [{ kind: 'transit', route: 'Orange' }, { kind: 'walk', minutes: 5 }] },
+];
+const oneLegs = (dep, arr) => [{ tripId: 'v1', dep: at(dep), arr: at(arr) }];
+const oneRide = (dep, arr) => ({ kind: 'stop', at: at('07:00'), atStop: at('07:00'), ride: { legs: oneLegs(dep, arr), boardedAt: at(dep) } });
+const oneStop = (dep, extra = {}) => ({ kind: 'stop', at: at('07:00'), atStop: at('07:00'), target: { key: 'v1', legs: oneLegs(dep, '07:30') }, ...extra });
+const oneBell = dep => ({ kind: 'track', at: at('07:00'), pinned: true, bell: true, target: { key: 'v1', legs: oneLegs(dep, '07:30') } });
+
+test('enRouteByClock: a departure boards or asks, as advanceEnRoute does', () => {
+  const pinned = oneStop('07:08', { pinned: true, kind: 'leaving', atStop: at('07:05') });
+  assert.equal(enRouteByClock(pinned, at('07:05')), pinned); // not departed
+  assert.deepEqual(enRouteByClock(pinned, at('07:09')).ride, { legs: oneLegs('07:08', '07:30'), boardedAt: at('07:08') });
+  const missed = enRouteByClock({ ...pinned, atStop: at('07:10') }, at('07:09'));
+  assert.deepEqual(missed.asking, { dep: at('07:08') });
+  const late = oneStop('07:45'); // unpinned, its departure after the mode's 30 min
+  assert.equal(enRouteByClock(late, at('07:50')), late);
+  assert.ok(enRouteByClock(oneStop('07:08'), at('07:09')).ride);
+  const ride = oneRide('07:08', '07:30');
+  assert.equal(enRouteByClock(ride, at('09:00')), ride);
+  const bell = oneBell('07:08');
+  assert.equal(enRouteByClock(bell, at('07:05')), bell);
+  assert.equal(enRouteByClock(null, at('07:05')), null);
+});
+
+test('tripUnderWay: riding, transfer, "Leaving now" / "At the stop"; nothing else', () => {
+  const under = (s, t) => tripUnderWay(s, 10, at(t));
+  const ride = oneRide('07:08', '07:30');
+  assert.equal(under(ride, '07:20'), true);
+  const two = { ...ride, ride: { legs: [...ride.ride.legs, { tripId: 'v2', dep: at('07:40'), arr: at('07:50') }], boardedAt: at('07:08') } };
+  assert.equal(under(two, '07:35'), true); // transfer
+  assert.equal(under(oneStop('07:20'), '07:10'), true);
+  assert.equal(under({ ...oneStop('07:20'), kind: 'leaving' }, '07:10'), true);
+  assert.equal(under({ ...oneStop('07:20'), kind: 'leaving', pinned: true, bell: true }, '07:10'), true);
+  assert.equal(under(oneBell('07:20'), '07:10'), false);
+  assert.equal(under({ ...oneBell('07:08'), asking: { dep: at('07:08') } }, '07:10'), false);
+  assert.equal(under(ride, '07:35'), false); // walking
+  assert.equal(under(ride, '07:42'), false); // arrived
+  assert.equal(under(ride, '08:00'), false); // done
+  assert.equal(under({ ...oneStop('07:45'), kind: 'leaving' }, '07:31'), false); // expired
+  assert.equal(under(null, '07:10'), false);
+  assert.equal(under(oneStop('07:08', { pinned: true, kind: 'leaving' }), '17:00'), false); // this morning's
+});
+
+test('tripsUnderWay: other known trips, rides first, then the latest', () => {
+  const all = { home: oneStop('07:20'), office: { ...oneRide('07:08', '07:30') }, gone: oneRide('07:08', '07:30') };
+  const list = tripsUnderWay(all, oneTrips, null, at('07:10'));
+  assert.deepEqual(list.map(x => [x.ref, x.trip.name]), [['office', 'Office to home'], ['home', 'Home to office']]);
+  assert.deepEqual(tripsUnderWay(all, oneTrips, 'office', at('07:10')).map(x => x.ref), ['home']);
+  const two = { home: oneRide('07:01', '07:30'), office: oneRide('07:08', '07:30') };
+  assert.deepEqual(tripsUnderWay(two, oneTrips, null, at('07:10')).map(x => x.ref), ['office', 'home']);
+  assert.ok(tripsUnderWay({ home: oneStop('07:08') }, oneTrips, null, at('07:09'))[0].state.ride); // by the clock
+  assert.deepEqual(tripsUnderWay(null, oneTrips, null, at('07:10')), []);
+});
+
+test('leftoverTrips: LEFTOVER_MIN after the end; never a bell', () => {
+  assert.equal(LEFTOVER_MIN, 30);
+  // Arrival 7:30 + 10 min walk + 5 min arrived: over at 7:45.
+  const all = { home: oneRide('07:08', '07:30'), gone: oneRide('07:08', '07:30') };
+  assert.deepEqual(leftoverTrips(all, oneTrips, at('08:14')), []);
+  assert.deepEqual(leftoverTrips(all, oneTrips, at('08:16')), ['home']);
+  assert.deepEqual(leftoverTrips({ home: oneBell('07:08') }, oneTrips, at('17:00')), []);
+  const expired = { office: { ...oneStop('07:45'), kind: 'leaving' } }; // over at 7:30
+  assert.deepEqual(leftoverTrips(expired, oneTrips, at('07:59')), []);
+  assert.deepEqual(leftoverTrips(expired, oneTrips, at('08:01')), ['office']);
+});
+
+test('replaceTripText: where the rider is, then what will stop', () => {
+  assert.equal(replaceTripText(oneRide('07:08', '07:30')), "You're riding it now.");
+  assert.equal(replaceTripText({ kind: 'leaving' }, {}), "You're on your way to the stop.");
+  assert.equal(replaceTripText({ kind: 'stop' }), "You're at the stop.");
+  const ride = oneRide('07:08', '07:30');
+  assert.equal(replaceTripText(ride, { alerts: true }), "You're riding it now. Its alerts will stop.");
+  assert.equal(replaceTripText(ride, { alerts: true, share: true }), "You're riding it now. Its alerts and shared link will stop.");
+  assert.equal(replaceTripText(ride, { alerts: true, activity: true, share: true }), "You're riding it now. Its alerts, Live Activity and shared link will stop.");
+});
+
+test('push delete queue: by id, expiry, cap, malformed, path', () => {
+  const now = at('07:00');
+  const a = addPushDelete(null, { kind: 'rides', id: 'x' }, now);
+  assert.deepEqual(a, [{ kind: 'rides', id: 'x', at: now }]);
+  const b = addPushDelete(a, { kind: 'reminders', id: 'y', started: true }, now + 1);
+  assert.deepEqual(addPushDelete(b, { kind: 'rides', id: 'x', key: 'k' }, now + 2).map(d => [d.id, d.key, d.at]), [['y', undefined, now + 1], ['x', 'k', now + 2]]);
+  assert.deepEqual(keptPushDeletes(a, now + PUSH_DELETE_KEEP_MS - 1), a);
+  assert.deepEqual(keptPushDeletes(a, now + PUSH_DELETE_KEEP_MS), []);
+  const many = Array.from({ length: PUSH_DELETE_MAX + 5 }, (_, i) => ({ kind: 'rides', id: `r${i}`, at: now }));
+  assert.deepEqual([keptPushDeletes(many, now).length, keptPushDeletes(many, now)[0].id], [PUSH_DELETE_MAX, 'r5']);
+  assert.deepEqual(keptPushDeletes('x', now), []);
+  assert.deepEqual(keptPushDeletes([null, {}, { kind: 'x', id: 'a', at: now }, { kind: 'rides', at: now }, { kind: 'rides', id: 'a' }], now), []);
+  assert.equal(pushDeletePath({ kind: 'rides', id: 'x' }), '/rides/x');
+  assert.equal(pushDeletePath({ kind: 'reminders', id: 'y', started: true }), '/reminders/y?reason=started');
+});
+
+test('widgetState with nowMs: states over by the clock come last', () => {
+  const done = oneRide('07:08', '07:30'), bell = oneBell('09:00'), live = oneRide('08:50', '09:10');
+  assert.equal(widgetState({ home: done, office: bell }, oneTrips, at('08:55')).trip, 'office');
+  assert.equal(widgetState({ home: live, office: bell }, oneTrips, at('08:55')).trip, 'home');
+  assert.equal(widgetState({ home: done }, oneTrips, at('08:55')).trip, 'home'); // nothing dropped
+  assert.equal(widgetState({ home: done, office: bell }, oneTrips).trip, 'home'); // as before without nowMs
 });

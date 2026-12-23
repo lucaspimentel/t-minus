@@ -893,3 +893,137 @@ test('on the staging host the app leaves production\'s cards, widget, boarding a
   expect(got.boarding.filter(c => ['arm', 'disarm', 'setting', 'undo', 'authorize'].includes(c.call))).toEqual([]);
   expect(got.native).not.toContain('register');
 });
+
+// ---------- one trip at a time ----------
+
+const replaceDialog = page => page.locator('#replace-ask');
+const enRoute = page => page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:en-route')));
+// Home to office riding (with its Live Activity and stop alerts), Office to home belled and shown.
+// `asking`: the office's boarding question open.
+async function ridingWithBelledOffice(page, { asking = false, opts = {} } = {}) {
+  const calls = await fakeServer(page);
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, ...opts });
+  await openApp(page, { time: '07:00' });
+  await boardTheBus(page);
+  await expect.poll(async () => (await enRoute(page)).home.alert?.id).toBe('ride1');
+  await page.evaluate(asking => {
+    const all = JSON.parse(localStorage.getItem('t-minus:en-route'));
+    const now = Date.now();
+    const legs = all.home.ride.legs.map((l, i) => ({ ...l, tripId: `x${i}`, dep: now + (i + 1) * 600_000, arr: now + (i + 1) * 600_000 + 300_000 }));
+    all.office = { kind: 'track', at: now, pinned: true, bell: true, target: { key: 'k', legs }, ...(asking && { asking: { dep: now - 60_000 } }) };
+    localStorage.setItem('t-minus:en-route', JSON.stringify(all));
+  }, asking);
+  return calls;
+}
+
+test('the card\'s Yes asks first while another trip rides', async ({ page }) => {
+  await ridingWithBelledOffice(page, { asking: true });
+  const dep = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:en-route')).office.asking.dep / 1000);
+  await page.evaluate(d => window.emitAnswer('yes', d), dep);
+  await expect(replaceDialog(page).getByRole('heading')).toHaveText('Replace Home to office?');
+  expect((await enRoute(page)).office.ride).toBeUndefined();
+  await replaceDialog(page).getByRole('button', { name: 'Replace' }).click();
+  await tick(page, 1000);
+  expect(Object.keys(await enRoute(page))).toEqual(['office']);
+  expect((await enRoute(page)).office.ride).toBeTruthy();
+});
+
+test('Replace ends the old Live Activity; the question names it', async ({ page }) => {
+  await ridingWithBelledOffice(page);
+  await page.locator('#toggle select').selectOption({ label: '🔔 Office to home' });
+  await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
+  await expect(replaceDialog(page).locator('#replace-ask-text')).toHaveText("You're riding it now. Its alerts and Live Activity will stop.");
+  expect((await activityCalls(page)).some(c => c.call === 'end')).toBe(false);
+  await replaceDialog(page).getByRole('button', { name: 'Replace' }).click();
+  await expect.poll(async () => (await activityCalls(page)).some(c => c.call === 'end' && c.id === 'act1')).toBe(true);
+});
+
+// The native code boarded the belled Office to home while Home to office rides.
+async function detectOffice(page) {
+  await page.evaluate(async () => {
+    const { boardingBase } = await import('/core.js');
+    const cur = JSON.parse(localStorage.getItem('t-minus:en-route')).office;
+    const now = Date.now();
+    const state = { kind: 'track', at: cur.at, ride: { legs: cur.target.legs, boardedAt: now }, alert: { id: 'ride9' } };
+    window.boardingAction = { undoId: 'u9', tripRef: 'office', tripName: 'Office to home', toast: 'On the Orange Line (location)', at: now, state, base: boardingBase(cur), from: boardingBase(cur) };
+    window.emitBoarding();
+  });
+  await tick(page, 300);
+}
+const boarding = { boarding: true, locStatus: 'always' };
+
+test('a boarding from location on another trip asks; Cancel undoes it and deletes the ride it posted', async ({ page }) => {
+  const calls = await ridingWithBelledOffice(page, { opts: boarding });
+  const before = await enRoute(page);
+  await detectOffice(page);
+  await expect(replaceDialog(page)).toBeVisible();
+  await replaceDialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(async () => (await boardingCalls(page, 'undo')).map(c => c.undoId)).toEqual(['u9']);
+  await expect.poll(() => calls.some(c => c.method === 'DELETE' && c.path === '/rides/ride9')).toBe(true);
+  expect(await enRoute(page)).toEqual(before);
+});
+
+test('a boarding from location on another trip: Replace applies it, its toast without Undo', async ({ page }) => {
+  await ridingWithBelledOffice(page, { opts: boarding });
+  await detectOffice(page);
+  await replaceDialog(page).getByRole('button', { name: 'Replace' }).click();
+  await tick(page, 500);
+  await expect(toastEl(page)).toHaveText('On the Orange Line (location)');
+  expect(Object.keys(await enRoute(page))).toEqual(['office']);
+});
+
+test('a boarding from location while the dialog is open waits, and is applied after Cancel', async ({ page }) => {
+  await ridingWithBelledOffice(page, { opts: boarding });
+  await page.locator('#toggle select').selectOption({ label: '🔔 Office to home' });
+  await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
+  await expect(replaceDialog(page)).toBeVisible();
+  // On the riding trip itself: applied without a question.
+  await page.evaluate(async () => {
+    const { boardingBase } = await import('/core.js');
+    const cur = JSON.parse(localStorage.getItem('t-minus:en-route')).home;
+    window.boardingAction = { undoId: 'u2', tripRef: 'home', tripName: 'Home to office', toast: 'Still on the bus (location)', at: Date.now(), state: cur, base: boardingBase(cur), from: boardingBase(cur) };
+    window.emitBoarding();
+  });
+  await tick(page, 500);
+  expect(await page.evaluate(() => !!window.boardingAction)).toBe(true);
+  await expect(toastEl(page)).toBeHidden();
+  await replaceDialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(toastEl(page)).toContainText('Still on the bus (location)');
+});
+
+test('the card\'s Yes while a location boarding is asked about: that question is cancelled', async ({ page }) => {
+  const calls = await ridingWithBelledOffice(page, { asking: true, opts: boarding });
+  const dep = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:en-route')).office.asking.dep / 1000);
+  await detectOffice(page);
+  await expect(replaceDialog(page)).toBeVisible();
+  // The riding trip ends meanwhile, so the Yes starts without a question.
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem('t-minus:en-route'));
+    delete all.home;
+    localStorage.setItem('t-minus:en-route', JSON.stringify(all));
+  });
+  await page.evaluate(d => window.emitAnswer('yes', d), dep);
+  await tick(page, 1000);
+  await expect(replaceDialog(page)).toBeHidden();
+  await expect.poll(async () => (await boardingCalls(page, 'undo')).map(c => c.undoId)).toEqual(['u9']);
+  await expect.poll(() => calls.some(c => c.method === 'DELETE' && c.path === '/rides/ride9')).toBe(true);
+  expect((await enRoute(page)).office.ride.boardedAt).toBe(dep * 1000);
+});
+
+test('the widget follows a live bell over a finished ride', async ({ page }) => {
+  await fakeServer(page);
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, widget: true });
+  await page.addInitScript(({ now, legs, later }) => {
+    localStorage.setItem('t-minus:trip-override', JSON.stringify({ id: 'office', setAt: now }));
+    localStorage.setItem('t-minus:en-route', JSON.stringify({
+      home: { kind: 'stop', at: legs[0].dep, atStop: legs[0].dep, ride: { legs, boardedAt: legs[0].dep } },
+      office: { kind: 'track', at: now, pinned: true, bell: true, target: { key: 'k', legs: later } },
+    }));
+  }, {
+    now: at('06:59'),
+    legs: [{ tripId: 'a', dep: at('06:20'), arr: at('06:30') }, { tripId: 'b', dep: at('06:35'), arr: at('06:45') }],
+    later: [{ tripId: 'c', dep: at('08:00'), arr: at('08:10') }, { tripId: 'd', dep: at('08:20'), arr: at('08:30') }],
+  });
+  await openApp(page, { time: '07:00' });
+  await expect.poll(async () => (await page.evaluate(() => window.widgetBodies ?? [])).at(-1)?.state?.trip).toBe('office');
+});

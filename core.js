@@ -236,6 +236,22 @@ export function staleServerEntries(reminders, enRoute) {
   return out;
 }
 
+// Deletes of reminders and followed rides the server hasn't acknowledged, kept by the app and sent
+// again: { kind: 'rides' | 'reminders', id, at, started?, key?, retryAt? }. Reminders are at most
+// 12 h ahead and rides end at 3 h, so older entries are dropped.
+export const PUSH_DELETE_KEEP_MS = 12 * 3600_000;
+export const PUSH_DELETE_MAX = 50;
+export function keptPushDeletes(list, nowMs) {
+  return (Array.isArray(list) ? list : [])
+    .filter(d => (d?.kind === 'rides' || d?.kind === 'reminders') && typeof d.id === 'string' && d.id && Number.isFinite(d.at) && nowMs - d.at < PUSH_DELETE_KEEP_MS)
+    .slice(-PUSH_DELETE_MAX);
+}
+export function addPushDelete(list, entry, nowMs) {
+  return keptPushDeletes([...keptPushDeletes(list, nowMs).filter(d => d.id !== entry.id), { ...entry, at: nowMs }], nowMs);
+}
+// `?reason=started`: the server keeps a leave card (the app turns it into the walk card).
+export const pushDeletePath = d => `/${d.kind}/${d.id}${d.started ? '?reason=started' : ''}`;
+
 // Number of departures to show; optional in saved configs.
 export function departureCount(cfg) {
   return cfg.departureCount ?? DEFAULT_DEPARTURE_COUNT;
@@ -2674,6 +2690,53 @@ export function enRouteActive(state, walkAfter, nowMs) {
   return state.pinned || nowMs < state.at + 30 * MIN;
 }
 
+// A stored state as it stands by the clock (a trip not shown isn't advanced): its target's departure
+// boards it or opens the question, as advanceEnRoute does. Unpinned, only within the mode's 30 min.
+export function enRouteByClock(state, nowMs) {
+  if (!state || state.ride || state.asking || !state.target?.legs?.length) return state ?? null;
+  const dep = state.target.legs[0].dep;
+  if (nowMs < dep || (!state.pinned && dep >= state.at + 30 * MIN)) return state;
+  return advanceEnRoute(state, [], nowMs);
+}
+
+// Under way (DESIGN.md "One trip at a time"): riding or transferring, or "Leaving now" / "At the
+// stop" until that expires. Not a bell or its question, the final walk or what follows it.
+export function tripUnderWay(state, walkAfter, nowMs) {
+  if (!tripStarted(state)) return false;
+  const s = enRouteByClock(state, nowMs);
+  if (s.ride) return ['riding', 'transfer'].includes(ridePhase(s.ride, walkAfter, nowMs).kind);
+  return enRouteActive(s, walkAfter, nowMs);
+}
+
+// The other trips under way, as { ref, trip, state } (by the clock): rides first, then the latest.
+export function tripsUnderWay(all, trips, exceptRef, nowMs) {
+  const latest = s => s.ride?.boardedAt ?? s.at;
+  return Object.entries(all ?? {}).flatMap(([ref, s]) => {
+    const trip = ref === exceptRef ? null : trips?.[tripIndex(trips, ref)];
+    return trip && tripUnderWay(s, tripShape(trip).walkAfter, nowMs) ? [{ ref, trip, state: enRouteByClock(s, nowMs) }] : [];
+  }).sort((a, b) => (!!b.state.ride - !!a.state.ride) || (latest(b.state) - latest(a.state)));
+}
+
+// Trips whose ride or "Leaving now" / "At the stop" ended LEFTOVER_MIN ago or more, still stored
+// (only the shown trip's state is pruned as it ends). Never a bell.
+export const LEFTOVER_MIN = 30;
+export function leftoverTrips(all, trips, nowMs) {
+  return Object.entries(all ?? {}).flatMap(([ref, s]) => {
+    const trip = trips?.[tripIndex(trips, ref)];
+    if (!trip || !tripStarted(s)) return [];
+    return enRouteActive(enRouteByClock(s, nowMs), tripShape(trip).walkAfter, nowMs - LEFTOVER_MIN * MIN) ? [] : [ref];
+  });
+}
+
+// The "Replace <trip>?" dialog's text: where the rider is, then what of the old trip is running.
+export function replaceTripText(state, { alerts = false, activity = false, share = false } = {}) {
+  const where = state.ride ? "You're riding it now." : state.kind === 'stop' ? "You're at the stop." : "You're on your way to the stop.";
+  const list = [alerts && 'alerts', activity && 'Live Activity', share && 'shared link'].filter(Boolean);
+  if (!list.length) return where;
+  const last = list.pop();
+  return `${where} Its ${list.length ? `${list.join(', ')} and ${last}` : last} will stop.`;
+}
+
 export function enRouteStatus(state, nowMs) {
   if (state.asking) return boardingQuestion(state.target.legs[0], nowMs);
   if (state.kind === 'track') {
@@ -3200,9 +3263,12 @@ const widgetLegs = legs => legs.map(l => Object.fromEntries(WIDGET_LEG_KEYS.filt
 // ride first, then the boarding question, "Leaving now" / "At the stop", the bell. Null: none
 // (leave times). Only what the server needs: `trip` (its id), `kind`, `at`, `atStop`,
 // `pinned`, `target` ({ key, legs }), `asking`, `ride` ({ legs, boardedAt, missed }).
-export function widgetState(all, trips) {
+// With `nowMs`, states that are over by the clock come last, so a finished ride doesn't hide a
+// live bell.
+export function widgetState(all, trips, nowMs = null) {
   const live = Object.entries(all ?? {}).filter(([ref, s]) => s && tripIndex(trips, ref) >= 0);
-  const [ref, s] = live.sort((x, y) => followRank(x[1]) - followRank(y[1]))[0] ?? [];
+  const over = ([ref, s]) => nowMs != null && !enRouteActive(enRouteByClock(s, nowMs), tripShape(trips[tripIndex(trips, ref)]).walkAfter, nowMs);
+  const [ref, s] = live.sort((x, y) => (over(x) - over(y)) || (followRank(x[1]) - followRank(y[1])))[0] ?? [];
   return s ? followState(ref, s) : null;
 }
 const followRank = s => (s.ride ? 0 : s.asking ? 1 : s.kind !== 'track' ? 2 : s.bell ? 3 : 4);

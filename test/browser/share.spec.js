@@ -359,6 +359,7 @@ async function rideShare(page, context, { scenario = { ...commute(), moving: tru
 }
 
 test('share page: the map shows only the ride\'s own vehicles, not the lines\' others', async ({ page, context }) => {
+  test.slow(); // two pages and two maps: close to the 60 s limit
   // Two buses on the 132 and two trains at Oak Grove: the ride's (7:08 bus, 7:32 train) and one other each.
   const bus = { route: '132', direction: 1, lat: 42.462267, lon: -71.091766 };
   const train = { route: 'Orange', direction: 0, lat: 42.43668, lon: -71.071097 };
@@ -768,4 +769,27 @@ test('share page: a late live answer from an older look never replaces a newer e
   await tick(page, 21_000);
   await expect(head(rp)).toHaveText('This ride has ended');
   expect(looks).toBe(2); // the page stopped polling
+});
+
+test('Replace ends the replaced trip\'s link; the Undo of "I got on" resumes it', async ({ page, context }) => {
+  const { mbta } = await openShareApp(page, context, { config: { ...CONFIG, shareName: 'Lucas' } });
+  await bar(page).getByRole('button', { name: 'At the stop' }).click();
+  await tick(page, 1000);
+  await tickTo(page, '07:08:30');
+  await card(page).getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(card(page).getByRole('button', { name: 'Sharing' })).toBeVisible();
+  const url = (await page.evaluate(() => window.sharedWith)).at(-1).url;
+  await page.locator('#toggle select').selectOption('1');
+  await tick(page, 1000);
+  await page.getByRole('button', { name: 'Show previous rides ▾' }).click();
+  await page.locator('.row.prev .row-toggle').first().click();
+  await page.locator('.row.prev').getByRole('button', { name: /^I got on/ }).click();
+  await expect(page.locator('#replace-ask-text')).toHaveText("You're riding it now. Its shared link will stop.");
+  await page.locator('#replace-ask').getByRole('button', { name: 'Replace' }).click();
+  await expect.poll(() => mbta.shareCalls.filter(c => c.method === 'DELETE')).toHaveLength(1);
+  await page.locator('#toast').getByRole('button', { name: 'Undo' }).click();
+  await tick(page, 21_000);
+  await expect(card(page).getByRole('button', { name: 'Sharing' })).toBeVisible();
+  const rp = await recipient(context, mbta, url, page);
+  await expect(head(rp)).toHaveText(/^Arrives in /);
 });

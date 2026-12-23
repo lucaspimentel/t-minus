@@ -104,6 +104,7 @@ test('one bell at a time: another departure\'s bell cancels the first one\'s rem
 });
 
 test('without push (a Safari tab), the bell pins only, with a hint; without a server, too', async ({ page }) => {
+  await fakeServer(page);
   await page.addInitScript(pushStub(), { supported: false, server: PUSH });
   await openApp(page, { time: '06:50' });
   await firstRow(page).click();
@@ -167,6 +168,7 @@ test('setup sends a test notification through the server', async ({ page }) => {
 });
 
 test('setup test notification: disabled with a hint without push', async ({ page }) => {
+  await fakeServer(page);
   await page.addInitScript(pushStub(), { supported: false, server: PUSH });
   await openApp(page, { time: '06:50' });
   await openSetupScreen(page);
