@@ -239,6 +239,18 @@ test('"I got on" after Replace: Undo brings the replaced ride back, shown and po
   await expect.poll(() => calls(server, 'POST', '/rides').filter(c => c.body.trip.id === 'home')).toHaveLength(2);
 });
 
+// iOS Safari outside the Home Screen app: no Notification API (CI's WebKit, 2026-12-23: the tap did nothing).
+test('no Notification API: the question still opens, and Replace works', async ({ page }) => {
+  await openApp(page, { time: '07:00', init: () => { delete window.Notification; } });
+  expect(await page.evaluate(() => 'Notification' in window)).toBe(false);
+  await inBar(page, 'At the stop');
+  await picked(page).selectOption('1');
+  await inBar(page, 'At the stop');
+  await expect(page.locator('#replace-ask-text')).toHaveText("You're at the stop.");
+  await page.locator('#replace-ask-ok').click();
+  await expect(page.locator('#replace-ask')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('t-minus:en-route'))))).toEqual(['office']);
+});
 test('an older Undo toast goes with the next start', async ({ page }) => {
   await start(page);
   await inBar(page, 'At the stop');
