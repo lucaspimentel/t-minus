@@ -73,6 +73,8 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 
 ## Deferred
 
+- Route map: other major highways (Routes 1, 2, 3, 24, 128…), if the interstates (2026-12-23) prove
+  useful; the same Census layer has them (`RTTYP` U and S).
 - One trip at a time: a location-detected start is lost if the app is killed while its "Replace?"
   dialog is open (`boardingPending` consumed it); a ride the native code posted stays on the server
   up to 3 h.

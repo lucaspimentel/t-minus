@@ -8,6 +8,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { openApp, tick, tickTo, pauseClock, commute } from './helpers.js';
+import { encodePolyline } from '../../core.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -278,6 +279,8 @@ test('basemap names entering the follow view refresh during and after a glide', 
   const nameAt = (n, k) => ({ n, lat: busStop(busStops[k]).latitude, lon: busStop(busStops[k]).longitude });
   await page.route('**/basemap.json', route => route.fulfill({ json: {
     v: 1, box: [-71.2, 42.3, -71, 42.6], names: [nameAt('Old', 6), nameAt('New', 8)],
+    // An interstate beside the route (2026-12-23): its shield is placed in the same frames.
+    roads: [{ n: '93', p: [encodePolyline([6, 7, 8].map(k => ({ lat: busStop(busStops[k]).latitude, lon: busStop(busStops[k]).longitude - 0.0007 })))] }],
   } }));
   await stubLocation(page);
   const scenario = { ...commute(), vehicles: [] };
@@ -295,6 +298,11 @@ test('basemap names entering the follow view refresh during and after a glide', 
   const names = () => map(page).locator('.map-name').evaluateAll(ts => ts
     .filter(t => t.closest('g').getAttribute('display') !== 'none').map(t => t.textContent).sort());
   expect(await names()).toEqual(['Old']);
+  const shieldInView = () => map(page).locator('.map-shield').evaluate(g => {
+    const [vx, vy, vw, vh] = g.ownerSVGElement.getAttribute('viewBox').split(' ').map(Number), x = Number(g.dataset.x), y = Number(g.dataset.y);
+    return g.getAttribute('display') !== 'none' && x > vx && x < vx + vw && y > vy && y < vy + vh;
+  });
+  expect(await shieldInView()).toBe(true);
   const v = map(page).locator('.map-vehicle.mine');
   scenario.vehicles = [vehicleAt('mine', 8, tripId)];
   expect((await nextAnswer(page, v)).at.sx).not.toBeNull();
@@ -304,6 +312,7 @@ test('basemap names entering the follow view refresh during and after a glide', 
   await page.clock.runFor(1000);
   expect((await mark(v)).sx).toBeNull(); // the final camera position, with no later drawing or poll
   expect(await names()).toEqual(['New']);
+  expect(await shieldInView()).toBe(true);
 });
 
 test('closing the full map snaps the main map\'s vehicles (2026-11-21)', async ({ page }) => {

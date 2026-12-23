@@ -451,6 +451,57 @@ test('base map water and park names: shown zoomed in, italic in their colors, be
   expect(await style('Test Pond')).toEqual(['rgb(127, 168, 201)', 'italic', '10px']); // dark
 });
 
+// Interstates (2026-12-23): gray lines over the borders, under the faint transit lines; one shield
+// each, above the names, that stays on its spot while it's in view.
+const I93 = enc([[42.25, -71.085], [42.6, -71.085]]);
+const ROADS = { ...BASE, roads: [{ n: '93', p: [I93] }, { n: '495', p: [enc([[42.25, -71.38], [42.6, -71.38]])] }, { n: 'I- 93 Sb Hov', p: [I93] }] };
+const shieldsShown = page => svg(page).locator('.map-shield').evaluateAll(gs => gs.filter(g => g.getAttribute('display') !== 'none').map(g => {
+  const [vx, vy, vw, vh] = g.ownerSVGElement.getAttribute('viewBox').split(' ').map(Number), x = Number(g.dataset.x), y = Number(g.dataset.y);
+  return { n: g.textContent, x, y, inView: x > vx && x < vx + vw && y > vy && y < vy + vh, transform: g.getAttribute('transform') };
+}));
+test('interstates: lines beneath the transit lines, one shield each in view, on its spot while it shows', async ({ page }) => {
+  await serveBase(page, { base: ROADS });
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  const base = svg(page).locator('> g.map-base');
+  await expect(base.locator('.map-road')).toHaveCount(2); // not the malformed one
+  const order = await base.evaluate(g => [...g.children].map(c => (c.getAttribute('class') ?? 'name').split(' ')[0]).filter((c, i, a) => c !== a[i - 1]));
+  expect(order.slice(order.indexOf('map-hood-line'))).toEqual(['map-hood-line', 'map-road', 'map-faint', 'name', 'map-shield']);
+  expect(await svg(page).evaluate(s => s.firstElementChild.classList.contains('map-base'))).toBe(true);
+  for (const [scheme, color] of [['dark', 'rgb(89, 97, 108)'], ['light', 'rgb(180, 186, 194)']]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    expect(await base.locator('.map-road').first().evaluate(p => getComputedStyle(p).stroke)).toBe(color);
+    expect(await base.locator('.map-shield path').first().evaluate(p => getComputedStyle(p).fill)).toBe('rgb(63, 98, 150)');
+  }
+  const [first, ...rest] = await shieldsShown(page);
+  expect(rest).toEqual([]); // 495 is out of view
+  expect(first).toMatchObject({ n: '93', inView: true });
+  // A short drag: the same spot on the road. Dragged until it leaves the view: a new one.
+  const box = await svg(page).boundingBox();
+  const dragDown = async dy => {
+    await page.mouse.move(box.x + 60, box.y + 150);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 60, box.y + 150 + dy * i / 10);
+    await page.mouse.up();
+  };
+  const before = await svg(page).getAttribute('viewBox');
+  await dragDown(60);
+  expect(await svg(page).getAttribute('viewBox')).not.toBe(before);
+  expect((await shieldsShown(page)).map(s => [s.x, s.y])).toEqual([[first.x, first.y]]);
+  await dragDown(450);
+  const [after] = await shieldsShown(page);
+  expect(after).toMatchObject({ n: '93', inView: true });
+  expect(after.y).not.toBe(first.y);
+});
+
+test('a base map file without interstates draws as before', async ({ page }) => {
+  await serveBase(page);
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  await expect(svg(page).locator('.map-road, .map-shield')).toHaveCount(0);
+  expect(await shownNames(page)).toEqual(['Charlestown', 'Downtown', 'Malden']);
+});
+
 test('without the base map the map draws as today; the next opening tries again', async ({ page }) => {
   const served = await serveBase(page, { fail: true });
   await openApp(page, { map: true, time: '07:00', init: DENIED });

@@ -201,3 +201,14 @@ test('basemap.json: feature names (water, parks, harbors), merged and deduplicat
   // No feature name in the older `names` (older pages would draw it as a town).
   assert.ok(base.names.every(x => x.k === 't' || x.k === 'h'));
 });
+
+test('basemap.json: the interstates, by number, across every tier', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { decodePolyline } = await import('../core.js');
+  const base = JSON.parse(readFileSync(new URL('../basemap.json', import.meta.url), 'utf8'));
+  assert.deepEqual(base.roads.map(r => r.n), ['84', '90', '93', '95', '190', '195', '290', '293', '295', '395', '495']);
+  for (const r of base.roads) for (const p of r.p) assert.ok(decodePolyline(p).length >= 2, r.n);
+  const [w, s, e, n] = base.detail;
+  const inDetail = base.roads.find(r => r.n === '93').p.flatMap(decodePolyline).map(p => p.lon > w && p.lon < e && p.lat > s && p.lat < n);
+  assert.ok(inDetail.includes(true) && inDetail.includes(false));
+});
