@@ -330,3 +330,21 @@ for (const scheme of ['light', 'dark']) {
     expect(await violations(page)).toEqual([]);
   });
 }
+
+for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on the "Replace <trip>?" question; Cancel puts focus back on the tapped button (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openApp(page, { time: '07:00' });
+    await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
+    await tick(page, 1000);
+    await page.locator('#toggle select').selectOption('1');
+    await tick(page, 1000);
+    await page.locator('#enroute').getByRole('button', { name: 'Leaving now' }).click();
+    await expect(page.locator('#replace-ask')).toBeVisible();
+    await expect(page.locator('#replace-ask-cancel')).toBeFocused();
+    expect(await violations(page)).toEqual([]);
+    await tick(page, 2000); // the rows redraw
+    await page.locator('#replace-ask-cancel').click();
+    expect(await page.evaluate(() => document.activeElement?.dataset.focus)).toBe('bar:Leaving now');
+  });
+}

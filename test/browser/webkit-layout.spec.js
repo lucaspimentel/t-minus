@@ -420,3 +420,28 @@ test('follow the vehicle: the app\'s question while riding', async ({ page }) =>
   await expect(page.locator('#follow-ask')).toBeVisible();
   await check(page, 'follow dialog');
 });
+
+test('the "Replace <trip>?" question, with a short and a very long trip name', async ({ page }) => {
+  test.slow();
+  const config = structuredClone(CONFIG);
+  await openApp(page, { time: '07:00', config });
+  await atTheStop(page);
+  await page.locator('#toggle select').selectOption('1');
+  await tick(page, 1000);
+  await bar(page).getByRole('button', { name: 'At the stop' }).click();
+  await expect(page.locator('#replace-ask')).toBeVisible();
+  await check(page, 'the replace question');
+  await page.locator('#replace-ask-cancel').click();
+  await page.evaluate(() => {
+    const cfg = JSON.parse(localStorage.getItem('t-minus:config'));
+    cfg.trips[0].name = 'Home to the office by way of Supercalifragilisticexpialidociousness Square and back again';
+    localStorage.setItem('t-minus:config', JSON.stringify(cfg));
+  });
+  await page.reload();
+  await page.locator('.row').first().waitFor();
+  await page.locator('#toggle select').selectOption('1');
+  await tick(page, 1000);
+  await bar(page).getByRole('button', { name: 'At the stop' }).click();
+  await expect(page.locator('#replace-ask h2')).toContainText('Supercalifragilistic');
+  await check(page, 'the replace question, a long name');
+});

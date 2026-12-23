@@ -291,9 +291,10 @@ picked by hand after it was made (`shownTrip`; the iOS widget uses it without st
   "Leaving now" bar below it didn't line up), reads "One-off trip: not saved" with Save and "✕" (Remove).
 - Save: it becomes the last saved trip at once (same name, no time window; same trip id, so its
   state carries over), toast "Trip saved". ✕ (Remove): its reminders, en-route state and stop
-  alerts are dropped, toast with Undo (restores them). A new plan replaces it. It is removed by
-  itself when its ride is over (Done on the ride card, or the ride ending; while another trip is
-  shown, once it is shown again).
+  alerts are dropped, toast with Undo (restores them). A new plan replaces it (asking first if it
+  is under way: "One trip at a time"). It is removed by itself when its ride is over (Done on the
+  ride card, or the ride ending; while another trip is shown, 30 min later, or once it is shown
+  again).
 - A setup save also makes one: a started trip deleted or given other legs goes on as a one-off
   (see "Trip ids").
 - Saving a trip with the same legs as another saved trip goes through with a note: "Trip saved ·
@@ -378,7 +379,8 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
   (`pinTarget`, `bell: true`) and sets its reminders (see Notifications) where they work
   (`canNotify`: the server, push, permission not refused; else "Notifications are off: tracking
   in the app only." under the button, plus "Add to Home Screen to get them." without push). One
-  bell at a time across all trips: a new one turns the other off (its pin, reminder and card).
+  bell at a time across all trips: a new one ends the other trip's (its pin, reminder, card and
+  share), asking first if that trip is under way ("One trip at a time").
   The pin is never re-taken and has no 30-min cap. From the normal list it starts
   `kind: 'track'`: rows keep their leave-by countdowns, the pinned row has a green outline (and,
   collapsed, a small bell when a reminder is set), and the bar reads "Tracking Bus 132 7:40am toward
@@ -470,8 +472,8 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
     a later leg, that leg's next vehicle (not the missed one) and the earliest connections
     after it (`replanFrom`), or "No later connection." "Cancel trip" ends tracking.
 - Cancel (the bar) or "Cancel trip" (the trip card; named apart from the connection choices) ends the mode at once (the list returns) and shows a
-  bottom toast "Tracking cancelled · Undo" for 5 s (a tap elsewhere on it dismisses it); Undo restores the saved state (switching
-  back to its trip if needed). "Done" after arrival has no undo.
+  bottom toast "Tracking cancelled · Undo" for 5 s (a tap elsewhere on it dismisses it; a new start
+  of tracking removes it); Undo restores the saved state (switching back to its trip if needed). "Done" after arrival has no undo.
 - Stored per trip id in `localStorage` (`t-minus:en-route`; kept across setup saves while the
   trip keeps its legs: "Trip ids"). Polls every 60 s while active.
 
@@ -484,6 +486,43 @@ or a transfer departure, which rarely helped, since the screen had usually auto-
 and a locked screen pauses the page.) The app must be on screen when the ride starts. The OS
 releases the lock while the page is hidden; it is re-requested on the next render (and on a
 tap, for browsers that want a gesture). Nothing happens where the API is missing or refused.
+
+### One trip at a time (2026-12-23)
+
+Starting a second trip left the first one's ride on the server, and its stop alerts kept coming.
+Now tracking is one trip at a time.
+
+- **Under way** (`tripUnderWay`): riding or transferring, or "Leaving now" / "At the stop" until
+  that expires. Not under way: a bell only, its boarding question, the final walk, arrived, done.
+  A trip not shown is judged by the clock (`enRouteByClock`: its target's departure boards it or
+  opens the question).
+- **The question:** starting tracking on another trip while one is under way asks first, before
+  anything changes: the bell, "Leaving now", "At the stop", "I got on", Yes to "Did you get on?"
+  (the bar, the push action, the card's or widget's answer) and a location-detected start at the
+  page. Picking a trip never asks, nor do actions on the trip under way itself. A dialog
+  "Replace Home to office?" with where the rider is ("You're riding it now." / "You're on your way
+  to the stop." / "You're at the stop.") and what stops ("Its alerts, Live Activity and shared
+  link will stop.", only what is running; `replaceTripText`), Replace and Cancel (focused).
+  Cancel, Escape and the backdrop change nothing. Replace ends the old trip, then does what was
+  tapped; if that no longer applies, the old trip goes on and a toast says why ("That ride has left"
+  for the bell, "Question closed" for Yes, "That ride is over" for "I got on", "Your tracked ride
+  has left" for "Leaving now" / "At the stop"). A start arriving while it's open closes it (as
+  Cancel) and is taken instead. While it's open
+  the shown trip doesn't switch and a location-detected start waits. Cancelling one undoes it
+  (`boardingUndo`) and deletes a ride the native code posted.
+- **Ending a trip** is what Cancel trip does: stop alerts, reminders, Live Activity, leave/walk
+  card, share (`ended`). The other trips with only a bell, or a ride walking or arrived, are
+  ended without asking when the new tracking starts.
+- **"See departures"** for a new one-off asks only if the existing one-off is under way (Cancel
+  stays in the planner). A saved trip under way: no question, as making a one-off tracks nothing.
+- **Undo:** none after Replace, except "I got on", whose "Tracking started · Undo" also brings the
+  replaced trip back (state, reminders, share; its trip shown if it was under way). An older Undo
+  toast goes with the new start.
+- **Server-set auto-bells** may sit beside a ride under way until the rider acts on one.
+- **Leftovers:** a ride or "Leaving now" / "At the stop" on a trip not shown is cleared
+  `LEFTOVER_MIN` (30) after its end (`leftoverTrips`; at launch, once a minute, and before a start
+  of tracking), with no `DELETE`: the server ends its own. A one-off goes with its ride (its share
+  forgotten, not ended).
 
 ### Display
 
@@ -664,7 +703,8 @@ tap, for browsers that want a gesture). Nothing happens where the API is missing
 - A visually hidden `<h1>T-Minus</h1>` names the page.
 - `test/browser/a11y.spec.js` runs axe (`@axe-core/playwright`) on the main list, an expanded
   row, setup (list, editor, picker) in both themes, the ride card, and the no-trips screen, and
-  checks the row buttons, focus, and announcements. One rule is off: `meta-viewport` (iOS
+  checks the row buttons, focus, and announcements. After Cancel on the "Replace <trip>?" dialog,
+  focus returns to the tapped button (found again by `data-focus`: the rows are redrawn). One rule is off: `meta-viewport` (iOS
   ignores `user-scalable=no` for pinch zoom, and `maximum-scale=1` stops its zoom when focusing
   an input).
 - Contrast: text passes WCAG AA 4.5:1 in both themes. The light theme's green (`#1b7f45`) and
@@ -1146,8 +1186,9 @@ maps (the sheet, the planner's options, the trip editor).
 - Reset (last section of setup): "Delete all trips and settings" asks to confirm ("Delete all
   trips and settings?", no Undo), cancels pending reminders on the push server, removes every
   `t-minus:*` key except the API key (kept as `{ trips: [], apiKey }`), and reloads to
-  the empty main screen. It also ends a live share and removes the phone's auto-bell schedules on the
-  server. What those need is kept until the server acknowledges it: `t-minus:share` (the secret and the
+  the empty main screen. It also ends the rides' stop alerts, a live share, and removes the phone's
+  auto-bell schedules on the server. What those need is kept until the server acknowledges it:
+  `t-minus:push-deletes`, `t-minus:share` (the secret and the
   pending DELETEs, the live share's included, reason `stopped`), the `t-minus:auto-bells` marker (its next
   sync sends the empty list) and the iOS app's `t-minus:apns-token`. The next launch sends them, and each
   return to the app until they get through (nothing is sent from the page that reloads).
@@ -1526,8 +1567,14 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     token (the `activityToken` event) goes to the server with the ride (`syncRideAlert`, which now
     posts also when only the activity needs following: `alerts: false`, the device token
     registered without a permission prompt). iOS refusing (Live Activities off) or a plugin error
-    goes to the app log, once per ride. A ride on another trip keeps its activity until that ride
-    is gone.
+    goes to the app log, once per ride. A ride on another trip keeps its activity until it ends or
+    is replaced ("One trip at a time").
+  - **Deletes are queued** (`t-minus:push-deletes`): a `DELETE` of a reminder or a followed ride is
+    kept until the server answers (ok, 404 or 410), sent again every 30 s while the app is open,
+    across reloads; dropped after 12 h, at most 50. A ride's `POST` waits while its own `DELETE` is
+    out (the server answers the same id for the same trip and boarding time: an Undo), and a ride's
+    `DELETE` waits while its `POST` is; an id that comes back is taken off the queue. A server bell
+    whose `DELETE` is queued isn't adopted again.
   - **Live Activity pushes (Phase 2, server side):** a
     followed ride may carry `activity: { token }` (the activity's own APNs push token, hex; by
     `POST /rides` or later by `PUT /rides/:id`, whose fields are now each optional: `ride`,
@@ -2225,8 +2272,9 @@ the app had ended at launch: no notification at all that morning). So:
 - **Ended cards count as dismissed** (the native code can't tell a swipe from an end by push or
   by iOS), so the ride card's toast needs its ride to be on: the ride's trip still has that ride
   and it isn't done (`activityRideOn`). Otherwise the card is ended and forgotten, with no toast.
-  Only the shown trip's ride is pruned, so last evening's ride on the other trip stayed stored,
-  and its server-ended card came back each morning as "Lock Screen card closed" (2026-11-13).
+  Only the shown trip's ride was pruned, so last evening's ride on the other trip stayed stored,
+  and its server-ended card came back each morning as "Lock Screen card closed" (2026-11-13;
+  leftover rides are cleared too since 2026-12-23, "One trip at a time").
 - A swipe is for that ride only: the next bell or ride gets its card.
 
 ### Boarding from location (2026-11-06)
@@ -2295,7 +2343,8 @@ getting off (`core.js` "Boarding from location", `BoardingLocation.swift`). The 
   getting off, and quiet card updates (no alert), and the widget's followed state (2026-11-14:
   `Widget` below, "With the app closed"). With the page open, the page does all that
   itself.
-- **The page:** the `boarding` event (or, at an open, `boardingPending`) gives the latest action;
+- **The page:** a start on a trip while another is under way asks first ("One trip at a time").
+  The `boarding` event (or, at an open, `boardingPending`) gives the latest action;
   it applies when computed from the trip's current state (or the one before earlier actions taken
   while closed: `boardingBase`), while its ride is still on, with its toast for 5 s and Undo
   (`boardingUndo`).
@@ -2347,7 +2396,8 @@ The iOS app shows its permissions at the end of setup's Settings card, below a d
   stop shares reach the server's rows by position (`widgetFollow`).
 - **Following the ride (2026-10-31; CLAUDE.md "UI rules": one answer):** the widget shows what
   the app follows (`widgetState`, the one en-route state: a ride first, then the boarding
-  question, "Leaving now" / "At the stop", the bell), on that state's trip whatever the trip
+  question, "Leaving now" / "At the stop", the bell; states over by the clock come last, so a
+  finished ride doesn't hide a live bell), on that state's trip whatever the trip
   choice: the belled ride only (its leave-by, then "Did you get on? · left 6:15pm" for
   `ASK_MINUTES`); walking, the walk card's "Departs in 6 min · 6:15pm" with "At the stop ~6:13pm
   · 2 min to spare" (red when late, 2026-11-08; amber before); riding, the ride card's lines (Live Activity above): "Get
@@ -2595,7 +2645,8 @@ A trip can be belled automatically on chosen weekdays: "arrive by 10:00am on Tue
   belled here; one already under way on that trip keeps its state and the server's bell is
   deleted. In the iOS app this runs before the launch's cleanup of leave cards whose reminder it
   doesn't know (2026-11-03: the auto-bell's card, started at 8:30am, was ended when the app
-  opened); without an answer from the server the cleanup is skipped. From then on it is a manual bell: it stays on its ride, a manual bell elsewhere
+  opened); without an answer from the server the cleanup is skipped. It may sit beside a ride under way
+  until the rider acts on one ("One trip at a time"). From then on it is a manual bell: it stays on its ride, a manual bell elsewhere
   replaces it, bell off cancels that day only.
 - **Widget:** it follows the bell once the app has opened (its request comes from the app); the
   leave card shows it from the start.
@@ -2625,7 +2676,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   deleted and the share sheet doesn't open), "Missed it" (the question's, and the ride card's: the page says "Missed Bus 132
   7:36am"), the bell off, Cancel trip (its Undo resumes the link: the server revives an `ended` share
   within a minute), Stop sharing, Reset (Delete all trips and settings), a one-off trip's ✕ removal (Undo resumes), the shared trip deleted or
-  its state without the bell or a ride (the bell moved to another trip). Ends later: 30 min after the
+  its state without the bell or a ride, or the trip ended by tracking another one (a Replace, or the
+  bell moved to another trip: "One trip at a time"). Ends later: 30 min after the
   arrival as tracked (`SHARE_AFTER_MIN`; the server times it in `shareLive` from the ride's live legs, so
   a late train keeps the link; at most 12 h from creation, `endsAt`). A state that simply goes away
   (the ride done, the question timed out) never ends the share: the server carries the page on by the

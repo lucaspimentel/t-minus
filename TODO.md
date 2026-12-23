@@ -73,6 +73,10 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 
 ## Deferred
 
+- One trip at a time: a location-detected start is lost if the app is killed while its "Replace?"
+  dialog is open (`boardingPending` consumed it); a ride the native code posted stays on the server
+  up to 3 h.
+
 - Follow the vehicle (2026-11-19): following the incoming vehicle before boarding; faster share
   polling.
 - Share my ride: native boarding with the page closed doesn't reach the share (the page assumes boarding
@@ -80,8 +84,8 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 - Share my ride (code review, 2026-11-18): the share sheet can fail on iOS after a slow POST (the
   user activation expires before `navigator.share`; the link is then only shown in a toast);
   `shareLive` asks for vehicle positions before it knows the share is over; the native
-  "missed" verdict and a bell moved to another trip's bell-only state skip the share's end and Undo
-  (decide in `setEnRoute` instead of at each call site).
+  "missed" verdict skips the share's end and Undo (decide in `setEnRoute` instead of at each call
+  site).
 
 - Trip picker as a custom popover menu (2026-11-12: a native select for now): the trips with a
   check on the shown one, a divider, "Plan a trip…"; then the one-off trip's Save and Remove move

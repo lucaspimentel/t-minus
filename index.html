@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <!-- The simulator's clock (DESIGN.md "Simulator"): inert unless the simulator is on. -->
 <script src='./sim.js?v=d5fd243061'></script>
-<link rel="stylesheet" href='./app.css?v=70676c80c3'>
+<link rel="stylesheet" href='./app.css?v=7e88950c48'>
 </head>
 <body>
 <main>
@@ -37,7 +37,7 @@
       <div class="t">New version available</div>
       <button id="reload-new" class="big-btn" type="button">Reload</button></div>
     <p class="status" id="status"><span id="status-text">Loading…</span><span id="retry-wrap" hidden> · <button class="link" id="retry" type="button">Retry</button></span></p>
-    <footer class="version">Version 2026-12-22 · a5fb073c26</footer>
+    <footer class="version">Version 2026-12-23 · 5480d856ed</footer>
   </div>
   <section id="setup" class="setup" hidden></section>
   <div id="map-sheet" class="map-sheet" role="dialog" aria-modal="true" aria-labelledby="map-title" hidden>
@@ -70,6 +70,12 @@
       <button type="button" id="follow-ask-vehicle"></button></div>
     <button type="button" class="share-cancel" id="follow-ask-cancel">Cancel</button>
   </dialog>
+  <dialog id="replace-ask" class="share-dlg" aria-labelledby="replace-ask-title" aria-describedby="replace-ask-text">
+    <div class="share-box"><h2 id="replace-ask-title"></h2>
+      <p class="replace-ask-text" id="replace-ask-text"></p>
+      <button type="button" id="replace-ask-ok" class="danger">Replace</button></div>
+    <button type="button" class="share-cancel" id="replace-ask-cancel" autofocus>Cancel</button>
+  </dialog>
   <div class="toast" id="toast" role="status" hidden><span></span><button type="button"></button></div>
   <div class="sim-bar" id="sim-bar" role="region" aria-label="Simulator" hidden></div>
 </main>
@@ -88,7 +94,7 @@
 </script>
 <script type="module">
 import {
-  validateConfig, shareNameOk, withTripIds, newTripId, setupSavePlan, sameLegsAs, staleServerEntries, reminderKeyOf, reminderRef, tripReminders, tripShape, tripMarker, commuteEntities, shownTrip, widgetRequest, widgetState, pickByLocation, scheduleWindow, nextServiceWindow, fillRows,
+  validateConfig, shareNameOk, withTripIds, newTripId, setupSavePlan, sameLegsAs, staleServerEntries, keptPushDeletes, addPushDelete, pushDeletePath, enRouteByClock, tripUnderWay, tripsUnderWay, leftoverTrips, replaceTripText, reminderKeyOf, reminderRef, tripReminders, tripShape, tripMarker, commuteEntities, shownTrip, widgetRequest, widgetState, pickByLocation, scheduleWindow, nextServiceWindow, fillRows,
   departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, mergeTrips, legVehicles, rememberLive, liveKey, storeLive, loadLive, tripVehicles, legTime, sourceText, averageHeadway, pickTimingLeg, tripRows,
   rowState, targetRow, timelineSteps, stopNames, tripStopsQuery, tripStopCount, tripStopShares, withStopShares, legsKey, stopCountTrip, rideLine, serviceDate, startEnRoute, tripStarted, pinTarget, advanceEnRoute, enRouteActive, enRouteStatus, pollIntervalMs, dataAgeText, retryDelayMs, rateLimitDelayMs, pullOffset, PULL_READY, PULL_HOLD, pageVersion, isNewerPage, RUM_SDK_URL, rumInitOptions, isStagingHost, stagingPlugins,
   unpinTarget, autoBellTrips, answerBoarding, askAnswerMatches, migrateEnRoute, askActivityState, ASK_MINUTES, onVehicle, vehicleLabel, toward, NO_TRIPS_HELP, legRoutes, trackLegs, ridePhase, canUndoBoarding, legBoardedAt, replanFrom, rideHeadline, liveActivityState, walkActivityState, rideStops, rideStopsQuery, boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, shownStops, transferOutlook, outlookText, otherVehicles, connectionChoices, vehicleNoun, previousRides, switchLeg,
@@ -96,9 +102,9 @@ import {
   missLeg, boardingSession, boardingWindow, boardingBase, legPoints, mapLegs, followState, shareTrip,
   simCurrentRide, simJumpTargets, simPhaseKey, dayRides, simRideLabel, nextWeekday, bostonMs,
   stopsKey, shapesQuery, trimShapesDoc, stopListStretch, routeMapModel, mapPoint, zoomedOut, vehicleShown, viewLimits, zoomView, panView, areaRect, insideReach, wholeView, easeView, FOLLOW_SPANS, nextFollowLevel, viewAt, projector, fitChoice, fitTap, sameView, TAP_SLOP_PX, DOUBLE_TAP_MS, TAP_ZOOM, doubleTap, twoFingerTap, wheelZoom, vehiclesQuery, vehiclePositions, BOARDING_POLL_MS, VEHICLE_REFRESH_MIN_MS, basemapLayers, basemapNames, stopsToShow, PIN_LABEL_X, rideFollow, followAsk,
-} from './core.js?v=18cfa7e5d8';
-import { el, badge, BELL_SVG, SHARE_SVG, WALK_SVG, walkStep, fullStops, renderTimeline, rideStopRows as uiRideStopRows, SVG_NS, svgEl, textOn, mapColor, basemap, loadBasemap, basemapFor, basemapGroup, basemapWidgets, toolIcon, mapToolButton, mapWidget, replaceKeepingFocus } from './ui.js?v=34a5831342';
-import { openSetup, keptCopy, keepInPlace, SAVED_TTL } from './setup.js?v=12e9d485b1';
+} from './core.js?v=8a1c56de07';
+import { el, badge, BELL_SVG, SHARE_SVG, WALK_SVG, walkStep, fullStops, renderTimeline, rideStopRows as uiRideStopRows, SVG_NS, svgEl, textOn, mapColor, basemap, loadBasemap, basemapFor, basemapGroup, basemapWidgets, toolIcon, mapToolButton, mapWidget, replaceKeepingFocus } from './ui.js?v=a874c2ef97';
+import { openSetup, keptCopy, keepInPlace, SAVED_TTL } from './setup.js?v=6f8b38024e';
 
 const API = 'https://api-v3.mbta.com';
 // The simulator (DESIGN.md "Simulator"; sim.js, sim-page.js): on, the app's keys are its own copies.
@@ -487,15 +493,15 @@ function rowsFor(trip, timing, predictionDocs, scheduleDocs, now, lastLive = nul
 // its predictions name.
 const trainAlerts = (c, now) => tripAlerts([c?.alerts?.doc, ...(c?.predictions ?? [])], now);
 
-// En route state of the shown trip (by its id).
+// En route state by trip id, and of the shown trip.
+const stateOf = ref => (store.get(KEY_EN_ROUTE) ?? {})[ref] ?? null;
 function enRouteState() {
   const ref = refOf(tripIdx);
-  return ref == null ? null : (store.get(KEY_EN_ROUTE) ?? {})[ref] ?? null;
+  return ref == null ? null : stateOf(ref);
 }
 // Returns the reminders a start of the trip cancelled ({ [remKey]: rem }; see restoreReminders).
-function setEnRoute(state) {
+function setEnRoute(state, ref = refOf(tripIdx)) {
   const all = store.get(KEY_EN_ROUTE) ?? {};
-  const ref = refOf(tripIdx);
   const prev = all[ref];
   const bell = state?.bell && !state.ride;
   let removed = {};
@@ -507,7 +513,7 @@ function setEnRoute(state) {
   // Stop alerts follow a ride: none without one; a replaced or ended one is deleted on the server.
   if (state && !state.ride && state.alert) state = withoutAlert(state);
   const prevAlert = all[ref]?.alert?.id;
-  if (prevAlert && prevAlert !== state?.alert?.id) pushApi('DELETE', `/rides/${prevAlert}`).catch(() => {});
+  if (prevAlert && prevAlert !== state?.alert?.id) queueDelete('rides', prevAlert, { key: rideKeyOf(ref, prev.ride) });
   if (state) {
     const { name: _, ...rest } = state; // from before trip ids
     all[ref] = rest;
@@ -756,7 +762,35 @@ function serverFetch(path, init) {
   return fetch(`${SERVER_API}${path}`, init);
 }
 // The simulator, started before anything uses it (sim-page.js; null when off).
-const SIM = SIM_ON ? await import('./sim-page.js?v=3e5d3211ef').then(m => m.startSimPage(window.tminusSim, { mbtaApi })) : null;
+const SIM = SIM_ON ? await import('./sim-page.js?v=628585bb3e').then(m => m.startSimPage(window.tminusSim, { mbtaApi })) : null;
+// Deletes of reminders and followed rides the server hasn't acknowledged: sent again every 30 s until
+// it has (ok / 404), kept across reloads.
+const KEY_PUSH_DELETES = `${P}push-deletes`;
+const pushDeletes = () => keptPushDeletes(store.get(KEY_PUSH_DELETES), Date.now());
+const deletesOut = new Map();      // id → ride key, in flight
+const deletedIds = new Set(pushDeletes().map(d => d.id)); // never adopted again (adoptBells)
+let ridePosting = null;            // `${ref}/${boardedAt}` of the ride POST/PUT in flight
+const rideKeyOf = (ref, ride) => (ride ? `${ref}/${ride.boardedAt}` : null);
+function queueDelete(kind, id, { started = false, key = null } = {}) {
+  if (!SERVER_API || !id) return;
+  deletedIds.add(id);
+  store.set(KEY_PUSH_DELETES, addPushDelete(store.get(KEY_PUSH_DELETES), { kind, id, ...(started && { started }), ...(key && { key }) }, Date.now()));
+  sendPushDeletes();
+}
+const forgetDelete = id => store.set(KEY_PUSH_DELETES, pushDeletes().filter(d => d.id !== id));
+function sendPushDeletes() {
+  for (const d of pushDeletes()) {
+    // A ride's DELETE waits for its POST in flight, whose answer may want the same id.
+    if (deletesOut.has(d.id) || Date.now() < (d.retryAt ?? 0) || (d.key && d.key === ridePosting)) continue;
+    deletesOut.set(d.id, d.key ?? null);
+    const settle = ok => store.set(KEY_PUSH_DELETES, pushDeletes().flatMap(x => (x.id !== d.id ? [x] : ok ? [] : [{ ...x, retryAt: Date.now() + 30_000 }])));
+    serverFetch(pushDeletePath(d), { method: 'DELETE', signal: AbortSignal.timeout(20_000) })
+      .then(res => settle(res.ok || [404, 410].includes(res.status)), () => settle(false))
+      .finally(() => deletesOut.delete(d.id));
+  }
+}
+// The once-a-second render can't do it: it stops in setup and with no trips.
+setInterval(() => { if (!document.hidden) sendPushDeletes(); }, 5000);
 // The iOS app (IOS.md): this page in a WKWebView with Capacitor's bridge (`window.Capacitor`).
 // There, pushes come from APNs (the PushNotifications plugin; the subscription is
 // `{ endpoint: 'apns:<token>' }`), the screen stays on through the app's own plugin
@@ -791,7 +825,8 @@ function nativeLog(source, message) {
 // Notification permission as the web API names it: 'granted', 'denied' or 'default'.
 let nativePermission = 'default';
 const permissionOf = state => (state === 'granted' || state === 'denied' ? state : 'default');
-const notifyPermission = () => (SIM_ON ? 'granted' : native ? nativePermission : Notification.permission);
+// No Notification API (iOS Safari outside the Home Screen app): as refused.
+const notifyPermission = () => (SIM_ON ? 'granted' : native ? nativePermission : 'Notification' in window ? Notification.permission : 'denied');
 // Notifications refused: the error's text (the toasts show it), marked so the iOS app's toast offers
 // "Settings" (failToast).
 const NOTIFY_OFF = 'notifications are off for this app in Settings';
@@ -831,12 +866,10 @@ let reminders = store.get(KEY_REMINDERS) ?? {};
 for (const [k, rem] of Object.entries(reminders)) {
   if (rem.bell) continue;
   delete reminders[k];
-  if (SERVER_API) serverFetch(`/reminders/${rem.id}`, { method: 'DELETE' }).catch(() => {});
+  queueDelete('reminders', rem.id);
 }
 // The trip-id clean start's server entries (reminders, stop alerts).
-for (const e of staleServer) {
-  if (SERVER_API) serverFetch(`/${e.kind === 'ride' ? 'rides' : 'reminders'}/${e.id}`, { method: 'DELETE' }).catch(() => {});
-}
+for (const e of staleServer) queueDelete(`${e.kind}s`, e.id);
 let reminderBusy = null; // the row key while a request is in flight
 
 const reminderKey = r => reminderKeyOf(refOf(tripIdx), rowKey(r));
@@ -916,28 +949,35 @@ async function syncRideAlert(s, now) {
   const stopsAt = stopsAtOf(refOf(tripIdx));
   const sync = `${s.ride.legs.map(l => l.tripId).join(',')}|${alerts}|${token}|${stopsAt ? 1 : 0}`;
   if (s.alert?.sync === sync) return;
-  const idx = tripIdx;
-  const ref = refOf(idx);
+  const trip = config.trips[tripIdx];
+  const ref = refOf(tripIdx);
+  const key = rideKeyOf(ref, s.ride);
+  // Its own DELETE still out (an Undo): the server would answer the id being deleted.
+  if ([...deletesOut.values()].includes(key)) return;
   rideAlertBusy = true;
+  ridePosting = key;
   try {
     const ride = { legs: withStopShares(s.ride.legs, stopsAt), boardedAt: s.ride.boardedAt };
     const extra = { alerts, ...(token && { activity: { token } }) };
     let id = s.alert?.id;
     if (id && await pushApi('PUT', `/rides/${id}`, { ride, ...extra }).then(() => true, e => { if (/Not found/.test(e.message)) return false; throw e; }) === false) id = null;
     if (!id) {
-      const trip = config.trips[idx];
       const subscription = native && !alerts ? { endpoint: `apns:${await apnsToken({ quiet: true })}` } : await pushSubscription();
       ({ id } = await pushApi('POST', '/rides', { subscription, trip, tripName: trip.name, ride, ...extra }));
     }
     // Still the same ride: remember the alert (else the server's copy is dropped).
-    const cur = enRouteState();
-    if (ref === refOf(tripIdx) && cur?.ride && cur.ride.boardedAt === s.ride.boardedAt) setEnRoute({ ...cur, alert: { id, sync, ...(s.alert?.off && { off: true }) } });
-    else pushApi('DELETE', `/rides/${id}`).catch(() => {});
+    const cur = stateOf(ref);
+    if (cur?.ride && cur.ride.boardedAt === s.ride.boardedAt) {
+      forgetDelete(id);
+      setEnRoute({ ...cur, alert: { id, sync, ...(s.alert?.off && { off: true }) } }, ref);
+    } else if (cur?.alert?.id !== id) queueDelete('rides', id, { key }); // else the next render PUTs it
   } catch (e) {
     if (native) nativeLog('rides', e.message);
     rideAlertRetryAt = Date.now() + 60_000;
   } finally {
     rideAlertBusy = false;
+    ridePosting = null;
+    sendPushDeletes();
   }
 }
 
@@ -959,8 +999,9 @@ function saveActivity(a) {
   store.set(KEY_ACTIVITY, a);
 }
 // The ride card's ride is still on: its trip's en-route state has that ride, not done. Only the
-// shown trip's state is pruned (syncEnRoute), so another trip's finished ride stays stored until
-// that trip is shown (2026-11-13: last evening's card, ended by the server, came back each
+// shown trip's state is pruned as it ends (syncEnRoute), so another trip's finished ride stays
+// stored until that trip is shown or the leftover sweep (sweepLeftovers), which is why the state
+// being there isn't enough (2026-11-13: last evening's card, ended by the server, came back each
 // morning as "Lock Screen card closed").
 function activityRideOn(now) {
   if (!activity) return false;
@@ -1215,7 +1256,7 @@ if (native) {
 // event, or at the next open: the latest action, with Undo) and sends the setting: on while
 // Location is While Using or Always (`t-minus:boarding-location`, the toggle before 2026-11-10, is
 // ignored). Coordinates stay in the native code: nothing here logs or sends them.
-const CORE_JS = './core.js?v=18cfa7e5d8'; // the native code loads the same core.js (npm run stamp)
+const CORE_JS = './core.js?v=8a1c56de07'; // the native code loads the same core.js (npm run stamp)
 let boardingOk = null; // the build has it (null: not known yet)
 let boardingSent = null; // the last session armed ('off': disarmed)
 let boardingSettingSent = null;
@@ -1233,7 +1274,7 @@ const apnsSubscription = () => (store.get(KEY_APNS) ? { endpoint: `apns:${store.
 // The trip to follow: the one the widget follows (a ride, the question, a started trip, the bell).
 function boardingArmSession() {
   const all = store.get(KEY_EN_ROUTE) ?? {};
-  const w = widgetState(all, config.trips);
+  const w = widgetState(all, config.trips, Date.now());
   if (!w) return null;
   const ref = w.trip;
   const idx = idxOf(ref);
@@ -1270,21 +1311,39 @@ async function syncBoarding() {
 }
 // What the native code decided (detected at the stop, another vehicle, missed, got off): applied
 // if it was computed from this trip's current state (or the one before its earlier actions),
-// with Undo. At an open, only while that ride is still on.
+// with Undo. At an open, only while that ride is still on. A start while another trip is under way
+// asks first (startTracking); held back while that dialog is open.
 async function takeBoarding() {
-  if (!bridge() || boardingOk !== true || !config) return;
+  if (!bridge() || boardingOk !== true || !config || replaceAsk) return; // before boardingPending, which consumes it
   const a = (await boardingCall('boardingPending'))?.action;
-  const idx = a ? idxOf(a.tripRef) : -1;
-  if (idx < 0) return;
-  const all = store.get(KEY_EN_ROUTE) ?? {};
-  const cur = all[a.tripRef] ?? null;
-  const base = boardingBase(cur);
-  if (base !== a.base && base !== a.from) return;
-  if (a.state && !enRouteActive(a.state, tripShape(config.trips[idx]).walkAfter, Date.now())) return;
+  if (!a || idxOf(a.tripRef) < 0) return;
+  const cur = stateOf(a.tripRef);
+  const applies = () => {
+    const i = idxOf(a.tripRef);
+    const base = boardingBase(stateOf(a.tripRef));
+    if (i < 0 || (base !== a.base && base !== a.from)) return false;
+    return !a.state || enRouteActive(a.state, tripShape(config.trips[i]).walkAfter, Date.now());
+  };
+  if (!applies()) return;
+  if (!tripStarted(a.state) || tripStarted(cur)) return applyBoarding(a);
+  startTracking(a.tripRef, a, applyBoarding, {
+    again: () => (applies() ? a : null),
+    onCancel: () => {
+      boardingCall('boardingUndo', { undoId: a.undoId });
+      boardingSent = null;
+      // Already posted by the native code.
+      if (a.state.alert?.id && a.state.alert.id !== cur?.alert?.id) queueDelete('rides', a.state.alert.id, { key: rideKeyOf(a.tripRef, a.state.ride) });
+    },
+  });
+}
+// `asked`: after Replace, without Undo.
+function applyBoarding(a, { asked = false } = {}) {
+  const idx = idxOf(a.tripRef);
   if (idx !== tripIdx) setTrip(idx, true);
   const snap = enRouteState();
   // A ride the native code posted with the leave card's token: that card is now the ride card.
   if (a.state?.ride && a.state.alert && leaveCard?.tripRef === a.tripRef && activity?.key !== `${a.tripRef}/${a.state.ride.boardedAt}`) {
+    if (activity) endActivity(activity.id, 'end');
     saveActivity({ id: leaveCard.id, key: `${a.tripRef}/${a.state.ride.boardedAt}`, token: null, last: null });
     saveLeaveCard(null);
   }
@@ -1294,9 +1353,10 @@ async function takeBoarding() {
   render();
   schedulePoll();
   if (!a.toast) return;
+  if (asked) return showToast(a.toast);
   showToast(a.toast, 'Undo', () => {
     // The server's copy changed (or was deleted): synced again.
-    setEnRoute(snap?.alert ? { ...snap, alert: { ...snap.alert, sync: null } } : snap);
+    setEnRoute(snap?.alert ? { ...snap, alert: { ...snap.alert, sync: null } } : snap, a.tripRef);
     boardingCall('boardingUndo', { undoId: a.undoId });
     boardingSent = null;
     render();
@@ -1374,27 +1434,29 @@ async function turnOnStopAlerts() {
   render();
 }
 
-async function notify(r, requestId = crypto.randomUUID()) {
+// The trip's bell still on that ride, before boarding.
+const belledFor = (ref, key) => { const s = stateOf(ref); return !!s?.bell && !s.ride && s.target?.key === key; };
+async function notify(r, requestId = crypto.randomUUID(), ref = refOf(tripIdx)) {
+  if (!belledFor(ref, r.key)) return; // e.g. a late Retry, the bell since moved
   const key = rowKey(r);
-  const remKey = reminderKey(r);
-  const trip = config.trips[tripIdx];
+  const remKey = reminderKeyOf(ref, key);
+  const trip = config.trips[idxOf(ref)];
   const subscription = pushSubscription();
   reminderBusy = key;
   render();
   try {
     const startToken = await liveStartToken();
-    const stopsAt = stopsAtOf(refOf(tripIdx));
+    const stopsAt = stopsAtOf(ref);
     const { id, headsUps } = await pushApi('POST', '/reminders', {
       subscription: await subscription, trip, tripName: trip.name, stopSlackMinutes: stopSlackMinutes(config),
       timingIdx: r.timingIdx, key: r.key, leaveBy: r.leaveBy, dep: r.firstDep, requestId, ...(startToken && { startToken }), ...(stopsAt && { stopsAt }),
     });
-    const s = enRouteState();
-    if (s?.bell && !s.ride && s.target?.key === r.key) {
+    if (belledFor(ref, r.key)) {
       reminders[remKey] = { id, leaveBy: r.leaveBy, dep: r.firstDep, headsUps, timingIdx: r.timingIdx, key: r.key, bell: true, ...(stopsAt && { stopsAt: true }) };
       saveReminders();
-    } else pushApi('DELETE', `/reminders/${id}`).catch(() => {}); // the bell went off meanwhile
+    } else queueDelete('reminders', id); // the bell went off meanwhile
   } catch (e) {
-    failToast(`Couldn't set the reminder: ${e.message}`, e, () => notify(r, requestId));
+    failToast(`Couldn't set the reminder: ${e.message}`, e, () => notify(r, requestId, ref));
   }
   reminderBusy = null;
   render();
@@ -1465,7 +1527,7 @@ function cancelTripReminders(ref) {
   for (const k of Object.keys(removed)) delete reminders[k];
   saveReminders();
   // `reason=started`: the server keeps a leave card (the app turns it into the walk card).
-  for (const rem of Object.values(removed)) pushApi('DELETE', `/reminders/${rem.id}?reason=started`).catch(() => {});
+  for (const rem of Object.values(removed)) queueDelete('reminders', rem.id, { started: true });
   adoptLeaveCards(ref, removed);
   return removed;
 }
@@ -1485,8 +1547,12 @@ async function restoreReminders(ref, removed) {
         subscription, trip, tripName: trip.name, stopSlackMinutes: stopSlackMinutes(config),
         timingIdx: rem.timingIdx, key: rem.key, leaveBy: rem.leaveBy, ...(rem.dep != null && { dep: rem.dep }), ...(startToken && { startToken }), ...(stopsAt && { stopsAt }),
       });
+      if (!belledFor(ref, rem.key)) { queueDelete('reminders', id); continue; } // the bell went off meanwhile
       reminders[remKey] = { ...rem, id, headsUps, stopsAt: !!stopsAt };
       saveReminders();
+      // A restored "Leaving now" / "At the stop": no leave alerts again.
+      const state = stateOf(ref);
+      if (tripStarted(state)) pushApi('PUT', `/reminders/${id}`, { started: { atStop: state.atStop } }).catch(() => {});
     }
   } catch (e) {
     failToast(`Couldn't set the reminder: ${e.message}`, e);
@@ -1509,26 +1575,139 @@ function dropReminders(ref) {
   for (const k of Object.keys(removed)) delete reminders[k];
   saveReminders();
   endLeaveCards(new Set(Object.values(removed).map(rem => rem.id)));
-  for (const rem of Object.values(removed)) pushApi('DELETE', `/reminders/${rem.id}`).catch(() => {});
+  for (const rem of Object.values(removed)) queueDelete('reminders', rem.id);
   return removed;
 }
+
+// ---------- one trip at a time (DESIGN.md "One trip at a time") ----------
+
+// A trip's tracking ended, as Cancel trip does: stop alerts, reminders, its cards and share.
+// Returns what an Undo needs, or null without a state.
+function endTrip(ref) {
+  const state = stateOf(ref);
+  if (!state) return null;
+  const trip = config?.trips[idxOf(ref)];
+  const underWay = !!trip && tripUnderWay(state, tripShape(trip).walkAfter, Date.now());
+  const share = endShare('ended', { ref });
+  const removed = { ...setEnRoute(null, ref), ...dropReminders(ref) };
+  // At once: startWalkCard refuses while a leave card is stored.
+  if (leaveCard?.tripRef === ref) {
+    const { id } = leaveCard;
+    saveLeaveCard(null);
+    endActivity(id, 'end leave card');
+  }
+  if (activity?.key.startsWith(`${ref}/`)) {
+    const { id } = activity;
+    saveActivity(null);
+    endActivity(id, 'end');
+  }
+  return { ref, state, removed, share, underWay };
+}
+// Every other trip's tracking ended; without `bells`, only those set off.
+function endOtherTrips(ref, { bells }) {
+  return Object.keys(store.get(KEY_EN_ROUTE) ?? {})
+    .filter(k => k !== ref && (bells || tripStarted(stateOf(k))))
+    .map(k => endTrip(k)).filter(Boolean);
+}
+
+// Rides (and "Leaving now" / "At the stop") over for a while on trips not shown (the shown one:
+// syncEnRoute). The phone only: no DELETE, the server ends its own.
+let sweptAt = 0;
+function sweepLeftovers() {
+  if (!config) return;
+  sweptAt = Date.now();
+  const refs = leftoverTrips(store.get(KEY_EN_ROUTE), config.trips, sweptAt).filter(ref => ref !== refOf(tripIdx));
+  if (!refs.length) return;
+  const all = store.get(KEY_EN_ROUTE);
+  for (const ref of refs) delete all[ref];
+  store.set(KEY_EN_ROUTE, all);
+  saveReminders();
+  const ref = oneOff?.trip.id;
+  if (!refs.includes(ref)) return;
+  // The one-off goes with its ride. Its share is only forgotten (syncShare would end it, the trip
+  // gone), so the link lasts as long as the server says.
+  const sh = shareStore();
+  if (sh.share?.tripRef === ref) saveShare({ ...sh, share: null });
+  oneOff = null;
+  store.del(KEY_ONE_OFF);
+  config = withOneOff(savedConfig);
+  delete cache[ref];
+  lastTiming.delete(ref);
+  if (store.get(KEY_OVERRIDE)?.id === ref) store.del(KEY_OVERRIDE);
+  if (store.get(KEY_LAST_TRIP) === ref) store.del(KEY_LAST_TRIP);
+}
+
+// Every start of tracking goes through here. `what`: what was tapped; `again()`: the same thing
+// found again when Replace is tapped (null: it no longer applies, and `gone` says so).
+function startTracking(ref, what, start, { bell = false, again = () => what, onCancel = null, gone = 'That ride has left' } = {}) {
+  settleReplace(false); // an open question is for an older start
+  sweepLeftovers();
+  const go = (x, asked) => {
+    const i = idxOf(ref);
+    if (i < 0) return;
+    if (i !== tripIdx) setTrip(i, true);
+    hideToast(); // an older Undo must not bring back a second trip
+    const ended = endOtherTrips(ref, { bells: bell || !tripStarted(stateOf(ref)) });
+    start(x, { ended, asked });
+  };
+  const [other] = tripsUnderWay(store.get(KEY_EN_ROUTE), config.trips, ref, Date.now());
+  if (!other) return go(what, false);
+  askReplace(other, () => {
+    const i = idxOf(ref);
+    if (i >= 0 && i !== tripIdx) setTrip(i, true); // `again` reads the shown trip's rows
+    const x = i >= 0 ? again() : null;
+    if (x == null) { onCancel?.(); render(); if (!onCancel) showToast(gone); return; }
+    go(x, true);
+  }, onCancel);
+}
+
+// The "Replace <trip>?" dialog; `replace` runs inside Replace's tap (the permission prompt).
+let replaceAsk = null; // { replace, onCancel, focus }
+function askReplace({ ref, trip, state }, replace, onCancel = null) {
+  settleReplace(false);
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
+  const alert = stateOf(ref)?.alert;
+  $('replace-ask-title').textContent = `Replace ${trip.name}?`;
+  $('replace-ask-text').textContent = replaceTripText(state, {
+    alerts: (notifyPermission() === 'granted' && !!alert?.id && !alert.off) || Object.values(tripReminders(reminders, ref)).some(rem => (rem.dep ?? rem.leaveBy) > Date.now()),
+    activity: (!!activity && !activity.gone && activity.key.startsWith(`${ref}/`)) || leaveCard?.tripRef === ref,
+    share: sharingTrip(ref),
+  });
+  replaceAsk = { replace, onCancel, focus: document.activeElement?.dataset.focus };
+  $('replace-ask').showModal();
+}
+function settleReplace(ok) {
+  if (!replaceAsk) return;
+  const { replace, onCancel, focus } = replaceAsk;
+  replaceAsk = null;
+  if ($('replace-ask').open) $('replace-ask').close();
+  if (ok) return replace();
+  onCancel?.();
+  // The rows are redrawn every second: the tapped button is a new one.
+  if (focus) document.querySelector(`[data-focus="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+$('replace-ask-ok').onclick = () => settleReplace(true);
+$('replace-ask-cancel').onclick = () => settleReplace(false);
+$('replace-ask').onclick = e => { if (e.target === e.currentTarget) settleReplace(false); }; // the backdrop
+// Escape. `close` fires late: a newer question may be open. What was held back is taken up.
+$('replace-ask').onclose = () => {
+  if ($('replace-ask').open) return;
+  settleReplace(false);
+  takeBoarding();
+};
 
 // The bell on: pins the ride, one bell at a time (any other trip's goes off), and sets its
 // reminders where notifications work. Called straight from the tap (notify asks permission).
 function bellOn(r) {
-  const all = store.get(KEY_EN_ROUTE) ?? {};
-  for (const [k, s] of Object.entries(all)) {
-    if (k === refOf(tripIdx) || !s?.bell || s.ride) continue;
-    const rest = unpinTarget(s);
-    if (rest) all[k] = rest; else delete all[k];
-  }
-  store.set(KEY_EN_ROUTE, all);
-  dropReminders(null);
-  setEnRoute(pinTarget(enRouteState(), r, Date.now()));
-  render();
-  schedulePoll();
-  // Past the leave-by too (a late bell): the server starts the card at "Departs in" and asks.
-  if (canNotify() && r.firstDep > Date.now()) notify(r);
+  const key = rowKey(r);
+  startTracking(refOf(tripIdx), r, row => {
+    dropReminders(null);
+    setEnRoute(pinTarget(enRouteState(), row, Date.now()));
+    render();
+    schedulePoll();
+    // Past the leave-by too (a late bell): the server starts the card at "Departs in" and asks.
+    if (canNotify() && row.firstDep > Date.now()) notify(row);
+  }, { bell: true, again: () => currentRows(Date.now()).find(x => rowKey(x) === key && x.firstDep > Date.now()) ?? null });
 }
 function bellOff() {
   endShare('ended', { ref: refOf(tripIdx) });
@@ -1773,13 +1952,13 @@ async function adoptBells() {
   const all = store.get(KEY_EN_ROUTE) ?? {};
   let changed = false;
   for (const b of bells ?? []) {
-    if (known.has(b.id)) continue;
+    if (known.has(b.id) || deletedIds.has(b.id)) continue;
     // From before trip ids: no trip to show it on.
-    if (!b.tripRef) { pushApi('DELETE', `/reminders/${b.id}`).catch(() => {}); continue; }
-    if (idxOf(b.tripRef) < 0) { pushApi('DELETE', `/reminders/${b.id}`).catch(() => {}); continue; } // its trip is gone
+    if (!b.tripRef) { queueDelete('reminders', b.id); continue; }
+    if (idxOf(b.tripRef) < 0) { queueDelete('reminders', b.id); continue; } // its trip is gone
     const cur = all[b.tripRef] ?? null;
     // Under way, riding, or belled here already (hand wins): the server's bell goes.
-    if (cur && (cur.ride || tripStarted(cur) || cur.bell)) { pushApi('DELETE', `/reminders/${b.id}?reason=started`).catch(() => {}); continue; }
+    if (cur && (cur.ride || tripStarted(cur) || cur.bell)) { queueDelete('reminders', b.id, { started: true }); continue; }
     // One bell at a time (as bellOn).
     for (const [k, s] of Object.entries(all)) {
       if (!s?.bell || s.ride) continue;
@@ -1969,25 +2148,45 @@ function gotOnButton(r, now) {
   return b;
 }
 
-// "I got on": tracks that ride from its departure, with Undo.
+// "I got on": tracks that ride from its departure, with Undo (which also brings back a trip it
+// replaced).
 function gotOn(r) {
-  const snap = { ref: refOf(tripIdx), state: enRouteState() };
-  prevOpen = false;
-  rideNote = null;
-  laterOpen = false;
-  nextOpen = false;
-  stopsOpen = null;
-  snap.removed = setEnRoute({ kind: 'track', at: Date.now(), ride: { legs: r.legs, boardedAt: r.firstDep } });
-  render();
-  schedulePoll();
-  showToast('Tracking started', 'Undo', () => {
-    const i = idxOf(snap.ref);
-    if (i < 0) return;
-    if (i !== tripIdx) setTrip(i, true);
-    setEnRoute(withoutAlert(snap.state));
-    restoreReminders(snap.ref, snap.removed);
+  startTracking(refOf(tripIdx), r, (ride, { ended }) => {
+    const snap = { ref: refOf(tripIdx), state: enRouteState() };
+    prevOpen = false;
+    rideNote = null;
+    laterOpen = false;
+    nextOpen = false;
+    stopsOpen = null;
+    snap.removed = setEnRoute({ kind: 'track', at: Date.now(), ride: { legs: ride.legs, boardedAt: ride.firstDep } });
     render();
     schedulePoll();
+    showToast('Tracking started', 'Undo', () => {
+      let show = idxOf(snap.ref);
+      if (show < 0) return;
+      setEnRoute(withoutAlert(snap.state), snap.ref);
+      restoreReminders(snap.ref, snap.removed);
+      for (const e of [...ended].sort((a, b) => a.underWay - b.underWay)) {
+        const i = idxOf(e.ref);
+        if (i < 0) continue;
+        setEnRoute(withoutAlert(e.state), e.ref);
+        restoreReminders(e.ref, e.removed);
+        resumeShare(e.share);
+        // Stop alerts and the Live Activity are only posted again for the shown trip.
+        if (e.underWay) show = i;
+      }
+      if (show !== tripIdx) setTrip(show, true);
+      render();
+      schedulePoll();
+    });
+  }, {
+    gone: 'That ride is over',
+    again: () => {
+      const now = Date.now();
+      const fresh = previousRides(config.trips[tripIdx], rideVehicles(), now).find(p => p.key === r.key);
+      if (fresh) return fresh;
+      return ridePhase({ legs: r.legs, boardedAt: r.firstDep }, tripShape(config.trips[tripIdx]).walkAfter, now).kind === 'done' ? null : r;
+    },
   });
 }
 
@@ -2085,10 +2284,17 @@ function cancelTracking() {
 function answer(yes) {
   const s = enRouteState();
   if (!s?.asking) return;
-  if (!yes) endShare('missed', { ref: refOf(tripIdx), leg: 0, dep: s.asking.dep });
-  setEnRoute(answerBoarding(s, yes));
-  render();
-  schedulePoll();
+  const apply = () => {
+    setEnRoute(answerBoarding(enRouteState(), yes));
+    render();
+    schedulePoll();
+  };
+  const { dep } = s.asking;
+  if (!yes) {
+    endShare('missed', { ref: refOf(tripIdx), leg: 0, dep });
+    return apply();
+  }
+  startTracking(refOf(tripIdx), s, apply, { gone: 'Question closed', again: () => (enRouteState()?.asking?.dep === dep ? s : null) });
 }
 if (native) {
   // The push's Yes / Missed it (both open the app; a plain tap just shows the bar): the bell's
@@ -2137,11 +2343,13 @@ function hideToast() {
 $('toast').onclick = hideToast;
 
 function goEnRoute(kind) {
-  const now = Date.now();
-  const s = startEnRoute(kind, now, tripShape(config.trips[tripIdx]).walkBefore, enRouteState());
-  setEnRoute(advanceEnRoute(s, currentRows(now, s), now));
-  render();
-  schedulePoll(); // polls every 60 s while en route
+  startTracking(refOf(tripIdx), kind, () => {
+    const now = Date.now();
+    const s = startEnRoute(kind, now, tripShape(config.trips[tripIdx]).walkBefore, enRouteState());
+    setEnRoute(advanceEnRoute(s, currentRows(now, s), now));
+    render();
+    schedulePoll(); // polls every 60 s while en route
+  }, { gone: 'Your tracked ride has left', again: () => (enRouteState()?.asking || enRouteState()?.ride ? null : kind) });
 }
 
 // Trip card while riding: phase and live arrival, the timeline with the current step, and
@@ -2307,7 +2515,7 @@ let widgetSent = null; // { body, next }; `next` null: not known yet (the baseli
 let widgetNext = null;
 function syncWidget() {
   if (typeof plugins.TMinus?.widgetSave !== 'function') return;
-  const body = JSON.stringify(widgetRequest(config, oneOff?.at ?? null, store.get(KEY_OVERRIDE), store.get(KEY_LAST_TRIP), widgetState(withSharesAll(store.get(KEY_EN_ROUTE)), config?.trips)));
+  const body = JSON.stringify(widgetRequest(config, oneOff?.at ?? null, store.get(KEY_OVERRIDE), store.get(KEY_LAST_TRIP), widgetState(withSharesAll(store.get(KEY_EN_ROUTE)), config?.trips, Date.now())));
   const moved = widgetSent?.next != null && widgetNext != null && widgetNext !== widgetSent.next;
   if (body === widgetSent?.body && !moved) {
     widgetSent.next ??= widgetNext;
@@ -2361,14 +2569,14 @@ const setupSimulator = () => ({
   presets: () => import('./sim-presets.js?v=8ad9deb13b').then(m => m.PRESETS.map(p => ({ id: p.id, name: p.name }))),
   async rides(i, date) {
     const trip = savedConfig.trips[i];
-    const { dayDocs } = await import('./sim-page.js?v=3e5d3211ef');
+    const { dayDocs } = await import('./sim-page.js?v=628585bb3e');
     const { docs, coverage } = await dayDocs(trip, date, mbtaApi);
     simSeed = { tripRef: trip.id, date, coverage };
     return dayRides(trip, docs, date, stopSlackMinutes(savedConfig)).filter(r => !r.missed && r.leaveBy != null)
       .map(r => ({ label: simRideLabel(r), leaveBy: r.leaveBy }));
   },
   async start({ mode, tripIdx: i, date, leaveBy, early, presetId }) {
-    const m = await import('./sim-page.js?v=3e5d3211ef');
+    const m = await import('./sim-page.js?v=628585bb3e');
     if (mode === 'preset') {
       const { PRESETS } = await import('./sim-presets.js?v=8ad9deb13b');
       const preset = PRESETS.find(p => p.id === presetId);
@@ -2413,7 +2621,14 @@ function showSetup({ importOpen = false, plan = false } = {}) {
     onReset: resetApp,
     startImport: importOpen,
     plan,
-    onOneOff: trip => { setOneOff(trip); closeSetup(); },
+    onOneOff: trip => {
+      const go = () => { setOneOff(trip); closeSetup(); };
+      // Planning a new one-off drops the old one: asked while that one is under way.
+      const s = oneOff && stateOf(oneOff.trip.id);
+      const now = Date.now();
+      if (s && tripUnderWay(s, tripShape(oneOff.trip).walkAfter, now)) askReplace({ ref: oneOff.trip.id, trip: oneOff.trip, state: enRouteByClock(s, now) }, go);
+      else go();
+    },
     // Each trip saves on its own while setup stays open.
     // Per-trip state follows the trip's id (setupSavePlan): same legs, kept (the server's copies
     // get the new trip); a started trip whose legs changed or that was deleted continues as the
@@ -2492,7 +2707,7 @@ function moveTripState(from, to) {
 function dropTripState(ref, { keepShare = false } = {}) {
   const all = store.get(KEY_EN_ROUTE) ?? {};
   const state = all[ref] ?? null;
-  if (state?.alert?.id) pushApi('DELETE', `/rides/${state.alert.id}`).catch(() => {});
+  if (state?.alert?.id) queueDelete('rides', state.alert.id, { key: rideKeyOf(ref, state.ride) });
   delete all[ref];
   store.set(KEY_EN_ROUTE, all);
   const removed = dropReminders(ref);
@@ -2563,16 +2778,20 @@ $('oneoff-remove').onclick = () => removeOneOff();
 // Setup's "Delete all trips and settings": cancels pending reminders, clears everything the app
 // stored except the API key (and the tests' push-server override), and reloads to first run.
 function resetApp(apiKey) {
-  for (const rem of Object.values(reminders)) pushApi('DELETE', `/reminders/${rem.id}`).catch(() => {});
-  // Kept until the server has them, and sent by the next launch (sendRevocations, syncAutoBells): the
-  // live share's DELETE with the pending ones and their secret, and the auto-bell marker (an empty list
-  // goes then), with the iOS app's device token its subscription needs.
+  // The reminders and the rides' stop alerts.
+  for (const e of staleServerEntries(reminders, store.get(KEY_EN_ROUTE))) queueDelete(`${e.kind}s`, e.id);
+  const deletes = pushDeletes().map(({ retryAt, ...d }) => d);
+  // Kept until the server has them, and sent by the next launch (sendPushDeletes, sendRevocations,
+  // syncAutoBells): the deletes, the live share's DELETE with the pending ones and their secret,
+  // and the auto-bell marker (an empty list goes then), with the iOS app's device token its
+  // subscription needs.
   const sh = shareStore();
   const pending = [...(sh.pending ?? []), ...(sh.share ? [{ id: sh.share.id, reason: 'stopped' }] : [])].map(({ retryAt, ...d }) => d);
-  const keep = new Set(['t-minus:push-server', ...(pending.length ? [KEY_SHARE] : []), ...(store.get(KEY_AUTO_BELLS) ? [KEY_AUTO_BELLS, KEY_APNS] : [])]);
+  const keep = new Set(['t-minus:push-server', ...(deletes.length ? [KEY_PUSH_DELETES] : []), ...(pending.length ? [KEY_SHARE] : []), ...(store.get(KEY_AUTO_BELLS) ? [KEY_AUTO_BELLS, KEY_APNS] : [])]);
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith(P) && !keep.has(k)) localStorage.removeItem(k);
   } catch {}
+  if (deletes.length) store.set(KEY_PUSH_DELETES, deletes);
   if (pending.length) saveShare({ secret: sh.secret, pending }); // without `share`: nothing live is left
   if (apiKey) store.set(KEY_CONFIG, { trips: [], apiKey });
   location.reload();
@@ -3087,13 +3306,14 @@ function locate() {
 // a trip with an active "Leaving now" / "At the stop".
 function autoSwitch() {
   if (!config || setupView) return;
-  const t = enRouteState() || mapSheet ? tripIdx : chooseTrip(Date.now(), store.get(KEY_OVERRIDE), located());
+  const t = enRouteState() || mapSheet || replaceAsk ? tripIdx : chooseTrip(Date.now(), store.get(KEY_OVERRIDE), located());
   if (t !== tripIdx) setTrip(t, false);
   else render();
 }
 
 setInterval(() => {
   if (document.hidden || setupView) return;
+  if (Math.abs(Date.now() - sweptAt) >= 60_000) sweepLeftovers();
   autoSwitch();
 }, 1000);
 
@@ -3109,6 +3329,7 @@ document.addEventListener('visibilitychange', () => {
     if (!setupView) { refresh(); locate(); }
     syncAutoBells();
     sendRevocations();
+    sendPushDeletes();
     if (native) {
       adoptBells().then(checkDismissedCards).then(takeBoarding);
       // Back from iOS Settings: the permissions (setup's rows, the boarding setting, the bell).
@@ -3296,7 +3517,7 @@ if (!SIM_ON) {
   let ctl = null;
   try { ctl = JSON.parse(localStorage.getItem('t-minus-simctl')); } catch { /* none */ }
   if (ctl && !ctl.on) {
-    const purge = () => import('./sim-page.js?v=3e5d3211ef').then(m => m.purgeSim()).catch(() => {});
+    const purge = () => import('./sim-page.js?v=628585bb3e').then(m => m.purgeSim()).catch(() => {});
     if (ctl.endedAt && Date.now() - ctl.endedAt < 10_000) {
       showToast('Simulator ended', 'Undo', () => {
         localStorage.setItem('t-minus-simctl', JSON.stringify({ ...ctl, on: true, endedAt: null, clock: { ...ctl.clock, keepPlaying: false } }));
@@ -3308,11 +3529,13 @@ if (!SIM_ON) {
 }
 
 window.appStarted = true;
+sweepLeftovers();
 render();
 startRum();
 if (config) { refresh({ force: true }); locate(); } // no trips: the empty state (Plan a trip / Import trips)
 syncAutoBells();
 if (!native) adoptBells(); // the iOS app's card cleanup calls it
+sendPushDeletes();
 </script>
 </body>
 </html>
