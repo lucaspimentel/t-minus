@@ -1,8 +1,8 @@
 // DOM rendering shared by the app (index.html) and the share page (share.js): the timeline, the
 // route map widget and the base map. No app state: callers pass in what varies.
 import {
-  DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
-} from './core.js?v=8a1c56de07';
+  DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, nameBoxAt, mapObstacles, roadShields, shieldWidth, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
+} from './core.js?v=cff423119c';
 
 export function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -205,6 +205,7 @@ export function basemapGroup(layers) {
   path(layers.rivers, 'map-river');
   path(layers.towns, 'map-town-line');
   path(layers.hoods, 'map-hood-line');
+  for (const r of layers.roads) path(r.d, 'map-road');
   for (const l of layers.lines) path(l.d, `map-faint ${l.kind}`, { stroke: mapColor(l.color) });
   const marks = layers.names.map(n => {
     const m = svgEl('g');
@@ -213,7 +214,14 @@ export function basemapGroup(layers) {
     g.append(m);
     return m;
   });
-  return { g, names: layers.names, marks };
+  // The interstates' shields (2026-12-23), sized in px like the names, placed by roadShields.
+  const shields = layers.roads.map(r => {
+    const m = svgEl('g', { class: 'map-shield', 'data-road': r.n, display: 'none' }), h = shieldWidth(r.n) / 2;
+    m.append(svgEl('path', { d: `M${-h + 1} -8Q${-h / 2} -6 0 -8Q${h / 2} -6 ${h - 1} -8Q${h + 3} 3 0 10Q${-h - 3} 3 ${-h + 1} -8Z` }), svgEl('text', { y: 3.5 }, r.n));
+    g.append(m);
+    return m;
+  });
+  return { g, names: layers.names, marks, roads: layers.roads, shields };
 }
 
 // A corner button's 24 px line icon, and a corner button (its clicks don't reach the map).
@@ -252,6 +260,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     // glide }), and the point the ridden vehicle is drawn at in this draw (`rideShown`: the camera
     // follows it, not the answer).
     vehicles: new Map(), rideShown: null,
+    shieldAt: new Map(), // each interstate's shield spot (roadShields), kept across redraws
     // The two fits (2026-11-12): `fits` { trip, me }, the chosen `mode` ('first' | 'trip' | 'me';
     // `fit` is its view), a view state to restore on the next draw (`pending`, from the other
     // map: w.restore), the ride's phase drawn last (`finished`: a change resets the view).
@@ -274,6 +283,36 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     w.base.marks.forEach((m, i) => {
       if (shown.has(i)) { m.removeAttribute('display'); m.setAttribute('transform', `translate(${m.dataset.x} ${m.dataset.y}) scale(${s})`); }
       else m.setAttribute('display', 'none');
+    });
+    placeShields(shown);
+  }
+  // The buttons and the title over the map, in the SVG's px: shields keep off them. Measured again
+  // after a drawing, a resize, or a button shown or hidden, not on every frame.
+  let overlays = null;
+  function overlayBoxes({ width, height }) {
+    const els = overlays?.els ?? [...el.querySelectorAll('.map-tool, .map-title')];
+    const key = `${width}x${height}:${els.map(e => (e.hidden ? 0 : 1)).join('')}`;
+    if (overlays?.key !== key) {
+      const o = svg.getBoundingClientRect();
+      const boxes = els.filter(e => !e.hidden).map(e => e.getBoundingClientRect()).filter(r => r.width > 0)
+        .map(r => ({ x0: r.left - o.left, x1: r.right - o.left, y0: r.top - o.top, y1: r.bottom - o.top }));
+      overlays = { els, key, boxes };
+    }
+    return overlays.boxes;
+  }
+  function placeShields(shownNames) {
+    const { roads, shields, names } = w.base;
+    if (!roads.length) return;
+    const s = mpp(), dim = size();
+    const taken = [...[...shownNames].map(i => nameBoxAt(names[i], w.view, 1 / s)), ...mapObstacles(w.model, w.view, 1 / s, w.selected), ...overlayBoxes(dim)];
+    w.shieldAt = roadShields(roads, w.view, dim, { taken, kept: w.shieldAt });
+    roads.forEach((r, k) => {
+      const m = shields[k], i = w.shieldAt.get(r.n);
+      if (i == null) { m.setAttribute('display', 'none'); return; }
+      const x = r.xy[2 * i], y = r.xy[2 * i + 1];
+      m.removeAttribute('display');
+      m.dataset.x = x; m.dataset.y = y;
+      m.setAttribute('transform', `translate(${x} ${y}) scale(${s})`);
     });
   }
   let fitBtn = null, wholeBtn = null, limitsOf = null;
@@ -577,6 +616,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
       w.base = layers ? { key: baseKey, ...basemapGroup(layers) } : null;
     }
     svg.replaceChildren(...(w.base ? [w.base.g] : []), ...parts);
+    overlays = null;
     apply();
     if (w.vehicleMarks.some(m => m.glide) && !glideFrame) glideFrame = requestAnimationFrame(stepGlides);
     // Boarding while following you: the follow goes on to the vehicle at the mode's first level
@@ -604,7 +644,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     // moment just drawn must not hold this drawing's glides until it catches up.
     glideMoment = 0;
   };
-  new ResizeObserver(() => { if (!w.touched && w.redraw) w.redraw({ jump: true }); else apply(); }).observe(svg);
+  new ResizeObserver(() => { overlays = null; if (!w.touched && w.redraw) w.redraw({ jump: true }); else apply(); }).observe(svg);
   // Inside an option card: a tap on the map doesn't toggle the card (a picture too).
   el.addEventListener('click', e => e.stopPropagation());
   const pointers = new Map(); // the fingers on the map (a gesture holds off follow's recenter)

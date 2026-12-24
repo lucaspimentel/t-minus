@@ -5190,8 +5190,11 @@ export function encodePolyline(points) {
 // `origin`, as routeMapModel's): SVG path strings per layer (green: parks, '' in older files), the water rect, the faint lines in
 // draw order (commuter rail, Silver Line, rapid transit) and the names: towns and neighborhoods
 // (`names`), then water and parks (`features`, with `span`: the feature's width in meters; a
-// separate key since older pages map an unknown `k` in `names` to a town). Null for an unknown file.
+// separate key since older pages map an unknown `k` in `names` to a town). `roads` (2026-12-23):
+// interstates, { n: the number, d: the path, xy: shield candidates [x, y, …], pieces: each
+// polyline's candidates (`from` up to `to`) and their bounds }. Null for an unknown file.
 const BASE_LINE_ORDER = ['cr', 'sl', 'rt'];
+const SHIELD_STEP_METERS = 100; // between shield candidates along a road
 const FEATURE_KINDS = { w: 'water', p: 'park' };
 export function basemapLayers(base, origin) {
   if (base?.v !== 1 || !origin) return null;
@@ -5214,16 +5217,50 @@ export function basemapLayers(base, origin) {
     const q = proj.toXY(x);
     names.push({ name: x.n, kind, x: q.x, y: q.y, area: Number(x.a) || 0, sub: false, span });
   }
+  const roads = [];
+  for (const r of Array.isArray(base.roads) ? base.roads : []) {
+    if (typeof r?.n !== 'string' || !/^\d{1,3}$/.test(r.n) || !Array.isArray(r.p) || roads.some(x => x.n === r.n)) continue;
+    const xy = [], pieces = [];
+    for (const enc of r.p) {
+      const pts = typeof enc === 'string' && enc ? decodePolyline(enc) : [];
+      if (pts.length < 2) continue;
+      // Spaced in meters from the line's own start, so a candidate's index is the same place
+      // whatever the map's origin (a kept shield survives an origin change).
+      const own = projector(pts[0].lat, pts[0].lon);
+      const from = xy.length / 2;
+      let next = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (let i = 1; i < pts.length; i++) {
+        const p = own.toXY(pts[i - 1]), q = own.toXY(pts[i]), len = Math.hypot(q.x - p.x, q.y - p.y);
+        for (; next < len; next += SHIELD_STEP_METERS) {
+          const t = next / len;
+          const at = proj.toXY({ lat: pts[i - 1].lat + (pts[i].lat - pts[i - 1].lat) * t, lon: pts[i - 1].lon + (pts[i].lon - pts[i - 1].lon) * t });
+          xy.push(at.x, at.y);
+          x0 = Math.min(x0, at.x); x1 = Math.max(x1, at.x); y0 = Math.min(y0, at.y); y1 = Math.max(y1, at.y);
+        }
+        next -= len;
+      }
+      if (xy.length / 2 > from) pieces.push({ from, to: xy.length / 2, x0, x1, y0, y1 });
+    }
+    if (pieces.length) roads.push({ n: r.n, d: path(r.p, false), xy: Float64Array.from(xy), pieces });
+  }
   return {
     water: { x: a.x, y: a.y, w: b.x - a.x, h: b.y - a.y },
     coarse: path(base.coarse, true), land: path(base.land, true), green: path(base.green, true), lakes: path(base.lakes, true), rivers: path(base.rivers, false),
-    towns: path(base.towns, false), hoods: path(base.hoods, false), lines, names,
+    towns: path(base.towns, false), hoods: path(base.hoods, false), roads, lines, names,
   };
 }
 
 // A base map name's box in px, centered on its point (estimated from its length).
 // Towns: 11 px small caps; neighborhoods, water and parks: 10 px italic.
 export const nameBox = (name, kind) => (kind === 'town' ? { w: name.length * 7.9, h: 11 } : { w: name.length * 5.6, h: 10 });
+// The same box where `view` (meters) draws it at `ppm` px per meter.
+export function nameBoxAt(n, view, ppm) {
+  const { w, h } = nameBox(n.name, n.kind);
+  const cx = (n.x - view.x) * ppm, cy = (n.y - view.y) * ppm;
+  return { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 };
+}
+const NAME_GAP_PX = 2;
+const boxesTouch = (a, b, gap = NAME_GAP_PX) => a.x0 < b.x1 + gap && b.x0 - gap < a.x1 && a.y0 < b.y1 + gap && b.y0 - gap < a.y1;
 const NAME_RANK = { town: 0, hood: 1, water: 2, park: 3 };
 // The base map names to draw in `view` (meters) on a `width` × `height` px map: Boston's
 // neighborhoods only under `hoodSpan` meters across (a `sub` town, Boston, only above it); water
@@ -5240,16 +5277,74 @@ export function basemapNames(names, view, { width, height }, { hoodSpan = 10_000
     .sort((i, j) => (names[i].kind === names[j].kind ? names[j].area - names[i].area : (NAME_RANK[names[i].kind] ?? 0) - (NAME_RANK[names[j].kind] ?? 0)));
   for (const i of order) {
     const n = names[i];
-    const { w, h } = nameBox(n.name, n.kind);
-    if (n.span > 0 && n.span * ppm < w) continue;
-    const cx = (n.x - view.x) * ppm, cy = (n.y - view.y) * ppm;
-    const box = { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 };
+    if (n.span > 0 && n.span * ppm < nameBox(n.name, n.kind).w) continue;
+    const box = nameBoxAt(n, view, ppm);
     if (box.x0 < margin || box.y0 < margin || box.x1 > width - margin || box.y1 > height - margin) continue;
-    if (placed.some(b => b.x0 < box.x1 + 2 && box.x0 - 2 < b.x1 && b.y0 < box.y1 + 2 && box.y0 - 2 < b.y1)) continue;
+    if (placed.some(b => boxesTouch(b, box))) continue;
     placed.push(box);
     shown.add(i);
   }
   return shown;
+}
+
+// An interstate shield's width, and its box in px (the shape in ui.js, with its stroke) centered on a point.
+export const shieldWidth = n => (n.length > 2 ? 24 : 19);
+export function shieldBox(n, cx, cy) {
+  const h = shieldWidth(n) / 2 + 1;
+  return { x0: cx - h, x1: cx + h, y0: cy - 9, y1: cy + 11 };
+}
+// The boxes (px) a shield keeps off: the trip's main stops and the pins, with their labels. Not
+// the vehicles or your position: they move, and a shield would jump away from each.
+export function mapObstacles(model, view, ppm, selected = null) {
+  const out = [];
+  for (const st of model?.stops ?? []) {
+    const label = st.label || (selected != null && st.id === selected);
+    if (!st.major && !label) continue;
+    const cx = (st.x - view.x) * ppm, cy = (st.y - view.y) * ppm;
+    out.push({ x0: cx - 8, x1: cx + 8, y0: cy - 8, y1: cy + 8 });
+    if (label) out.push({ x0: cx + 10, x1: cx + 10 + (st.name ?? '').length * PIN_LABEL_CHAR_PX, y0: cy - 8, y1: cy + 8 });
+  }
+  for (const pl of model?.places ?? []) {
+    const cx = (pl.x - view.x) * ppm, cy = (pl.y - view.y) * ppm;
+    out.push({ x0: cx - PIN_BOX.left, x1: cx + PIN_BOX.right, y0: cy - PIN_BOX.up, y1: cy + PIN_BOX.down });
+    if (!pl.label) continue;
+    const w = pl.label.length * PIN_LABEL_CHAR_PX, x0 = pl.side === 'left' ? cx - PIN_LABEL_X - w : cx + PIN_LABEL_X;
+    out.push({ x0, x1: x0 + w, y0: cy - 24, y1: cy - 8 });
+  }
+  return out;
+}
+// The interstates' shields in `view` (meters) on a `width` × `height` px map: at most one per
+// road, fully inside the map, off the boxes in `taken` (names, stops, buttons: they win) and off
+// each other. A shield stays where it was (`kept`, the last answer) while that spot is visible
+// and free, so it doesn't slide along the road during a pan; otherwise it goes to the free
+// candidate nearest the view's middle. → Map(n → candidate index), without the roads that have none.
+export function roadShields(roads, view, { width, height }, { taken = [], kept = new Map(), margin = 4 } = {}) {
+  const out = new Map();
+  if (!view || !(width > 0) || !(height > 0)) return out;
+  const ppm = width / view.w;
+  const placed = [...taken];
+  const boxAt = (r, i) => shieldBox(r.n, (r.xy[2 * i] - view.x) * ppm, (r.xy[2 * i + 1] - view.y) * ppm);
+  const free = b => b.x0 >= margin && b.y0 >= margin && b.x1 <= width - margin && b.y1 <= height - margin && !placed.some(p => boxesTouch(p, b));
+  const place = (r, i) => { out.set(r.n, i); placed.push(boxAt(r, i)); };
+  for (const r of roads) {
+    const i = kept.get(r.n);
+    if (Number.isInteger(i) && i >= 0 && i < r.xy.length / 2 && free(boxAt(r, i))) place(r, i);
+  }
+  const mx = view.x + view.w / 2, my = view.y + height / ppm / 2;
+  const right = view.x + view.w, bottom = view.y + height / ppm;
+  for (const r of roads) {
+    if (out.has(r.n)) continue;
+    let best = -1, bestD = Infinity;
+    for (const p of r.pieces) {
+      if (p.x1 < view.x || p.x0 > right || p.y1 < view.y || p.y0 > bottom) continue;
+      for (let i = p.from; i < p.to; i++) {
+        const d = (r.xy[2 * i] - mx) ** 2 + (r.xy[2 * i + 1] - my) ** 2;
+        if (d < bestD && free(boxAt(r, i))) { best = i; bestD = d; }
+      }
+    }
+    if (best >= 0) place(r, best);
+  }
+  return out;
 }
 
 // ---------- MBTA proxy (server/, `/api/mbta/*`) ----------

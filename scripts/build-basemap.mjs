@@ -1,14 +1,14 @@
 // Builds basemap.json, the route map's background (DESIGN.md "Route map", Base map): land and
 // water, town and Boston neighborhood borders and names, and faint subway, Silver Line and
 // commuter rail lines, and green areas (parks, reservations), and names for parks, lakes, ponds, wide
-// rivers, harbors and bays (`features`, 2026-11-19). Three tiers of detail (2026-11-09):
+// rivers, harbors and bays (`features`, 2026-11-19), and interstates (`roads`, 2026-12-23). Three tiers of detail (2026-11-09):
 // 5 m in the inner rect (downtown), 30 m over the rest of the bus service area, and for commuter
 // rail's reach, 150 m Massachusetts towns (land, borders, names; 2026-11-08) and the neighboring
 // states' land.
 // Run: NODE_USE_ENV_PROXY=1 node scripts/build-basemap.mjs   (MBTA_API_KEY optional, never stored)
 // Sources: MassGIS (towns; detailed lakes and wide rivers from Massachusetts_Water_Features_NoLabels
 // layer 6 (1:25,000), coarse lakes from Hydro_100k, rivers from Hydro_Major; open space), City of Boston (BPDA neighborhoods), US Census TIGERweb
-// (coarse land: MA, RI, NH, CT), the MBTA V3 API (extents, line shapes). Commit basemap.json.
+// (coarse land and interstates: MA, RI, NH, CT), the MBTA V3 API (extents, line shapes). Commit basemap.json.
 import { writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { decodePolyline, encodePolyline } from '../core.js';
@@ -29,6 +29,8 @@ const LAKES_25K = `${MASSGIS}/AGOL/Massachusetts_Water_Features_NoLabels/Feature
 // Green areas (2026-11-09): Protected and Recreational OpenSpace, full public access.
 const OPEN = `${MASSGIS}/AGOL/openspace/FeatureServer/0/query`;
 const TIGER = 'https://tigerweb.geo.census.gov/arcgis/rest/services/Generalized_ACS2025/State_County/MapServer/7/query';
+// Interstates (2026-12-23): "Primary Roads", one line per direction.
+const ROADS = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/2/query';
 const BPDA = 'https://data.boston.gov/dataset/bf1a7b50-4c72-4637-b0fa-11d632e3aff1/resource/e5849875-a6f6-4c9c-9d8a-5048b0fbd03e/download/boston_neighborhood_boundaries.geojson';
 const CREDIT = 'Base map: MassGIS (Bureau of Geographic Information), Commonwealth of Massachusetts EOTSS; City of Boston; US Census Bureau; MBTA';
 // The inner tier's rect [w, s, e, n] (2026-11-09), each edge 1 km past its anchor: west Boston
@@ -286,12 +288,25 @@ for (const f of bpda) {
   names.push({ n: f.properties.name, k: 'h', lat: round5(lat), lon: round5(lon), a: Math.round(areaKm2(polys) * 100) / 100 });
 }
 
-// 7. The file. `features` apart from `names`: older pages map an unknown `k` there to a town.
+// 7. Interstates (2026-12-23), over the whole box: { n: '93', p: [polyline] } per number. Named
+// ones ("I- 93 Sb Hov", the HOV lanes beside I-93) are left out.
+const byRoad = new Map();
+for (const f of await arcgis(ROADS, box, { where: "RTTYP='I'", outFields: 'BASENAME' })) {
+  const n = f.properties.BASENAME ?? '', g = f.geometry;
+  if (!/^\d+$/.test(n) || !g) continue;
+  byRoad.set(n, [...(byRoad.get(n) ?? []), ...(g.type === 'LineString' ? [g.coordinates] : g.coordinates)]);
+}
+const ROAD_TIERS = [...TIERS, { rects: outsideStrips(box, detail), eps: COARSE_M }];
+const roads = [...byRoad].sort(([a], [b]) => a - b)
+  .map(([n, list]) => ({ n, p: tierLines(list, ROAD_TIERS).map(enc) })).filter(r => r.p.length);
+if (!roads.length) throw new Error('no interstates');
+
+// 8. The file. `features` apart from `names`: older pages map an unknown `k` there to a town.
 features.sort((x, y) => (x.k === y.k ? y.a - x.a || (x.n < y.n ? -1 : 1) : x.k < y.k ? -1 : 1));
 console.log('features:', waterSpots.length, 'water,', outerLakes, 'outer lakes,', HARBORS.length, 'harbors,', parkCount, 'parks,', dropped, 'park names dropped');
-const doc = { v: 1, built: new Date().toISOString().slice(0, 10), credit: CREDIT, box, detail, inner: INNER, reach, coarse, land, green, lakes, rivers, towns: townLines, hoods, lines: faint, names, features };
+const doc = { v: 1, built: new Date().toISOString().slice(0, 10), credit: CREDIT, box, detail, inner: INNER, reach, coarse, land, green, lakes, rivers, towns: townLines, hoods, roads, lines: faint, names, features };
 const json = JSON.stringify(doc) + '\n';
 writeFileSync(OUT, json);
 const kb = x => (Buffer.byteLength(JSON.stringify(x)) / 1024).toFixed(1);
-for (const k of ['coarse', 'land', 'green', 'lakes', 'rivers', 'towns', 'hoods', 'lines', 'names', 'features']) console.log(k.padEnd(7), `${kb(doc[k])} KB`, Array.isArray(doc[k]) ? doc[k].length : '');
+for (const k of ['coarse', 'land', 'green', 'lakes', 'rivers', 'towns', 'hoods', 'roads', 'lines', 'names', 'features']) console.log(k.padEnd(7), `${kb(doc[k])} KB`, Array.isArray(doc[k]) ? doc[k].length : '');
 console.log(`basemap.json: ${(json.length / 1024).toFixed(1)} KB, ${(gzipSync(json).length / 1024).toFixed(1)} KB gzipped`);

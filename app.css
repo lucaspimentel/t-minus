@@ -16,6 +16,7 @@
     --press: rgba(0, 0, 0, .07); /* pressed overlay */
     --map-water: #dbe7f0; --map-land: var(--card); --map-line: var(--border); /* the route map's base map */
     --here: #1a73e8; /* your location on the maps (both themes): the dot, your vehicle at your GPS position */
+    --map-road: #b4bac2; /* interstates (2026-12-23) */
     --map-green: #e4efdc; /* parks: softer in light, stronger in dark (2026-11-09) */
     --map-water-name: #2f5f86; --map-green-name: #3d6b35; /* the base map's water and park names */
   }
@@ -25,7 +26,7 @@
       --green: #4cc47f; --amber: #f0a830; --red: #ff6b6b; --accent: #ed8b00; --accent-text: #ed8b00;
       --alert-bg: #2e2515; --alert-border: #6b5220;
       --press: rgba(255, 255, 255, .09);
-      --map-water: #0c1520; --map-land: #22262c; --map-line: #3a4048; --map-green: #25362a;
+      --map-water: #0c1520; --map-land: #22262c; --map-line: #3a4048; --map-road: #59616c; --map-green: #25362a;
       --map-water-name: #7fa8c9; --map-green-name: #8fbf86;
     }
   }
@@ -641,7 +642,7 @@
   .map-land { fill: var(--map-land); fill-rule: evenodd; }
   .map-green { fill: var(--map-green); fill-rule: evenodd; }
   .map-lake { fill: var(--map-water); fill-rule: evenodd; }
-  .map-river, .map-town-line, .map-hood-line, .map-faint { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+  .map-river, .map-town-line, .map-hood-line, .map-road, .map-faint { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
   .map-river { stroke: var(--map-water); stroke-width: 1.5; }
   .map-town-line { stroke: var(--map-line); stroke-width: 1; stroke-dasharray: 4 3; }
   .map-hood-line { stroke: var(--map-line); stroke-width: 1; stroke-dasharray: 1.5 2.5; }
@@ -649,6 +650,9 @@
      seams between Chromium's raster tiles over the land (2026-11-07). */
   .map-faint { stroke-width: 2.5; stroke-opacity: .3; }
   .map-faint.cr { stroke-width: 1.5; stroke-opacity: .35; }
+  .map-road { stroke: var(--map-road); stroke-width: 2; }
+  .map-shield path { fill: #3f6296; stroke: var(--card); stroke-width: 1.2; }
+  .map-shield text { font-size: 9.5px; font-weight: 700; fill: #fff; text-anchor: middle; }
   .map-name { fill: var(--muted); fill-opacity: .8; text-anchor: middle; }
   .map-name.town { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
   .map-name.hood { font-size: 10px; font-style: italic; }

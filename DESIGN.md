@@ -987,7 +987,7 @@ maps (the sheet, the planner's options, the trip editor).
   outline); green areas (parks and reservations, 2026-11-09, mockups of two shades: `--map-green`,
   #e4efdc light, #25362a dark), with lakes and wide rivers cut out in the water color above
   them and narrow rivers as thin water lines; town borders, dashed (only edges two towns share, never the coastline); Boston
-  neighborhood borders, dotted; faint lines in their route colors: commuter rail (1.5 px, 35%),
+  neighborhood borders, dotted; interstates (2026-12-23, below); faint lines in their route colors: commuter rail (1.5 px, 35%),
   then the Silver Line, then rapid transit (2.5 px, 30%); town names (small caps) and Boston
   neighborhood names (italic), muted; water and park names (2026-11-19, mockups accepted: italic 10 px,
   water `--map-water-name` #2f5f86 light / #7fa8c9 dark, parks `--map-green-name` #3d6b35 /
@@ -995,6 +995,16 @@ maps (the sheet, the planner's options, the trip editor).
   `--map-land`, `--map-green`, `--map-line` in both themes. Faint lines use `stroke-opacity`, not `opacity`:
   a translucent element is composited as a layer, which left seams between Chromium's raster
   tiles over the land (faded legs too).
+- **Interstates** (2026-12-23, mockups accepted; a first test of highways as points of
+  reference): a gray line, 2 px (`--map-road`, #b4bac2 light, #59616c dark), one per direction
+  (they merge at the trip's zoom and separate from about 3 km across), and a blue shield (#3f6296,
+  white number; not a plain pill, which reads as a bus badge: there is a Bus 93). On every map, no
+  setting. At most one shield per interstate in view (`roadShields`): at the free spot nearest the
+  view's middle, then it stays there through pans, zooms and redraws while that spot is visible and
+  free, otherwise it moves along the road, or hides with no free spot. Names win over shields; so
+  do the trip's main stops, the pins and their labels (`mapObstacles`), the corner buttons and the
+  title. Vehicles and your position don't move a shield (they'd make it jump). The faint Silver
+  Line is also gray, lighter than the interstates.
 - **Names:** towns at any zoom; Boston's neighborhoods only while the view is under 10 km
   across, and the name "Boston" only above that; a name is drawn only when it fits inside the
   map; overlapping names keep the town, then the larger area, and the other shows once zooming in
@@ -1026,7 +1036,9 @@ maps (the sheet, the planner's options, the trip editor).
   detailed ones without overlapping; 2026-11-09: `Hydro_Major`'s hand-picked set had no Spot Pond
   nor the Middlesex Fells reservoirs) and narrow rivers (`AGOL/Hydro_Major`;
   Hydro_100k's adds three times the streams), the City of Boston's BPDA neighborhoods (data.boston.gov),
-  US Census TIGERweb states (the coarse land of RI, NH and CT), the MBTA V3 API (extents, line shapes),
+  US Census TIGERweb states (the coarse land of RI, NH and CT) and Primary Roads (interstates,
+  `RTTYP='I'` with a plain number: the I-93 HOV lanes are left out; all four states, so they go on
+  past the state line; 5, 30 and 150 m by tier), the MBTA V3 API (extents, line shapes),
   MassGIS open space (`AGOL/openspace`, Protected and Recreational OpenSpace; green areas: full
   public access, any purpose but agriculture, water supply, flood control and underwater, so the
   Public Garden, filed as "Other", stays; a site is the parcels sharing a town and name, kept
@@ -1048,7 +1060,8 @@ maps (the sheet, the planner's options, the trip editor).
   notes ("[W.B.]") and " CR" dropped, overrides in the build (`NAME_FIX`: "Lynn Woods", "Mount
   Auburn Cemetery"; "Back Bay", the Fens' water, has none: it's the neighborhood). A park whose name
   holds a water name within 300 m is dropped ("Jamaica Pond Park", "Charles River Reservation").
-- **File:** `basemap.json` at the repo root (feature names in `features`, `{ n, k: 'w' | 'p', lat,
+- **File:** `basemap.json` at the repo root (interstates in `roads`, `{ n: '93', p: [polyline] }`,
+  9 KB, ignored by older pages: 255 KB, 149 KB gzipped on 2026-12-23; feature names in `features`, `{ n, k: 'w' | 'p', lat,
   lon, a, m }`, apart from `names`: older pages draw an unknown `k` in `names` as a town; 510 names,
   41 KB, 246 KB, 143 KB gzipped on 2026-11-19), built by `NODE_USE_ENV_PROXY=1 node
   scripts/build-basemap.mjs` (~1 min keyless, about 7 paced MBTA requests) and committed; rebuild
