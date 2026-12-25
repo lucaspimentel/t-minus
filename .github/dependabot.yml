@@ -9,3 +9,7 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+    groups:
+      capacitor: # @capacitor/ios needs a matching core: one PR for all of them
+        patterns:
+          - "@capacitor/*"
