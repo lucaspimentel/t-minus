@@ -3,7 +3,7 @@
 // editor draw the same map inline. Shapes come from the recorded patterns (fake-mbta.js).
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { openApp, tick, tickTo, pauseClock, commute, riding, planOptions, expandOption, cssColor } from './helpers.js';
+import { openApp, tick, tickTo, hopTo, pauseClock, commute, riding, planOptions, expandOption, cssColor } from './helpers.js';
 import { encodePolyline, areaRect, projector } from '../../core.js';
 import { series } from './fake-mbta.js';
 
@@ -203,7 +203,7 @@ test('riding: the first walk is gone and finished legs fade', async ({ page }) =
   await openApp(page, { map: true, time: '07:00', init: DENIED });
   await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
   await tick(page, 1000);
-  await tickTo(page, '07:24');
+  await hopTo(page, '07:24');
   await openMap(page);
   expect(await legs(svg(page)).evaluateAll(ls => ls.map(l => l.classList.contains('faded')))).toEqual([true, false]);
   await expect(svg(page).locator('.map-walk[data-kind="start"]')).toHaveCount(0);
@@ -812,7 +812,7 @@ test('riding: the map stays above the ride card, the ridden leg faded, fitted to
   await openApp(page, { map: true, time: '07:00', init: DENIED });
   await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
   await tick(page, 1000);
-  await tickTo(page, '07:08:30');
+  await hopTo(page, '07:08:30');
   await expect(page.locator('.ride-head')).toBeVisible();
   expect(await page.evaluate(() => [...document.querySelector('#rows').children].map(li => li.className.split(' ')[0]))).toEqual(['main-map-item', 'row']);
   await expect(mainMap(page).locator('polyline.map-leg.faded:not(.off)')).toHaveCount(0);
@@ -823,7 +823,7 @@ test('riding: the map stays above the ride card, the ridden leg faded, fitted to
     return g.dataset.x >= x && g.dataset.x <= x + w && g.dataset.y >= y && g.dataset.y <= y + h;
   });
   expect(await boardingInView()).toBe(true);
-  await tickTo(page, '07:33');
+  await hopTo(page, '07:33');
   await expect(page.locator('.ride-head')).toHaveText(riding('Orange'));
   await expect(mainMap(page).locator('polyline.map-leg.faded:not(.off)')).toHaveCount(1);
   expect(await mainMap(page).locator('polyline.map-leg:not(.off)').evaluateAll(ls => ls.map(l => [l.dataset.color, l.classList.contains('faded')])))

@@ -22,9 +22,11 @@ test('previous rides list the trains that left in the last 15 min, in place of t
   await expect(prevRows(page).locator('.big')).toHaveText([
     /Missed · left 10 min ago\s*5:29pm/, /Missed · left 4 min ago\s*5:35pm/]);
   // A gap between the previous rides and the next row.
-  const last = await prevRows(page).last().boundingBox();
-  const next = await page.locator('#rows > li.row:not(.prev)').first().boundingBox();
-  expect(next.y - (last.y + last.height)).toBeGreaterThanOrEqual(22);
+  // (positions are read in one go: a redraw between two reads detaches the rows)
+  await expect.poll(() => page.evaluate(() => {
+    const last = [...document.querySelectorAll('.row.prev')].at(-1), next = document.querySelector('#rows > li.row:not(.prev)');
+    return next.getBoundingClientRect().top - last.getBoundingClientRect().bottom;
+  })).toBeGreaterThanOrEqual(22);
   await expect(prevRows(page).locator('.strip')).toHaveText([/Orange\s*Bus 132/, /Orange\s*Bus 132/]);
   await expect(prevRows(page).locator('.summary .arrive')).toHaveText(['arrive 6:15pm', 'arrive 6:15pm']);
   await expect(prevRows(page).locator('.badge')).toHaveCount(2);
@@ -36,8 +38,11 @@ test('previous rides list the trains that left in the last 15 min, in place of t
   await expect(row.locator('.timeline')).not.toContainText('early at the stop');
   await expect(row.locator('.timeline .step.stop .n')).toHaveText(['State', 'Oak Grove', 'Washington St @ Oak Grove Station', 'Main St @ South St']);
   const got = row.locator('.row-foot').getByRole('button', { name: 'I got on the 5:35pm Orange' });
-  const chev = await row.locator('.row-foot .chev').boundingBox();
-  expect((await got.boundingBox()).x).toBeLessThan(chev.x);
+  await expect(got).toBeVisible();
+  await expect.poll(() => row.locator('.row-foot').evaluate(foot => {
+    const x = sel => foot.querySelector(sel).getBoundingClientRect().x;
+    return x('.chev') - x('button[aria-label^="I got on"]');
+  })).toBeGreaterThan(0);
   await row.locator('.row-toggle').click();
   await expect(got).toHaveCount(0);
   await expect(page.locator('.row.missed')).toHaveCount(0); // its 5:35pm train is listed above
