@@ -128,9 +128,11 @@ test('Show more rides adds 4 rows per tap', async ({ page }) => {
   // "Show fewer rides" beside it: all the extras at once, back at the top, focus on "Show more".
   await listBtn(page, 'Show more rides ▾').click();
   await expect(rows).toHaveCount(12);
-  const more = await listBtn(page, 'Show more rides ▾').boundingBox();
-  const fewer = await listBtn(page, 'Show fewer rides ▴').boundingBox();
-  expect(Math.abs(more.y - fewer.y)).toBeLessThan(2);
+  await expect(listBtn(page, 'Show fewer rides ▴')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => {
+    const y = text => [...document.querySelectorAll('#rows button')].find(b => b.textContent.trim() === text).getBoundingClientRect().y;
+    return Math.abs(y('Show more rides ▾') - y('Show fewer rides ▴'));
+  })).toBeLessThan(2);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await listBtn(page, 'Show fewer rides ▴').click();
   await expect(rows).toHaveCount(4);
