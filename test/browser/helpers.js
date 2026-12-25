@@ -82,15 +82,26 @@ export async function tick(page, ms) {
 // `pauseAt` only goes forward, and the clock keeps running between reading `Date.now()` and the
 // pause, so on a slow runner a 10 ms lead was already in the past ("Cannot fast-forward to the
 // past"): read the time again and retry with a longer lead.
+// It pauses every page of the context, and their clocks drift apart (8 s in share.spec.js): the latest counts.
 export async function pauseClock(page) {
   for (const lead of [50, 500, 2000]) {
     try {
-      await page.clock.pauseAt(await page.evaluate(() => Date.now()) + lead);
+      const clocks = await Promise.all(page.context().pages().map(p => p.evaluate(() => Date.now())));
+      await page.clock.pauseAt(Math.max(...clocks) + lead);
       return;
     } catch (e) {
       if (!/fast-forward to the past/.test(e.message) || lead === 2000) throw e;
     }
   }
+}
+
+// Runs `fn` with the page clock paused, then lets it run again: for clicks on what the once-a-second
+// redraw replaces (on a slow runner the button detaches before the click, or between press and
+// release, which is no click). Not around axe: it waits on page timers.
+export async function frozen(page, fn) {
+  await pauseClock(page);
+  await fn();
+  await page.clock.resume();
 }
 
 // Advances the page clock to a local time on the test day (timers, polls and renders run).
@@ -100,8 +111,27 @@ export async function tickTo(page, time, date = MONDAY) {
   if (target > now) await tick(page, target - now);
 }
 
+// `tickTo` for a long way on an open map: 10 s hops, each due timer firing once per hop, so the
+// polls run but not every once-a-second redraw (26 min with two pages took 38 s with `tickTo`).
+export async function hopTo(page, time, date = MONDAY) {
+  const target = at(time, date);
+  for (;;) {
+    const left = target - await page.evaluate(() => Date.now());
+    if (left <= 0) break;
+    await page.clock.fastForward(Math.min(left, 10_000));
+  }
+  await page.waitForTimeout(100);
+}
+
 export const statusText = page => page.locator('#status-text').innerText();
 export const rowHeads = page => page.locator('.row .big').allInnerTexts().then(t => t.map(s => s.replace(/\s+/g, ' ').trim()));
+
+// The first row's position, read in the page in one go: a locator's boundingBox() is null when the
+// once-a-second redraw replaces the row between finding and measuring it.
+export const firstRow = page => page.evaluate(() => {
+  const { x, y, width, height } = document.querySelector('.row').getBoundingClientRect();
+  return { x, y, width, height };
+});
 
 // A one-finger drag from (x, y) down by dy px, as real touch events (Chromium's CDP input).
 // Returns release(), which lifts the finger; pass { release: true } to lift it at once.

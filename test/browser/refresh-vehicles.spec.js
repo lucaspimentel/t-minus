@@ -3,7 +3,7 @@
 // rows' error. DESIGN.md "Refresh", "Status line".
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { openApp, tick, commute, drag } from './helpers.js';
+import { openApp, tick, commute, drag, firstRow } from './helpers.js';
 
 test.use({ hasTouch: true });
 test.beforeEach(({ page }) => {
@@ -91,7 +91,7 @@ test('a pull-to-refresh polls the vehicles too', async ({ page }) => {
   const mbta = await open(page);
   await tick(page, 6000);
   const before = vehicleHits(mbta).length;
-  const row = await page.locator('.row').first().boundingBox(); // below the map: a drag on it pans
+  const row = await firstRow(page); // below the map: a drag on it pans
   const release = await drag(page, [200, row.y + 10], 200);
   await release();
   await tick(page, 200);

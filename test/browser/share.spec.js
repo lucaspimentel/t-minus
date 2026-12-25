@@ -4,7 +4,7 @@
 // Orange 7:56 → 8:11, a 10-min walk: arrive 8:21.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, commute, CONFIG } from './helpers.js';
+import { openApp, tick, tickTo, hopTo, frozen, at, commute, CONFIG } from './helpers.js';
 import { series } from './fake-mbta.js';
 
 test.beforeEach(({ page }) => {
@@ -346,7 +346,7 @@ async function rideShare(page, context, { scenario = { ...commute(), moving: tru
   const { mbta } = await openShareApp(page, context, { scenario, map: true });
   await bar(page).getByRole('button', { name: 'At the stop' }).click();
   await tick(page, 1000);
-  await tickTo(page, until);
+  await hopTo(page, until);
   await card(page).getByRole('button', { name: 'Share', exact: true }).click();
   await page.locator('#share-name-input').fill('Lucas');
   await page.getByRole('button', { name: 'Share', exact: true }).last().click();
@@ -359,7 +359,7 @@ async function rideShare(page, context, { scenario = { ...commute(), moving: tru
 }
 
 test('share page: the map shows only the ride\'s own vehicles, not the lines\' others', async ({ page, context }) => {
-  test.slow(); // two pages and two maps: close to the 60 s limit
+  test.slow(); // two pages and two maps: 18 s idle, up to 50 s on a loaded machine
   // Two buses on the 132 and two trains at Oak Grove: the ride's (7:08 bus, 7:32 train) and one other each.
   const bus = { route: '132', direction: 1, lat: 42.462267, lon: -71.091766 };
   const train = { route: 'Orange', direction: 0, lat: 42.43668, lon: -71.071097 };
@@ -371,7 +371,7 @@ test('share page: the map shows only the ride\'s own vehicles, not the lines\' o
   const shown = () => shareMap(rp).locator('.map-vehicle').evaluateAll(gs => gs.map(g => g.dataset.vehicle).sort());
   await expect.poll(shown).toEqual(['my-bus', 'my-train']);
   // On the train: the bus of the finished leg goes.
-  await tickTo(page, '07:35');
+  await hopTo(page, '07:35');
   await tick(page, 21_000);
   await expect(rp.locator('.share-phase')).toHaveText(/^On Orange/);
   await expect.poll(shown).toEqual(['my-train']);
@@ -501,7 +501,7 @@ for (const scheme of ['light', 'dark']) {
     const { mbta } = await openShareApp(page, context);
     const row = await belled(page);
     expect(await violations(page)).toEqual([]); // Share beside Tracking
-    await row.getByRole('button', { name: 'Share', exact: true }).click();
+    await frozen(page, () => row.getByRole('button', { name: 'Share', exact: true }).click());
     await expect(page.locator('#share-name')).toBeVisible();
     expect(await violations(page)).toEqual([]); // the name dialog
     await page.locator('#share-name-input').fill('Lucas');
@@ -509,7 +509,7 @@ for (const scheme of ['light', 'dark']) {
     await expect(row.getByRole('button', { name: 'Sharing' })).toBeVisible();
     expect(await violations(page)).toEqual([]); // Sharing
     const url = (await page.evaluate(() => window.sharedWith)).at(-1).url;
-    await row.getByRole('button', { name: 'Sharing' }).click();
+    await frozen(page, () => row.getByRole('button', { name: 'Sharing' }).click());
     await expect(page.locator('#share-sheet')).toBeVisible();
     expect(await violations(page)).toEqual([]); // the sheet
     await page.locator('#share-sheet-cancel').click();
@@ -521,11 +521,11 @@ for (const scheme of ['light', 'dark']) {
     await expect(rp.locator('.share-note')).toHaveText('not confirmed');
     expect(await violations(rp)).toEqual([]);
     // The ride card with Sharing.
-    await bar(page).getByRole('button', { name: 'Yes' }).click();
+    await frozen(page, () => bar(page).getByRole('button', { name: 'Yes' }).click());
     await tick(page, 1000);
     await expect(card(page).getByRole('button', { name: 'Sharing' })).toBeVisible();
     expect(await violations(page)).toEqual([]);
-    await card(page).getByRole('button', { name: 'Sharing' }).click();
+    await frozen(page, () => card(page).getByRole('button', { name: 'Sharing' }).click());
     await page.locator('#share-stop').click();
     await tick(page, 21_000);
     await expect(head(rp)).toHaveText('This ride has ended');

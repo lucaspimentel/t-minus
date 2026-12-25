@@ -3,7 +3,7 @@
 // header ↻ stops; with a newer page on the server it reloads the app instead ("Release to update" once the
 // banner shows). The arrow points down, then up once released would refresh; a ring spins meanwhile. No rubber-band bounce anywhere.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, drag } from './helpers.js';
+import { openApp, tick, drag, firstRow } from './helpers.js';
 
 test.use({ hasTouch: true });
 
@@ -173,7 +173,7 @@ test('a pull doesn\'t start on the main screen\'s map: it pans the map (2026-11-
   await tick(page, 1000);
   expect(dataHits(mbta)).toHaveLength(0);
   // Below the map, it pulls.
-  const row = await page.locator('.row').first().boundingBox();
+  const row = await firstRow(page);
   const lift = await drag(page, [200, row.y + 10], 100);
   await expect(ptrText(page)).toHaveText('Pull down to refresh');
   await lift();

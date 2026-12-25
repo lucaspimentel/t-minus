@@ -107,6 +107,8 @@ ride, and against these rules:
   start an animation (the locate ease), or test latency makes them flaky. The rows redraw every
   second and when stop counts arrive, so locators detach: read positions with `page.evaluate`
   inside `expect.poll`.
+  On a slow runner a redraw can also swallow a click: wrap it in `frozen` (`helpers.js`; not around axe,
+  which waits on page timers). For a long clock jump with a map open use `hopTo`, not `tickTo`.
 - `node scripts/record-fixtures.mjs` refreshes the recorded route/stop lists and rail network
   (`NODE_USE_ENV_PROXY=1`; paced for the keyless limit, ~2 min). Add a route there when a spec
   needs its stop lists.
