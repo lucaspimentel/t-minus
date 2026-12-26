@@ -2198,6 +2198,9 @@ widgets; APNs instead of Web Push). Plan for the later phases (leave-time Live A
   at the departure "Did you get on?" / "Bus 132 toward Malden left at 7:48am" / "Tap to answer"
   (island "Got on?"; tap opens the app), ended when answered or after 30 min. "Ride cancelled"
   / "Open the app for the next one.", dismissed after 2 min. The legs bar shows the trip, empty.
+- **Walk margin** (`walkCardState`; the share page follows): late is decided from the unrounded
+  difference. Spare time rounds down and lateness up: 40 s to spare is "0 min to spare", 20 s late
+  "1 min late" (red), exactly on time "0 min to spare".
 - **Dynamic Island:** compact: the route's dot and label, then the countdown alone, "9 min"
   ("<1 min" in the last 80 s; amber past the leave-by, red past the last chance, 2026-11-08; the
   walk card's in white, red when late (amber in build 54 and before): it

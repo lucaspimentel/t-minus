@@ -3193,11 +3193,13 @@ function walkCardState(row, enRoute, nowMs) {
   const t = ms => formatTime(ms, nowMs);
   const first = row.legs[0];
   const out = leaveCardBase(row, nowMs);
-  const spare = Math.round((row.firstDep - enRoute.atStop) / MIN);
-  const margin = spare < 0 ? `${-spare} min late` : `${spare} min to spare`;
+  // Late from the unrounded difference; spare time rounds down, lateness up.
+  const diff = row.firstDep - enRoute.atStop;
+  const late = diff < 0;
+  const margin = late ? `${Math.ceil(-diff / MIN)} min late` : `${Math.floor(diff / MIN)} min to spare`;
   const sub = enRoute.kind === 'leaving' ? `At the stop ~${t(enRoute.atStop)} · ${margin}` : `At the stop since ${t(enRoute.atStop)} · ${margin}`;
   Object.assign(out, {
-    phase: 'walk', title: `${vehicleLabel(first)} in`, until: Math.round(row.firstDep / 1000), warn: spare < 0, late: spare < 0, island: 'Departs', sub, next: `Arrive ${etaTime(row, nowMs)}`,
+    phase: 'walk', title: `${vehicleLabel(first)} in`, until: Math.round(row.firstDep / 1000), warn: late, late, island: 'Departs', sub, next: `Arrive ${etaTime(row, nowMs)}`,
     ...departsHead(row, nowMs), note: sub,
   });
   return withSoon(out, nowMs);

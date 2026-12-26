@@ -9,7 +9,7 @@ links, with SQLite on one Railway instance.
 Load assumed: one author and a few devices, but the API is public. The abuse findings assume one
 client can call it repeatedly for an hour.
 
-Status: findings 1-6, 10, 15, 16, 17 and 20 are fixed (groups A, B and C). The rest are grouped by area below, to be planned one group at a
+Status: findings 1-6, 10, 15, 16, 17, 18 and 20 are fixed (groups A, B and C, and part of D). The rest are grouped by area below, to be planned one group at a
 time in the order shown, with one commit per finding. Each finding keeps its original number and
 severity (must, should or nice to fix).
 
@@ -26,6 +26,7 @@ severity (must, should or nice to fix).
 5. **Reset leaves server-side auto-bells and shares behind**: fixed in `12d3b12`.
 6. **Cancelling while Share is loading can still publish the ride**: fixed in `d5e1947`.
 15. **An old share response can overwrite a newer ended state**: fixed in `156e1d2`.
+18. **A walk that is 20 seconds late shows as on time**: fixed in this group.
 
 <details>
 <summary>Original findings 1-3</summary>
@@ -59,12 +60,6 @@ The line numbers below are from `c743a07`. Recheck them when planning each group
    - **Problem:** `trackLegs()` keeps the saved times for the cancelled trip, and `transferOutlook()` only checks whether its old departure is still in the future. A bus arriving at 7:25 with a cancelled 7:32 train keeps that train, and `ridePhase()` advances onto it at 7:32 instead of choosing the available 7:38 train.
    - **Fix:** Carry the cancellation into the tracked leg and force a re-plan even when the rider picked that vehicle; missing predictions alone should keep the existing fallback. Add a test with a cancelled next leg, both picked and unpicked.
    - **If we skip it:** The app can show a working connection, then report the rider as boarding a train that is not running.
-
-18. **A walk that is 20 seconds late shows as on time** (should; `core.js:L3125-L3138`, `L3381-L3384`)
-    - **What this is:** `walkCardState()` rounds the spare minutes before deciding whether the walk is late.
-    - **Problem:** `Math.round(-1/3)` is negative zero, so the text becomes "0 min to spare" and `warn`/`late` stay false; the share page stays green while the main row can be red. Exact on-time and 20-seconds-late cases are not covered.
-    - **Fix:** Decide lateness from the unrounded difference, then format a non-zero magnitude separately. Add boundary tests for 20 seconds late and exactly on time.
-    - **If we skip it:** Two surfaces disagree at the moment the rider most needs a clear answer.
 
 14. **A manual trip pick expires at the wrong time across DST changes** (should; `core.js:L1468-L1488`)
     - **What this is:** `nextWindowStart()` adds a wall-clock minute difference as elapsed milliseconds.

@@ -2612,6 +2612,16 @@ test('walkActivityState: on the way, at the stop, late', () => {
   assert.equal(late.late, true); // red
 });
 
+test('walkActivityState: seconds late or to spare', () => {
+  const row = { ...leaveRow(), leaveBy: null, enRoute: true };
+  const walk = seconds => walkActivityState(row, { kind: 'leaving', at: at('07:40'), atStop: row.firstDep + seconds * 1000 }, at('07:40'));
+  const of = s => [s.sub.split(' · ')[1], s.warn, s.late];
+  assert.deepEqual(of(walk(-40)), ['0 min to spare', false, false]);
+  assert.deepEqual(of(walk(0)), ['0 min to spare', false, false]);
+  assert.deepEqual(of(walk(20)), ['1 min late', true, true]);
+  assert.deepEqual(of(walk(61)), ['2 min late', true, true]);
+});
+
 test('leaveCardStarts: at once when set within 8 h; set further ahead, at the 10-min heads-up', () => {
   const H = 60 * 60_000;
   const rem = { startToken: 'ab'.repeat(32), leaveBy: at('07:39'), headsUps: [10, 5], createdAt: at('05:00') };
@@ -3469,6 +3479,8 @@ test('shareView: the headline, the phase lines, colors, the note, the timeline, 
   assert.deepEqual([v.phase, v.color], ['Walking to Main St @ South St for Bus 132 at 7:48am', 'green']);
   assert.equal(v.steps[0].kind, 'leg'); // en route: no first walk
   assert.equal(shareView(shareAnswer({ kind: 'walk', row, enRoute: { ...walkSt, atStop: at('07:50') } }), at('07:40')).color, 'red');
+  // 20 s late is late.
+  assert.equal(shareView(shareAnswer({ kind: 'walk', row, enRoute: { ...walkSt, atStop: row.firstDep + 20_000 } }), at('07:40')).color, 'red');
   assert.equal(shareView({ ...walk, names: [] }, at('07:40')).phase, 'Walking for Bus 132 at 7:48am');
   // Riding, not confirmed; with stops left, and with minutes only.
   const ride = { legs: row.legs, boardedAt: at('07:48') };
