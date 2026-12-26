@@ -18,7 +18,7 @@
     "@capacitor/cli": "9.2.1",
     "@capacitor/core": "9.2.1",
     "@capacitor/ios": "9.2.1",
-    "@capacitor/push-notifications": "9.0.2",
+    "@capacitor/push-notifications": "9.0.3",
     "@playwright/test": "1.66.1"
   },
   "overrides": {
