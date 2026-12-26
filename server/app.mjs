@@ -1696,7 +1696,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     // A ride that couldn't be finished never shows "Arrived": its last card, gone at once.
     const broken = rideBroken(ride);
     if (broken) {
-      const held = { kind: 'transfer', leg: broken.leg, eta: legsEta(ride.legs, walkAfter) };
+      const held = { kind: broken.kind === 'skipped' ? 'riding' : 'transfer', leg: broken.leg, eta: legsEta(ride.legs, walkAfter) };
       const state = rec.activity.last ?? liveActivityState(ride, held, null, transferOutlook(ride, held, [], tripShape(rec.trip).transfers, t), walkAfter, t);
       await sendActivity(rec, apnsActivityPush({ event: 'end', state, nowMs: t, dismissAt: t }), t);
       return;
@@ -1751,7 +1751,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       const last = rec.activity.last;
       if (JSON.stringify(state) !== JSON.stringify(last)) {
         // Urgent (priority 10, a budget iOS limits): "get off" and a missed or no connection.
-        const urgent = (/^(Next stop|Get off)/.test(state.title) && !/^(Next stop|Get off)/.test(last?.title ?? '')) || (state.warn && !last?.warn);
+        const urgent = (/^(Next stop|Get off)/.test(state.title) && !/^(Next stop|Get off)/.test(last?.title ?? '')) || (state.warn && !last?.warn) || (state.phase === 'skipped' && last?.phase !== 'skipped');
         const ok = await sendActivity(rec, apnsActivityPush({ event: 'update', state, nowMs: t, urgent }), t);
         if (ok) rec.activity = { ...rec.activity, last: state, sent: (rec.activity.sent ?? 0) + 1 };
         else if (!rec.activity && rec.alerts === false) return drop(rec); // the activity is gone: nothing left to follow for

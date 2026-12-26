@@ -2211,9 +2211,16 @@ function unboardable(legs, i) {
   const l = legs[i];
   return !!l.cancelled || (!l.picked && l.dep < (legs[i - 1].off ?? legs[i - 1].arr));
 }
-// The first leg a ride can't finish: { kind: 'noConnection', leg } or null.
+// A ridden vehicle that skips the drop-off (leg `skipped`: the stop's name, or true), until the
+// rider is seen to get off.
+export const skippedRide = leg => !!leg?.skipped && !leg.off;
+export const skippedText = leg => `Not stopping at ${typeof leg.skipped === 'string' ? leg.skipped : 'your stop'}`;
+// The first leg a ride can't finish: { kind: 'noConnection' | 'skipped', leg } or null.
 export function rideBroken(ride) {
-  for (let i = 1; i < ride.legs.length; i++) if (unboardable(ride.legs, i)) return { kind: 'noConnection', leg: i };
+  for (let i = 0; i < ride.legs.length; i++) {
+    if (i > 0 && unboardable(ride.legs, i)) return { kind: 'noConnection', leg: i };
+    if (skippedRide(ride.legs[i])) return { kind: 'skipped', leg: i };
+  }
   return null;
 }
 
@@ -2221,13 +2228,15 @@ export function rideBroken(ride) {
 // its departure), walking (after the last arrival, before the ETA), arrived (5 min), done.
 // A leg's `off` (the rider got off, detected from location) ends it before its arrival; the ETA
 // stays the last arrival + the walk. A leg that can't be boarded (unboardable) holds the transfer
-// before it until the ETA, then the ride is done: never aboard it, walking or arrived.
+// before it until the ETA, then the ride is done: never aboard it, walking or arrived. A vehicle
+// skipping the drop-off is ridden until the ETA, then done.
 export function ridePhase(ride, walkAfter, nowMs) {
   const legs = ride.legs;
   const eta = legs[legs.length - 1].arr + walkAfter * MIN;
   for (let i = 0; i < legs.length; i++) {
     if (i > 0 && nowMs < legs[i].dep) return { kind: 'transfer', leg: i, eta };
     if (i > 0 && unboardable(legs, i)) return nowMs < eta ? { kind: 'transfer', leg: i, eta } : { kind: 'done', leg: legs.length, eta };
+    if (skippedRide(legs[i])) return nowMs < eta ? { kind: 'riding', leg: i, eta } : { kind: 'done', leg: legs.length, eta };
     if (nowMs < (legs[i].off ?? legs[i].arr)) return { kind: 'riding', leg: i, eta };
   }
   if (nowMs < eta) return { kind: 'walking', leg: legs.length, eta };
@@ -2513,7 +2522,14 @@ export function rideAlertStep(alert, ride, phase, stops, outlook, nowMs) {
     none = true;
     sends.push({ kind: 'none', leg: outlook.leg });
   }
-  if (phase.kind === 'riding') {
+  if (phase.kind === 'riding' && skippedRide(ride.legs[phase.leg])) {
+    // Once; no heads-up or get-off alert for a stop it won't make.
+    const i = phase.leg;
+    if (!sent[i]?.skipped) {
+      sends.push({ kind: 'skipped', leg: i });
+      sent = { ...sent, [i]: { ...sent[i], skipped: true } };
+    }
+  } else if (phase.kind === 'riding') {
     const i = phase.leg;
     const st = { ...sent[i] };
     const n = stops?.stops.length;
@@ -2554,6 +2570,7 @@ export function rideAlertText(send, { ride, before = ride, outlook, stopName, wa
   const t = ms => formatTime(ms, nowMs);
   const was = send.was != null ? ` (was ${t(send.was)})` : '';
   switch (send.kind) {
+    case 'skipped': return { title: skippedText(leg), body: `${lineLabel(leg)} skips your stop` };
     case 'headsUp': return { title: `${send.n} stops to ${stopName ?? 'your stop'}`, body: `${lineLabel(leg)} · arrive ${legTime(leg, leg.arr, nowMs)}${was}` };
     case 'getOff': {
       const next = outlook && outlook.leg === send.leg + 1 ? outlookText(outlook, ride, nowMs)?.text : null;
@@ -2594,6 +2611,7 @@ export function nextPush(e, nowMs) {
     const s = sent[i] ?? {};
     if (s.getOff) continue;
     const leg = e.ride.legs[i];
+    if (phase.kind === 'riding' && i === phase.leg && skippedRide(leg)) return null;
     if (!s.headsUp && (s.first == null || s.first > ALERT_HEADS_UP_STOPS)) {
       return { kind: 'headsUp', at: null, text: `${ALERT_HEADS_UP_STOPS} stops to your stop · ${lineLabel(leg)}` };
     }
@@ -2716,6 +2734,8 @@ export function transferOutlook(ride, phase, vehiclesByLeg, transfers, nowMs) {
   const i = phase.kind === 'riding' ? phase.leg : phase.kind === 'transfer' ? phase.leg - 1 : -1;
   const next = i + 1;
   if (i < 0 || next >= ride.legs.length) return null;
+  // Not getting off here: no connection to speak of.
+  if (phase.kind === 'riding' && skippedRide(ride.legs[i])) return null;
   const needed = ride.legs[i].arr + (transfers[i] ?? 0) * MIN;
   const planned = ride.legs[next];
   const base = { leg: next, needed, margin: planned.dep - needed, legs: ride.legs, missedDep: null, cancelledDep: null, dropped: {}, none: false };
@@ -2884,6 +2904,7 @@ export function rideHeadline(phase, ride, nowMs, stops = null, outlook = null) {
   const n = stops?.stops.length ?? 0;
   switch (phase.kind) {
     case 'riding': {
+      if (skippedRide(leg)) return skippedText(leg);
       const cue = n ? getOffText(stops) : null;
       if (cue) return cue;
       return `${vehicleLabel(leg)}${n ? ` · ${stopCountText(n)}` : ''} · ${formatCountdown(leg.arr - nowMs)}`;
@@ -3156,6 +3177,18 @@ function rideActivityState(ride, phase, stops, outlook, walkAfter, nowMs) {
       out.late = !!(outlook.none || missed); // `nextLate`: rideCardFields
     } else out.next = `Arrive ~${t(eta)}`;
   };
+  // The vehicle skips the drop-off: that replaces the countdown, and the arrival no longer holds.
+  // `phase` 'skipped' (not 'riding') so the native card colors the headline by `late`.
+  if (phase.kind === 'riding' && skippedRide(legs[phase.leg])) {
+    const leg = legs[phase.leg];
+    withLeg(leg);
+    const text = skippedText(leg);
+    return {
+      ...out, phase: 'skipped', warn: true, late: true, title: text, soon: false,
+      head: text, countTo: 0, countAfter: false, headTime: '', long: lineLabel(leg), headsign: leg.headsign ?? '', right: '', note: '',
+      emoji: modeEmoji(leg) || '⛴', islandText: 'Skipped', then: [], thenText: '', thenState: '', nextWarn: false, dropOff: '',
+    };
+  }
   // The leave card's layout (2026-10-31; CLAUDE.md "UI rules"): see rideCardFields.
   const fields = rideCardFields(ride, legs, phase, stops, outlook, eta, nowMs);
   switch (phase.kind) {
@@ -3665,11 +3698,12 @@ export function shareView(answer, nowMs) {
   // A ride that can't be finished has no arrival to promise: "No connection after 7:31am" in the
   // transfer and past the old ETA.
   const broken = ride ? rideBroken(ride) : null;
-  const stuck = broken && (arrived || (phase.kind === 'transfer' && follow.outlook?.none));
+  const skipped = broken?.kind === 'skipped';
+  const stuck = broken && (arrived || (skipped ? phase.kind === 'riding' && phase.leg === broken.leg : phase.kind === 'transfer' && follow.outlook?.none));
   if (stuck) {
     const { transfers } = tripShape(trip);
-    const needed = follow.outlook?.needed ?? ride.legs[broken.leg - 1].arr + (transfers[broken.leg - 1] ?? 0) * MIN;
-    const headline = `No connection after ${formatTime(needed, nowMs)}`;
+    const headline = skipped ? skippedText(ride.legs[broken.leg])
+      : `No connection after ${formatTime(follow.outlook?.needed ?? ride.legs[broken.leg - 1].arr + (transfers[broken.leg - 1] ?? 0) * MIN, nowMs)}`;
     const steps = timelineSteps(row, trip, 0, nowMs, names, answer.counts ?? []);
     steps[steps.length - 1] = { ...steps[steps.length - 1], time: null };
     return {
@@ -3962,7 +3996,7 @@ function widgetFollowView(tripName, follow, nowMs, large = null) {
       const st = mine ? { vehicle: l.length === 1 ? stops.vehicle : null, stops: shown } : null;
       const o = outlook && ((phase.kind === 'riding' && outlook.leg === phase.leg + 1) || (phase.kind === 'transfer' && outlook.leg === phase.leg)) ? outlook : null;
       return {
-        st: { ...liveActivityState(ride, phase, st, o, walkAfter, t), ...(phase.kind === 'riding' && { warn: false, late: false }) },
+        st: { ...liveActivityState(ride, phase, st, o, walkAfter, t), ...(phase.kind === 'riding' && !skippedRide(ride.legs[phase.leg]) && { warn: false, late: false }) },
         marks: tl && widgetTimelineMarks(tl, 'ride', phase, mine ? { vehicle: stops.vehicle, stops: shown } : null,
           !!(mine && stops.vehicle?.boarding && l.length === stops.stops.length)),
       };
@@ -4697,8 +4731,12 @@ export function nativeBoardingStep(input) {
   // A cancelled leg stays flagged in the session: the MBTA drops the record, the schedule doesn't.
   if (st.ride) {
     const tracked = rideOf(s, maps, shape, nowMs).legs;
-    if (tracked.some((l, i) => l.cancelled !== st.ride.legs[i].cancelled)) {
-      const legs = st.ride.legs.map((l, i) => { const { cancelled: _, ...leg } = l; return tracked[i].cancelled ? { ...leg, cancelled: true } : leg; });
+    if (tracked.some((l, i) => l.cancelled !== st.ride.legs[i].cancelled || l.skipped !== st.ride.legs[i].skipped)) {
+      const legs = st.ride.legs.map((l, i) => {
+        const { cancelled: _, skipped: __, ...leg } = l;
+        const { cancelled, skipped } = tracked[i];
+        return { ...leg, ...(cancelled && { cancelled }), ...(skipped && { skipped }) };
+      });
       st = { ...st, ride: { ...st.ride, legs } };
       s = { ...s, enRoute: st };
     }

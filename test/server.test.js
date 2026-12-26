@@ -2920,3 +2920,58 @@ test('the widget and a share of a cancelled belled ride', async () => {
     assert.deepEqual((await (await s.call('GET', `/api/shares/${b.id}`)).json()).end.reason, 'cancelled');
   } finally { await s.close(); }
 });
+
+// ---------- the ridden vehicle skips the drop-off ----------
+
+test('a followed ride, the train skips the drop-off: one push, an urgent card, held to the ETA, no "Arrived"', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    const { id } = await (await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }))).json();
+    await s.app.tick();
+    s.world.clock = at('07:35');
+    s.world.skipped = [['o1', 'place-state', 'SKIPPED']];
+    s.world.rideStops = { o1: [['place-state', 'State', '07:50']] };
+    await s.app.tick();
+    const skips = () => s.sent.filter(p => p.kind === 'skipped');
+    assert.equal(skips().length, 1);
+    assert.equal(skips()[0].tag, `ride:${id}:1`);
+    assert.match(skips()[0].title, /^Not stopping at /);
+    const card = s.activity.at(-1);
+    assert.deepEqual([card.event, card.priority, card.state.phase, card.state.islandText], ['update', '10', 'skipped', 'Skipped']);
+    // The widget and a share say the same.
+    const state = { trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs: s.store.get(id).ride.legs, boardedAt: at('07:10') } };
+    const view = await (await s.call('POST', '/api/widget', { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state })).json();
+    assert.match(view.entries[0].head, /^Not stopping at /);
+    assert.equal(view.entries[0].late, true);
+    const share = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    assert.ok((await (await s.call('GET', `/api/shares/${share.id}`)).json()).follow.ride.legs[1].skipped);
+    for (const time of ['07:45', '07:52']) { s.world.clock = at(time); await s.app.tick(); }
+    assert.equal(skips().length, 1);
+    assert.ok(s.store.get(id), 'held to the ETA');
+    const eta = s.store.get(id).ride.legs[1].arr + 10 * 60_000;
+    s.world.clock = eta;
+    await s.app.tick();
+    assert.equal(s.store.get(id), null);
+    const end = s.activity.at(-1);
+    assert.deepEqual([end.event, end.state.phase, end.dismissAt], ['end', 'skipped', eta / 1000]);
+    assert.ok(s.sent.every(p => !/get off|stops to/.test(p.title)));
+  } finally { await s.close(); }
+});
+
+test('a followed ride, a skipped stop restored: the normal card returns', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }));
+    await s.app.tick();
+    s.world.clock = at('07:35');
+    s.world.skipped = [['o1', 'place-state', 'SKIPPED']];
+    await s.app.tick();
+    assert.equal(s.activity.at(-1).state.phase, 'skipped');
+    s.world.clock = at('07:36');
+    s.world.skipped = null;
+    await s.app.tick();
+    assert.equal(s.activity.at(-1).state.phase, 'riding');
+  } finally { await s.close(); }
+});

@@ -3933,3 +3933,65 @@ test('cancelled: the card line, the DELETE and the share words', () => {
   assert.equal(shareEndText({ reason: 'cancelled' }, 0), 'This ride was cancelled');
   assert.equal(nextPush({ kind: 'reminder', cancelled: true }, 0), null);
 });
+
+// ---------- the ridden vehicle skips the drop-off ----------
+
+import { skippedText, skippedRide } from '../core.js';
+
+test('a skipped drop-off: flagged while ridden, held past the arrival, over at the ETA', () => {
+  const { transit, maps, ride, plan } = CX;
+  const skip = maps({ off: { o1: [1] } });
+  const flagged = trackLegs(ride().legs, transit, skip, null, at('07:33'))[1];
+  assert.equal(flagged.skipped, 'State');
+  assert.equal(flagged.cancelled, undefined);
+  // Gone from the feed: kept. Predicted again: cleared.
+  assert.equal(trackLegs([flagged, flagged], transit, maps({ live: [] }), null, at('07:34'))[1].skipped, 'State');
+  assert.equal(trackLegs([ride().legs[0], flagged], transit, maps(), null, at('07:34'))[1].skipped, undefined);
+  // Before its departure it's a cancelled connection instead.
+  const early = trackLegs(ride().legs, transit, skip, null, at('07:20'))[1];
+  assert.deepEqual([early.cancelled, early.skipped], [true, undefined]);
+  const r = plan(ride(), skip, '07:33');
+  assert.equal(r.outlook, null);
+  assert.deepEqual(rideBroken(r.ride), { kind: 'skipped', leg: 1 });
+  const eta = r.phase.eta;
+  for (const t of ['07:45', '07:47']) assert.deepEqual([ridePhase(r.ride, 10, at(t)).kind, ridePhase(r.ride, 10, at(t)).leg], ['riding', 1], t);
+  assert.equal(ridePhase(r.ride, 10, eta).kind, 'done');
+  assert.equal(skippedRide({ ...r.ride.legs[1], off: at('07:40') }), false);
+  assert.equal(ridePhase({ ...r.ride, legs: [r.ride.legs[0], { ...r.ride.legs[1], off: at('07:40') }] }, 10, at('07:42')).kind, 'walking');
+  assert.equal(skippedText({ skipped: true }), 'Not stopping at your stop');
+});
+
+test('a skipped drop-off on every surface: words, red, no countdown or arrival', () => {
+  const { maps, ride, plan } = CX;
+  const r = plan(ride(), maps({ off: { o1: [1] } }), '07:33');
+  const phase = r.phase;
+  assert.equal(rideHeadline(phase, r.ride, at('07:33')), 'Not stopping at State');
+  const state = liveActivityState(r.ride, phase, null, r.outlook, 10, at('07:33'));
+  assert.deepEqual([state.phase, state.head, state.title, state.islandText, state.warn, state.late, state.countTo, state.until, state.soon, state.right, state.thenText, state.next], ['skipped', 'Not stopping at State', 'Not stopping at State', 'Skipped', true, true, 0, 0, false, '', '', '']);
+  assert.ok(state.long);
+  const widget = widgetView('Home', [], at('07:33'), { kind: 'ride', ride: r.ride, walkAfter: 10, outlook: r.outlook });
+  assert.deepEqual([widget.entries[0].head, widget.entries[0].late, widget.entries[0].arrive], ['Not stopping at State', true, '']);
+  assert.equal(widget.end, Math.round(phase.eta / 1000));
+  const view = shareView({ status: 'live', name: 'Lucas', at: at('07:33'), trip: homeToOffice, walkAfter: 10, follow: { kind: 'ride', ride: r.ride, walkAfter: 10, outlook: null }, names: [], counts: [] }, at('07:34'));
+  assert.deepEqual([view.headline, view.color, view.phase, view.ogDescription], ['Not stopping at State', 'red', '', 'Not stopping at State']);
+});
+
+test('a skipped drop-off pushes once, without the get-off alerts, and the normal ride returns', () => {
+  const { maps, ride, plan } = CX;
+  const r = plan(ride(), maps({ off: { o1: [1] } }), '07:33');
+  let alert = { sent: {} };
+  const step = (ride, t) => {
+    const out = rideAlertStep(alert, ride, ridePhase(ride, 10, at(t)), null, null, at(t));
+    alert = out.alert;
+    return out.sends.map(s => s.kind);
+  };
+  assert.deepEqual(step(r.ride, '07:33'), ['skipped']);
+  assert.deepEqual(step(r.ride, '07:45'), []);
+  assert.deepEqual(rideAlertText({ kind: 'skipped', leg: 1 }, { ride: r.ride, outlook: null, stopName: null, walkAfter: 10, nowMs: at('07:33') }),
+    { title: 'Not stopping at State', body: 'Orange Line skips your stop' });
+  // Restored: the usual alerts; skipped again: no second push.
+  const normal = plan(r.ride, maps(), '07:34');
+  assert.equal(normal.ride.legs[1].skipped, undefined);
+  assert.deepEqual(step(normal.ride, '07:45'), ['getOff']);
+  assert.deepEqual(step(r.ride, '07:45'), []);
+});

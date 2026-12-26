@@ -244,6 +244,17 @@ test('main list: a cancelled belled ride', async ({ page }) => {
   await check(page, 'main list: cancelled row');
 });
 
+test('ride card: a skipped drop-off with a long stop name', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['5991'] });
+  await tickTo(page, '07:11');
+  await expect(page.locator('.ride-head')).toContainText('Not stopping at Washington St');
+  await check(page, 'ride card: skipped drop-off');
+});
+
 test('long ride: stops left, "… 12 more" expanded', async ({ page }) => {
   test.slow();
   const middle = ['15999', '16000', '16001', '5975', '5976', '5978', '5980', '5982', '5983', '5985', '5986', '5987', '5988', '5990'];

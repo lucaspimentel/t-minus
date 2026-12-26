@@ -237,6 +237,31 @@ test('a cancelled ride that was not belled drops out', async ({ page }) => {
   await expect(page.locator('.row.cancelled')).toHaveCount(0);
 });
 
+test('the train skips the drop-off: the headline says so and holds to the ETA', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:33');
+  await expect(head(page)).toHaveText(riding('Orange'));
+  const train = scenario.trips.find(t => t.id === 'OLin-0732');
+  Object.assign(train, { live: true, cancelled: ['70022'] });
+  await tickTo(page, '07:35');
+  await expect(head(page)).toHaveText('Not stopping at State');
+  await expect(head(page)).toHaveCSS('color', await cssColor(page, '--red'));
+  await expect(card(page)).toHaveClass(/\bred\b/);
+  await expect(card(page).locator('.ride-outlook')).toHaveCount(0);
+  // Restored mid-ride: the countdown is back.
+  train.cancelled = [];
+  await tickTo(page, '07:37');
+  await expect(head(page)).toHaveText(riding('Orange'));
+  train.cancelled = ['70022'];
+  await tickTo(page, '07:50');
+  await expect(head(page)).toHaveText('Not stopping at State');
+  await expect(card(page)).not.toContainText(/Walking|Arrived/);
+  await tickTo(page, '07:58');
+  await expect(card(page)).toHaveCount(0);
+});
+
 // The 7:08 bus running 8 min late at every stop: leaves Main St at 7:16, off at 7:30. Once it
 // has left, the fake API drops its predictions; only the schedule's 7:08 / 7:22 remain.
 test('after a reload, a late bus that has left keeps its live times on the missed row', async ({ page }) => {

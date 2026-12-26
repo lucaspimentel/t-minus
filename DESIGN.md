@@ -85,6 +85,11 @@ like a missed one, with its own word: "Then Orange Line toward Forest Hills at ~
 cancelled" · "Next: Orange 7:39am · arrive 8:06am" (the push). With no vehicle left, every surface
 says "No connection after 7:31am", once, in red.
 
+A ridden vehicle that skips the drop-off (2026-12-26) says "Not stopping at State" ("your stop"
+when the stop has no name), red, in place of the headline and countdown on every surface; the
+compact island says "Skipped"; no connection line and no arrival. The push: "Not stopping at
+State" · "Orange Line skips your stop".
+
 Vehicle names and headsigns (`lineLabel` + `toward` on full text lines, `vehicleArrow` on tight
 ones):
 
@@ -530,6 +535,12 @@ tap, for browsers that want a gesture). Nothing happens where the API is missing
   shown one isn't polled by the app, so only the server notices (opened after the record is gone,
   the app can still ask); a cancellation first seen just after an assumed boarding doesn't undo it
   ("Missed it" is offered for 2 min).
+- **The ridden vehicle skips the drop-off (2026-12-26):** an explicit `SKIPPED` / `CANCELLED`
+  record at the drop-off of the vehicle being ridden sets the leg's `skipped`; only a live
+  prediction there clears it. The headline says so, the card turns red, the connection line and
+  "Different connection?" go away ("On a different train?" and "Cancel trip" stay), no new route is
+  offered. The ride stays "riding" past the old arrival and ends at the old ETA, never "Walking" or
+  "Arrived"; getting off (seen from location) moves it on as usual.
 
 ### One trip at a time (2026-12-23)
 
@@ -1604,6 +1615,9 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     the app, having seen it first, DELETEs the reminder with `?reason=cancelled`, which marks it for
     the next check. With a leave card, the card gets the alert (and ends 2 min later) instead; only
     if that fails does the notification go out.
+  - **Skipped drop-off (2026-12-26):** one push ("Not stopping at State" · "Orange Line skips your
+    stop", tag `ride:<id>:<leg>`), no heads-up or get-off alert for it, and an urgent card update. A
+    restored stop brings the normal alerts back; skipped again pushes nothing.
   - Tapping a notification focuses or opens the app.
   - **Declarative Web Push (2026-10-15):** every push (reminders, stop alerts, test) is sent in
     the W3C declarative format (`declarativePush` in `server/app.mjs`):
@@ -1649,6 +1663,8 @@ service on Railway (`server/`), which also serves the app (see Hosting).
   - **A ride that can't be finished (2026-12-26):** the server ends the card at the old ETA with
     its last state (never "Arrived") and dismisses it at once; the widget follows only until that
     ETA.
+    A skipped drop-off's payload has `phase: 'skipped'` (the native card then colors its headline
+    by `late`; no app build needed), with no countdown, stops or arrival.
   - **Live Activity pushes (Phase 2, server side):** a
     followed ride may carry `activity: { token }` (the activity's own APNs push token, hex; by
     `POST /rides` or later by `PUT /rides/:id`, whose fields are now each optional: `ride`,
@@ -2627,6 +2643,8 @@ The iOS app shows its permissions at the end of setup's Settings card, below a d
   overflow and the fallback; 2026-11-17 the badges, Next / Last ride today, Updated, their
   overflow, and old answers without them).
 - A cancelled belled ride (2026-12-26): the widget shows leave times again; walking, the next ride.
+- A skipped drop-off (2026-12-26): the followed ride's entries show "Not stopping at …" in red, no
+  countdown, until the old ETA.
 
 ## Commuter rail (2026-11-01)
 
@@ -2838,6 +2856,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   Open Graph image.
 - A share of a belled ride that is cancelled ends: "This ride was cancelled" (2026-12-26), by the
   app (`DELETE …?reason=cancelled`) or by the server's own look.
+- A skipped drop-off (2026-12-26): the page's headline and link preview say "Not stopping at …"
+  (red, no phase line), and the link ends at the old ETA.
 
 ## Remaining unknowns
 

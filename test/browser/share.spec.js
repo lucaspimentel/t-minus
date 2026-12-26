@@ -806,3 +806,23 @@ test('the belled ride cancelled: the page says so', async ({ page, context }) =>
   await expect(head(rp)).toHaveText('This ride was cancelled');
   await expect(page.locator('.row.cancelled .big')).toHaveText('Cancelled · 7:36am');
 });
+
+test('the train skips the drop-off: the page says so', async ({ page, context }) => {
+  const scenario = commute();
+  const { mbta } = await openShareApp(page, context, { scenario });
+  await bar(page).getByRole('button', { name: 'At the stop' }).click();
+  await tick(page, 1000);
+  await tickTo(page, '07:08:30');
+  await card(page).getByRole('button', { name: 'Share', exact: true }).click();
+  await page.locator('#share-name-input').fill('Lucas');
+  await page.getByRole('button', { name: 'Share', exact: true }).last().click();
+  await expect(card(page).getByRole('button', { name: 'Sharing' })).toBeVisible();
+  const url = (await page.evaluate(() => window.sharedWith)).at(-1).url;
+  await tickTo(page, '07:33');
+  const rp = await recipient(context, mbta, url, page);
+  Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70022'] });
+  await tickTo(page, '07:36');
+  await tick(page, 21_000);
+  await expect(head(rp)).toHaveText('Not stopping at State');
+  await expect(rp.locator('.share-phase')).toHaveCount(0);
+});
