@@ -793,3 +793,16 @@ test('Replace ends the replaced trip\'s link; the Undo of "I got on" resumes it'
   const rp = await recipient(context, mbta, url, page);
   await expect(head(rp)).toHaveText(/^Arrives in /);
 });
+
+test('the belled ride cancelled: the page says so', async ({ page, context }) => {
+  const scenario = commute();
+  const { mbta } = await openShareApp(page, context, { scenario });
+  await belled(page);
+  const url = await share(page, 'Lucas');
+  const rp = await recipient(context, mbta, url, page);
+  Object.assign(scenario.trips.find(t => t.id === '132in-0736'), { live: true, cancelled: ['25996', '5991'] });
+  await tickTo(page, '07:03');
+  await tick(page, 21_000);
+  await expect(head(rp)).toHaveText('This ride was cancelled');
+  await expect(page.locator('.row.cancelled .big')).toHaveText('Cancelled · 7:36am');
+});

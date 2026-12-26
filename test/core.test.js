@@ -3874,3 +3874,62 @@ test('a ride\'s notes: validated, carried, and optional', () => {
   const aboard = plan(noted, maps({ off: { o1: [0, 1] } }), '07:40');
   assert.deepEqual([aboard.phase.kind, aboard.ride.cancelled, aboard.ride.missed], ['riding', undefined, undefined]);
 });
+
+// ---------- a cancelled belled ride (first vehicle) ----------
+
+import { firstCancelled, keptCancelled, cancelledRowShown, cancelTarget } from '../core.js';
+
+test('firstCancelled: the boarding stop any time, the drop-off only before the departure', () => {
+  const at = t => Date.parse(`2026-09-30T${t}:00-04:00`);
+  const leg = { stop: 'a', alight: 'b' };
+  const legs = [{ tripId: 'T', dep: at('07:10') }];
+  const map = (board, alight) => new Map([['T', new Map([['a', board], ['b', alight]])]]);
+  const ok = { dep: at('07:10'), source: 'live' };
+  const off = { cancelled: true };
+  assert.equal(firstCancelled(legs, leg, map(off, ok), at('07:00')), true);
+  assert.equal(firstCancelled(legs, leg, map(off, ok), at('07:20')), true);
+  assert.equal(firstCancelled(legs, leg, map(ok, off), at('07:09')), true);
+  assert.equal(firstCancelled(legs, leg, map(ok, off), at('07:10')), false);
+  assert.equal(firstCancelled(legs, leg, map(ok, ok), at('07:00')), false);
+  assert.equal(firstCancelled([{ tripId: 'other', dep: at('07:10') }], leg, map(off, off), at('07:00')), false);
+  assert.equal(firstCancelled(legs, leg, new Map(), at('07:00')), false);
+  assert.equal(firstCancelled(undefined, leg, map(off, off), at('07:00')), false);
+});
+
+test('keptCancelled drops old entries, changed trips and vehicles running again', () => {
+  const at = t => Date.parse(`2026-09-30T${t}:00-04:00`);
+  const transit = [{ stop: 'a', alight: 'b' }];
+  const entry = (trip, dep, extra = {}) => ({ key: trip, legs: [{ tripId: trip }], firstDep: at(dep), belled: true, ...extra });
+  const live = new Map([['T2', new Map([['a', { source: 'live', dep: at('07:20') }]])], ['T3', new Map([['a', { source: 'scheduled', dep: at('07:20') }]])]]);
+  const kept = keptCancelled([entry('T1', '07:00'), entry('T2', '07:00'), entry('T3', '07:00'), entry('T4', '06:00'), { ...entry('T5', '07:00'), legs: [{ tripId: 'T5' }, {}] }], [live], transit, at('07:10'));
+  assert.deepEqual(kept.map(e => e.key), ['T1', 'T3']);
+  assert.deepEqual(keptCancelled(null, [], transit, at('07:10')), []);
+  assert.equal(cancelledRowShown(entry('T1', '07:00'), at('07:04')), true);
+  assert.equal(cancelledRowShown(entry('T1', '07:00'), at('07:05')), false);
+  assert.equal(cancelledRowShown(entry('T1', '07:00', { belled: false }), at('07:01')), false);
+});
+
+test('cancelTarget: the bell goes off; a walk goes on, plain tracking ends', () => {
+  const target = { key: 'k', legs: [] };
+  const walking = { kind: 'leaving', at: 1, atStop: 5, pinned: true, bell: true, target };
+  assert.deepEqual(cancelTarget(walking, 9), { kind: 'leaving', at: 9, atStop: 5 });
+  assert.deepEqual(cancelTarget({ ...walking, kind: 'stop', asking: { dep: 3 } }, 9), { kind: 'stop', at: 9, atStop: 5 });
+  assert.equal(cancelTarget({ kind: 'track', at: 1, pinned: true, bell: true, target }, 9), null);
+});
+
+test('reminderText cancelled: the next ride, by its leave-by or its departure', () => {
+  const at = t => Date.parse(`2026-09-30T${t}:00-04:00`);
+  const row = { leaveBy: at('07:19'), firstDep: at('07:36'), eta: at('08:00'), legs: [{ route: '132', label: 'Bus 132', headsign: 'Malden', dep: at('07:36') }] };
+  assert.deepEqual(reminderText('cancelled', 'Home', row, at('07:00')), { title: 'Ride cancelled · Home', body: 'Next: Bus 132 toward Malden · leave by 7:19am' });
+  assert.equal(reminderText('cancelled', 'Home', row, at('07:20')).body, 'Next: Bus 132 toward Malden at 7:36am');
+  assert.equal(reminderText('cancelled', 'Home', { ...row, leaveBy: null }, at('07:00')).body, 'Next: Bus 132 toward Malden at 7:36am');
+  assert.equal(reminderText('cancelled', 'Home', null, at('07:00')).body, 'Open the app for the next one.');
+});
+
+test('cancelled: the card line, the DELETE and the share words', () => {
+  assert.equal(leaveCancelledState(null, 'Next: x').next, 'Next: x');
+  assert.equal(leaveCancelledState(null).note, 'Open the app for the next one.');
+  assert.equal(pushDeletePath({ kind: 'reminders', id: 'a', cancelled: true }), '/reminders/a?reason=cancelled');
+  assert.equal(shareEndText({ reason: 'cancelled' }, 0), 'This ride was cancelled');
+  assert.equal(nextPush({ kind: 'reminder', cancelled: true }, 0), null);
+});

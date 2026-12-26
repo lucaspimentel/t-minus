@@ -207,6 +207,36 @@ test('no connection left: the card holds, then the ride ends', async ({ page }) 
   await expect(card(page)).toHaveCount(0);
 });
 
+// The bus cancelled at both its stops.
+const cancelBus = scenario => Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+
+test('walking to a belled ride that is cancelled goes on to the next one', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '06:55', scenario });
+  await page.locator('.row-toggle').first().click();
+  await page.getByRole('button', { name: 'Track', exact: true }).click();
+  await bar(page).getByRole('button', { name: 'Leaving now' }).click();
+  await tick(page, 1000);
+  cancelBus(scenario);
+  await tickTo(page, '06:58');
+  await expect(page.locator('.row.cancelled .big')).toHaveText('Cancelled · 7:08am');
+  await expect(page.locator('.row.catch .big')).toContainText('7:36am');
+  await expect(page.locator('.row.tracked, .bell')).toHaveCount(0);
+  await tickTo(page, '07:09');
+  await expect(card(page)).toHaveCount(0);
+  await expect(bar(page)).not.toContainText('Did you get on');
+});
+
+test('a cancelled ride that was not belled drops out', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '06:55', scenario });
+  await expect(page.locator('.row').first()).toContainText('7:02am'); // the 7:08's leave-by
+  cancelBus(scenario);
+  await tickTo(page, '06:58');
+  await expect(page.locator('.row').first()).toContainText('7:30am'); // the 7:36's
+  await expect(page.locator('.row.cancelled')).toHaveCount(0);
+});
+
 // The 7:08 bus running 8 min late at every stop: leaves Main St at 7:16, off at 7:30. Once it
 // has left, the fake API drops its predictions; only the schedule's 7:08 / 7:22 remain.
 test('after a reload, a late bus that has left keeps its live times on the missed row', async ({ page }) => {

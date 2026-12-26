@@ -48,7 +48,7 @@
      background). A button pressed inside a row doesn't also darken the row. */
   button { transition: transform 80ms; }
   button:not(:disabled):active { box-shadow: inset 0 0 0 100vmax var(--press); transform: scale(.97); }
-  .row:not(.ride):active:not(:has(button:active)) { box-shadow: inset 3px 0 0 var(--bar), inset 0 0 0 100vmax var(--press); }
+  .row:not(.ride):not(.cancelled):active:not(:has(button:active)) { box-shadow: inset 3px 0 0 var(--bar), inset 0 0 0 100vmax var(--press); }
   /* Pinned header row (2026-11-15): sticks at the top, its padding reaching under the status bar
      (the iOS app's inset), so nothing scrolls behind the clock. Its 8 + 4 px below make the old 12;
      the en-route bar's -4px top margin reaches only into the 4 px margin, not under the header's
@@ -188,6 +188,8 @@
   .catch.green .big, .catch.enroute .big { color: var(--green); }
   .amber .big, .hurry .big { color: var(--amber); }
   .row.missed, .row.prev { --bar: var(--muted); }
+  .row.cancelled { --bar: var(--muted); cursor: default; }
+  .cancelled .big { color: var(--muted); font-size: 20px; }
   .row.prev + .row:not(.prev) { margin-top: 22px; } /* previous rides apart from the rest */
   .prev .big { color: var(--muted); font-size: 20px; }
   /* Text buttons (2026-11-26): "Show map", "Show previous rides", "Show more rides". */

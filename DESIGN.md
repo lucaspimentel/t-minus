@@ -366,6 +366,11 @@ gets another's; a reload keeps a late bus's missed row on its live time. An ADDE
 (no schedule) that has left is added back from that memory, live, so its scheduled twin stays
 out.
 
+A cancelled belled ride (2026-12-26) stays in the list as a muted row, "Cancelled · 7:12am" with
+its leg strip (no badge, bell or "I got on"; not a button), until 5 min after its departure
+(`cancelledRowShown`). It sits outside the rows that are targeted, counted or keep the screen on.
+A cancelled ride that wasn't belled drops out as before.
+
 ### En route ("Leaving now" / "At the stop")
 
 For leaving earlier or later than leave-by. A bar under the header always offers
@@ -511,6 +516,20 @@ or a transfer departure, which rarely helped, since the screen had usually auto-
 and a locked screen pauses the page.) The app must be on screen when the ride starts. The OS
 releases the lock while the page is hidden; it is re-requested on the next render (and on a
 tap, for browsers that want a gesture). Nothing happens where the API is missing or refused.
+- **The belled or targeted ride cancelled (2026-12-26):** when its first vehicle is explicitly
+  CANCELLED or SKIPPED at the boarding stop, or before the departure at the drop-off
+  (`firstCancelled`; a ride that merely disappears keeps the 3-poll wait), the bell goes off at the
+  first poll showing it and stays off if the ride returns. "Leaving now" / "At the stop" goes on to
+  the next catchable ride, with a fresh 30 minutes (`cancelTarget`); plain tracking and an open
+  "Did you get on?" end. The app never assumes boarding of it or asks about it: after a reload it
+  waits for the first answer before boarding anything, and it keeps the ride
+  (`t-minus:cancelled`, `keptCancelled`, 30 min past the departure) so the schedule's copy of the
+  trip isn't offered again once the MBTA drops the record.
+  Known limits: if the app is closed through the whole cancellation and the MBTA has dropped the
+  record by the time it opens, it can still ask "Did you get on?"; a belled trip that isn't the
+  shown one isn't polled by the app, so only the server notices (opened after the record is gone,
+  the app can still ask); a cancellation first seen just after an assumed boarding doesn't undo it
+  ("Missed it" is offered for 2 min).
 
 ### One trip at a time (2026-12-23)
 
@@ -1578,6 +1597,13 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     the server or the app re-planned first; a moved replacement updates it. A re-posted ride
     carries its note, so an old cancellation isn't pushed again. No replacement: the "No
     connection after" push.
+  - **Belled ride cancelled (2026-12-26):** "Ride cancelled · <trip>" with "Next: Bus 132 toward
+    Malden · leave by 7:19am" (past that leave-by, or walking: "Next: Bus 132 toward Malden at
+    7:40am"), or "Open the app for the next one." with no next ride. Sent at any time until the
+    departure; at or after it nothing is sent and nothing is asked. The server is the only sender:
+    the app, having seen it first, DELETEs the reminder with `?reason=cancelled`, which marks it for
+    the next check. With a leave card, the card gets the alert (and ends 2 min later) instead; only
+    if that fails does the notification go out.
   - Tapping a notification focuses or opens the app.
   - **Declarative Web Push (2026-10-15):** every push (reminders, stop alerts, test) is sent in
     the W3C declarative format (`declarativePush` in `server/app.mjs`):
@@ -2297,6 +2323,8 @@ widgets; APNs instead of Web Push). Plan for the later phases (leave-time Live A
   "Leave at" ones included, and the island; the compact islands are picked by name).
 - **Build:** TestFlight build 15. Only the phone tests push-to-start and the background token
   send.
+- **Cancelled (2026-12-26):** "Ride cancelled" on the card with the next ride's line, ended 2 min
+  later. A walk card the app started itself shows it and is ended by the app.
 
 ### Swiped-away cards (2026-11-03)
 
@@ -2404,6 +2432,9 @@ getting off (`core.js` "Boarding from location", `BoardingLocation.swift`). The 
   on-device log: setup's "Boarding log" (7 days, newest first, Copy).
 - **CI:** an `ios` run with `upload` off also compiles the app target (the only Swift compile
   check; no `swiftc` in the cloud sandbox).
+- **Cancelled (2026-12-26):** with the app closed, the native step doesn't board a cancelled
+  target: it drops it, goes on to the next ride and hands the page the cancelled one with the
+  change. It keeps the trip id, so the schedule's copy isn't taken up again.
 
 ### Permissions in setup (2026-11-10, build 58)
 
@@ -2595,6 +2626,7 @@ The iOS app shows its permissions at the end of setup's Settings card, below a d
   every followed state, small and medium) and `widget-large-<theme>.png` (every large state, the
   overflow and the fallback; 2026-11-17 the badges, Next / Last ride today, Updated, their
   overflow, and old answers without them).
+- A cancelled belled ride (2026-12-26): the widget shows leave times again; walking, the next ride.
 
 ## Commuter rail (2026-11-01)
 
@@ -2704,6 +2736,8 @@ A trip can be belled automatically on chosen weekdays: "arrive by 10:00am on Tue
 - **Widget:** it follows the bell once the app has opened (its request comes from the app); the
   leave card shows it from the start.
 - Deferred: skipping a day in advance (`TODO.md`).
+- A cancelled auto-belled ride goes like any belled one (2026-12-26): the server's check reads the
+  reminder's legs, the app adopts the bell and drops it, and `/bells` no longer lists it.
 
 ## Share my ride (2026-11-18)
 
@@ -2802,6 +2836,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
 - **Known gaps:** native boarding with the page closed doesn't reach the share until the page opens (the
   page assumes boarding at the departure meanwhile); share tokens appear in request paths (traces); no
   Open Graph image.
+- A share of a belled ride that is cancelled ends: "This ride was cancelled" (2026-12-26), by the
+  app (`DELETE …?reason=cancelled`) or by the server's own look.
 
 ## Remaining unknowns
 

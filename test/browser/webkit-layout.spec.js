@@ -232,6 +232,18 @@ test('ride card: a cancelled connection, and held with no connection', async ({ 
   await check(page, 'ride card: no connection, held');
 });
 
+test('main list: a cancelled belled ride', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '06:55', scenario });
+  await page.locator('.row-toggle').first().click();
+  await page.getByRole('button', { name: 'Track', exact: true }).click();
+  await tick(page, 1000);
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+  await tickTo(page, '06:58');
+  await expect(page.locator('.row.cancelled')).toHaveCount(1);
+  await check(page, 'main list: cancelled row');
+});
+
 test('long ride: stops left, "… 12 more" expanded', async ({ page }) => {
   test.slow();
   const middle = ['15999', '16000', '16001', '5975', '5976', '5978', '5980', '5982', '5983', '5985', '5986', '5987', '5988', '5990'];

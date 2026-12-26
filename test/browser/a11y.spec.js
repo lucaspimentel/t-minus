@@ -114,6 +114,21 @@ for (const scheme of ['light', 'dark']) {
 }
 
 for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on the list with a cancelled ride (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const scenario = commute();
+    await openApp(page, { time: '06:55', scenario });
+    await page.locator('.row-toggle').first().click();
+    await page.getByRole('button', { name: 'Track', exact: true }).click();
+    await tick(page, 1000);
+    Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+    await tickTo(page, '06:58');
+    await expect(page.locator('.row.cancelled')).toHaveCount(1);
+    expect(await violations(page)).toEqual([]);
+  });
+}
+
+for (const scheme of ['light', 'dark']) {
   test(`axe finds nothing with the bell on and on the boarding question (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await openApp(page, { time: '06:55' });
