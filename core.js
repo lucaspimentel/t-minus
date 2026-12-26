@@ -1485,13 +1485,22 @@ export function inWindow(minute, window) {
 }
 
 // Next time (ms) any trip's window starts strictly after `ms`; Infinity if no trip has a window.
+// Window starts are Boston wall-clock times: in the repeated fall hour the first one after `ms`
+// counts, and a time skipped in spring counts as 03:00 (as inWindow sees it).
 function nextWindowStart(ms, trips) {
-  const m = minuteOfDay(ms);
+  const { date } = localParts(ms);
   let best = Infinity;
   for (const t of trips) {
     if (!t.window) continue;
-    const delta = ((parseHHMM(t.window.from) - m + DAY_MIN) % DAY_MIN) || DAY_MIN;
-    best = Math.min(best, toMinute(ms) + delta * MIN);
+    const from = parseHHMM(t.window.from) % DAY_MIN;
+    for (const day of [date, addDays(date, 1)]) {
+      let start = bostonMs(day, from);
+      if (minuteOfDay(start) !== from) start = bostonMs(day, SERVICE_DAY_START);
+      // bostonMs gives the second occurrence of a repeated time; the first is an hour earlier.
+      const first = start - 60 * MIN;
+      const starts = localParts(first).date === day && minuteOfDay(first) === from ? [first, start] : [start];
+      for (const at of starts) if (at > ms) best = Math.min(best, at);
+    }
   }
   return best;
 }

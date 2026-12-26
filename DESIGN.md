@@ -268,6 +268,9 @@ it has en-route state.
 
 1. A manual switch (`{ id, setAt }` in `localStorage`, the trip's id) holds until the next time any
    trip's window starts after it was set (forever if no trip has a window).
+   Window starts are Boston wall-clock times (`nextWindowStart`), so DST changes don't move them:
+   in the repeated fall hour the first occurrence after the pick counts, and a start in the skipped
+   spring hour counts as 3:00 (as the window itself is read), not 3:30.
 2. Otherwise a location match (`pickByLocation`): among trips with `near: true` and stored
    first-stop coordinates, the nearest first stop within 1 km of the phone that is at least 2×
    closer than any such trip with a different first stop (shared first stop: list order).

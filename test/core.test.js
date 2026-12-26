@@ -389,6 +389,28 @@ test('pickTrip: windows, overlap order, override expiry, last used', () => {
   assert.equal(pickTrip(at('09:00'), cfg, override, null), 1);
 });
 
+test('pickTrip: a pick across the DST changes', () => {
+  // Trip 0 holds by hand until the other trip's window (from `from`) starts.
+  const cfg = from => ({ trips: [{ id: 't0', name: 't0', legs: [] }, { id: 't1', name: 't1', legs: [], window: { from, to: '18:00' } }] });
+  const t = iso => Date.parse(iso);
+  const endsAt = (from, setAt, end) => {
+    const c = cfg(from);
+    const override = { id: 't0', setAt: t(setAt) };
+    assert.equal(pickTrip(t(end) - 1, c, override, 't1'), 0, `held until ${end}`);
+    assert.equal(pickTrip(t(end), c, override, 't1'), 1, `ended at ${end}`); // the window, or else the last used
+  };
+  // Spring forward, 2026-03-08: 2:00 EST is 3:00 EDT.
+  endsAt('03:30', '2026-03-08T01:30:00-05:00', '2026-03-08T03:30:00-04:00');
+  endsAt('02:30', '2026-03-08T01:30:00-05:00', '2026-03-08T03:00:00-04:00');
+  // Fall back, 2026-11-01: 1:00-1:59 happens twice.
+  endsAt('01:30', '2026-11-01T00:30:00-04:00', '2026-11-01T01:30:00-04:00');
+  endsAt('01:30', '2026-11-01T01:40:00-04:00', '2026-11-01T01:30:00-05:00');
+  endsAt('03:30', '2026-11-01T00:30:00-04:00', '2026-11-01T03:30:00-05:00');
+  // An ordinary day; a pick exactly at the start holds until the next day's.
+  endsAt('09:00', '2026-10-02T07:00:00-04:00', '2026-10-02T09:00:00-04:00');
+  endsAt('09:00', '2026-10-02T09:00:00-04:00', '2026-10-03T09:00:00-04:00');
+});
+
 // ---------- trips ----------
 
 test('mergeTrips: prediction beats schedule; parent ids mapped; skipped stops dropped', () => {
