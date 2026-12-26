@@ -162,6 +162,9 @@ Each leg time shown carries a source badge:
   remaining rows from them. Next-day data is cached separately from today's because GTFS
   trip IDs repeat across days. Times on a different calendar date than now show the weekday
   ("Thu 6:03am").
+- **Service-day change** (03:00): the prefetched next day becomes today's at once
+  (`rollServiceDay`: the rows drop their next-day mark, so they can be belled), and the app
+  refetches whenever the stored schedules are of another service date.
 
 ## Leave-by computation
 
@@ -1420,7 +1423,9 @@ keyless limit applies only to direct calls when the proxy is unreachable. The bu
 still holds, to stay well inside it either way:
 
 - Per poll: one `/predictions` request per transit leg of the shown trip.
-- Schedules: one request per transit leg on load, on trip change, and every 15 min.
+- Schedules: one request per transit leg on load, on trip change, and every 15 min; also when the
+  stored ones are of an earlier service date (past 03:00; a prefetched next day takes over first,
+  and is refetched on its usual 15 min).
 - Alerts: one request every 5 min.
 - While riding a tracked trip: one `/predictions?filter[trip]=…` request per poll (60 s); while
   the ridden leg's stops show the vehicle at the boarding stop, one more every 15 s, up to 3 min

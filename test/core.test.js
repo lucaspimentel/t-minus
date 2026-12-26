@@ -5,7 +5,7 @@ import {
   validateConfig, TRIP_ID_RE, newTripId, withTripIds, withoutTripIds, tripIndex, reminderKeyOf, reminderRef, tripReminders, staleServerEntries, legsKey, sameLegsAs, setupSavePlan, tripShape, scheduleWindow, mergeTrips, legVehicles, averageHeadway, pickTimingLeg,
   tripRows, rememberLive, withRemembered, liveKey, storeLive, loadLive, nextPush, rowState, targetRow, timelineSteps, stopNames, startEnRoute, tripStarted, pinTarget, isSubwayRoute, predictionsFirst, tripVehicles, subwayHeadway, legTime, sourceText, unpinTarget, advanceEnRoute, answerBoarding, askAnswerMatches, migrateEnRoute, askActivityState, boardingQuestion, enRouteActive, enRouteStatus, trackLegs, ridePhase, canUndoBoarding, legBoardedAt, replanFrom, rideHeadline, rideStops, getOffText, shownStops, transferOutlook, outlookText, otherVehicles, connectionChoices, vehicleNoun, previousRides, switchLeg, rideAlertStep, rideAlertText, liveActivityState, islandLabel, checkRide, pickTrip, inWindow, countdownState, pollIntervalMs, dataAgeText, retryDelayMs, rateLimitDelayMs, pullOffset, PULL_MAX, pageVersion, isNewerPage, scrubApiKey, rumInitOptions, isStagingHost, stagingPlugins, STAGING_BLOCKED,
   filterAlerts, expandStops, childToParentMap, commuteEntities, formatCountdown, countdownLabel, statusProblem, vehicleNote, rowAriaLabel, formatDistance, routeDistances, byDistance, trimStopsDoc, isStale,
-  nextServiceWindow, fillRows, formatTime, departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, stopQueries, checkStops, stopsKey, tripLabel,
+  nextServiceWindow, rollServiceDay, fillRows, formatTime, departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, stopQueries, checkStops, stopsKey, tripLabel,
   tripToForm, formToTrip, locateLegs, distanceMeters, pickByLocation, routeLabel, routeEnds, searchRoutes, searchStops, stopsAfter, boardGroups, dropOffGroups, alightGroups, stopPairs, normalStopName, commonLabel, railConnections, servesInOrder, legRoutes, vehicleLabel, onVehicle,
   railNetwork, networkStation, railStopsFrom, searchStations, reachableFrom, legBetween, trimRoutes, planRoutes, planToForm, transitNetwork, planTrips, pointEnds, timedOptions, optionSteps, transferText, shownMinutes, rideMinutes, widgetNextRide, optionKey, nextWeekday, optionToForm, defaultTransferMinutes,
   boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, RIDE_BOARDING_REFETCH_FOR_MS,
@@ -364,6 +364,19 @@ test('setupSavePlan: kept, changed, continued as the one-off, dropped', () => {
     { keep: ['home'], changed: [], toOneOff: null, drop: [], oneOff: 'absorb' });
   assert.deepEqual(setupSavePlan({ oldTrips: [office], newTrips: [legsEdited(home), office], oneOff: home, enRoute: { home: riding } }),
     { keep: [], changed: [], toOneOff: null, drop: ['home'], oneOff: 'drop' });
+});
+
+test('rollServiceDay: at 03:00 the prefetched next day becomes today', () => {
+  const t = iso => Date.parse(iso);
+  const schedules = { date: '2026-10-02', docs: ['today'] };
+  const nextDay = { date: '2026-10-03', docs: ['tomorrow'] };
+  const at3 = t('2026-10-03T03:00:00-04:00');
+  assert.equal(rollServiceDay({ schedules, nextDay }, t('2026-10-03T02:59:00-04:00')), null);
+  assert.deepEqual(rollServiceDay({ schedules, nextDay }, at3), { schedules: nextDay, nextDay: null });
+  assert.equal(rollServiceDay({ schedules: nextDay, nextDay: null }, at3), null);
+  assert.equal(rollServiceDay({ schedules, nextDay: { date: '2026-10-02' } }, at3), null);
+  assert.equal(rollServiceDay({ schedules, nextDay: null }, at3), null);
+  assert.equal(rollServiceDay({ schedules: null, nextDay }, at3), null);
 });
 
 test('pickTrip: windows, overlap order, override expiry, last used', () => {

@@ -1466,6 +1466,14 @@ export function nextServiceWindow(nowMs) {
   return { date: addDays(serviceDate(nowMs).date, 1), minTime: '03:00', maxTime: '12:00' };
 }
 
+// At the 03:00 service-day change the prefetched next day becomes today: the new cache fields,
+// else null.
+export function rollServiceDay({ schedules, nextDay }, nowMs) {
+  const { date } = serviceDate(nowMs);
+  if (!schedules || schedules.date === date || nextDay?.date !== date) return null;
+  return { schedules: nextDay, nextDay: null };
+}
+
 // ---------- trip selection ----------
 
 const DAY_MIN = 24 * 60;

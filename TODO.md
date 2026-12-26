@@ -15,7 +15,7 @@ The widget’s large size is done: “More rides” or the trip timeline before 
 
 ## Code audit (2026-12-03)
 
-The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound request limits), group A (server state: 4, 16, 17, 20), group B (Windows paths: 10) and group C (shares and reset: 5, 6, 15) are fixed; the rest are grouped there (D-E). Group D (ride and time logic) is under way: 18 and 14 are fixed; left are 13 and 7, then group E.
+The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound request limits), group A (server state: 4, 16, 17, 20), group B (Windows paths: 10) and group C (shares and reset: 5, 6, 15) are fixed; the rest are grouped there (D-E). Group D (ride and time logic) is under way: 18, 14 and 13 are fixed; left is 7, then group E.
 
 ## Rides (2026-11-10, one by one)
 
