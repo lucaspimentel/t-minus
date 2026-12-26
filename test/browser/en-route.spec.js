@@ -154,6 +154,59 @@ test('a bus running late: under the transfer time is tight; leaving before the a
   await expect(card(page).locator('.ride-outlook')).toHaveCSS('color', red);
 });
 
+// A connection the MBTA marks CANCELLED / SKIPPED (both Orange stops).
+const cancelTrain = t => Object.assign(t, { live: true, cancelled: ['70036', '70022'] });
+
+test('a cancelled connection is re-planned, picked or not', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  const outlook = card(page).locator('.ride-outlook');
+  await expect(outlook).toHaveText('Then Orange Line toward Forest Hills at ~7:32am · 5 min to spare');
+  cancelTrain(scenario.trips.find(t => t.id === 'OLin-0732'));
+  await tickTo(page, '07:11');
+  await expect(outlook).toHaveText('Then Orange Line toward Forest Hills at ~7:38am (cancelled 7:32am)');
+  await expect(outlook).toHaveCSS('color', await cssColor(page, '--red'));
+  // The rider picks a train: cancelled too, it gives way all the same.
+  await card(page).getByRole('button', { name: 'Different connection?' }).click();
+  await card(page).getByRole('button', { name: /^Orange ~7:44am$/ }).click();
+  await tick(page, 500);
+  cancelTrain(scenario.trips.find(t => t.id === 'OLin-0744'));
+  await tickTo(page, '07:13');
+  await expect(outlook).toHaveText('Then Orange Line toward Forest Hills at ~7:38am (cancelled 7:44am)');
+  await tickTo(page, '07:23');
+  await transferHead(page, '~7:38am');
+  await expect(outlook).toHaveText('Toward Forest Hills (cancelled 7:44am)');
+  await expect(card(page)).toHaveClass(/\bred\b/);
+  await expect(card(page)).toHaveCSS('box-shadow', stateBar(await cssColor(page, '--red')));
+  // Aboard: the note is gone.
+  await tickTo(page, '07:39');
+  await expect(head(page)).toHaveText(riding('Orange'));
+  await expect(card(page)).not.toContainText('cancelled');
+});
+
+test('no connection left: the card holds, then the ride ends', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  for (const t of scenario.trips) if (t.route === 'Orange' && t.direction === 0 && t.id >= 'OLin-0732') cancelTrain(t);
+  await tickTo(page, '07:11');
+  await expect(card(page).locator('.ride-outlook')).toHaveText('No connection after 7:27am');
+  // Past the train's time: held in the transfer, the headline once, red.
+  await tickTo(page, '07:34');
+  await expect(head(page)).toHaveText('No connection after 7:27am');
+  await expect(card(page).getByText('No connection after 7:27am')).toHaveCount(1);
+  await expect(head(page)).toHaveCSS('color', await cssColor(page, '--red'));
+  await expect(card(page)).toHaveClass(/\bred\b/);
+  await tickTo(page, '07:50');
+  await expect(head(page)).toHaveText('No connection after 7:27am');
+  await expect(card(page)).not.toContainText(/Walking|Arrived/);
+  await tickTo(page, '07:58');
+  await expect(card(page)).toHaveCount(0);
+});
+
 // The 7:08 bus running 8 min late at every stop: leaves Main St at 7:16, off at 7:30. Once it
 // has left, the fake API drops its predictions; only the schedule's 7:08 / 7:22 remain.
 test('after a reload, a late bus that has left keeps its live times on the missed row', async ({ page }) => {

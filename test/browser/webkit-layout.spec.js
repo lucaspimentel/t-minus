@@ -216,6 +216,22 @@ test('ride card phases: riding, transfer, riding, walking, arrived', async ({ pa
   await check(page, 'ride card: arrived');
 });
 
+test('ride card: a cancelled connection, and held with no connection', async ({ page }) => {
+  test.slow();
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70036', '70022'] });
+  await tickTo(page, '07:11');
+  await expect(card(page).locator('.ride-outlook')).toContainText('(cancelled 7:32am)');
+  await check(page, 'ride card: cancelled connection');
+  for (const t of scenario.trips) if (t.route === 'Orange') Object.assign(t, { live: true, cancelled: ['70036', '70022'] });
+  await tickTo(page, '07:34');
+  await expect(page.locator('.ride-head')).toContainText('No connection after');
+  await check(page, 'ride card: no connection, held');
+});
+
 test('long ride: stops left, "… 12 more" expanded', async ({ page }) => {
   test.slow();
   const middle = ['15999', '16000', '16001', '5975', '5976', '5978', '5980', '5982', '5983', '5985', '5986', '5987', '5988', '5990'];

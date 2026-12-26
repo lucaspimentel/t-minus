@@ -467,3 +467,19 @@ test('an auto-bell armed from its bell with the page closed (native code): not o
   f.step({ type: 'bell', bell: { ...bell, tripRef: 'gone' }, defaults, card: { id: 'card11', kind: 'leave' } }, at('06:50'));
   assert.equal(f.session?.reminderId ?? null, null);
 });
+
+test('app closed, a cancelled connection: the ride holds in the transfer past its departure', () => {
+  const ride = { legs: target().legs, boardedAt: at('07:08') };
+  const e = armed({ kind: 'stop', at: at('07:00'), atStop: at('07:04'), ride, alert: { id: 'ride1', sync: 'x' } });
+  const [, orange] = docs('prediction');
+  const cancelled = { ...orange, data: orange.data.map(r => (r.relationships.trip.data.id === 'O732'
+    ? { ...r, attributes: { arrival_time: null, departure_time: null, schedule_relationship: 'CANCELLED' } } : r)) };
+  e.step({ type: 'doc', key: 'p1', doc: cancelled }, at('07:23'));
+  assert.equal(e.session.enRoute.ride.legs[1].cancelled, true);
+  // The MBTA drops the record: the schedule's copy of the trip isn't taken up again.
+  const without = { ...orange, data: orange.data.filter(r => !['O732', 'O738', 'O744'].includes(r.relationships.trip.data.id)) };
+  e.step({ type: 'doc', key: 'p1', doc: without }, at('07:33'));
+  e.step({ type: 'tick' }, at('07:40'));
+  assert.equal(e.session.enRoute.ride.legs[1].cancelled, true);
+  assert.equal(ridePhase(e.session.enRoute.ride, 10, at('07:40')).kind, 'transfer');
+});

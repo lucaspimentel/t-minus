@@ -58,6 +58,14 @@ test('cancelled stops are SKIPPED', () => {
   assert.ok(doc.data.every(d => d.attributes.schedule_relationship === 'SKIPPED' && d.attributes.departure_time === null));
 });
 
+test('a skipped stop has no times in a trip\'s own stop list', () => {
+  const s = scenario();
+  Object.assign(s.trips[1], { live: true, cancelled: ['P-1'] });
+  const doc = createFakeMbta(s, STATIC).answer(url('/predictions', { 'filter[trip]': 'b-0730' }), at('07:20'));
+  assert.deepEqual(doc.data.map(d => [d.relationships.stop.data.id, d.attributes.schedule_relationship ?? null, d.attributes.departure_time != null]),
+    [['A', null, true], ['B', null, true], ['P-1', 'SKIPPED', false]]);
+});
+
 test('a trip on a date answers only on that date', () => {
   const s = scenario();
   s.trips[0].date = '2026-10-06';

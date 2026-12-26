@@ -101,6 +101,13 @@ async function setup({ staticRoot = null } = {}) {
         included: [...crStops, { type: 'trip', id: 'T1', attributes: { headsign: 'Haverhill', name: '2317' } }],
       }) };
     }
+    // Explicit records: world.skipped = [[trip id, stop id, 'CANCELLED' | 'SKIPPED'], ...].
+    if (u.pathname === '/predictions' && world.skipped) {
+      data = data.map(r => {
+        const hit = world.skipped.find(([trip, stop]) => trip === r.relationships.trip.data.id && stop === r.relationships.stop.data.id);
+        return hit ? { ...r, attributes: { arrival_time: null, departure_time: null, schedule_relationship: hit[2] } } : r;
+      });
+    }
     // The bus's schedules carry its headsign (an included trip); Orange's predictions don't.
     const included = route === '132' && u.pathname === '/schedules' ? [{ type: 'trip', id: 'b1', attributes: { headsign: 'Malden' } }] : [];
     return { ok: true, status: 200, headers: { get: k => (k === 'last-modified' ? world.lastModified ?? null : null) }, json: async () => ({ data, included }) };
@@ -2655,3 +2662,117 @@ test('shares: /r/<id> serves the page with this ride\'s preview, escaped, noinde
   } finally { await s.close(); }
 });
 const secretOf = made => made.secret;
+
+// ---------- cancelled connections ----------
+
+const O1_OFF = [['o1', 'place-ogmnl', 'CANCELLED'], ['o1', 'place-state', 'CANCELLED']];
+const plan = s => s.sent.filter(p => ['cancelled', 'missed', 'none'].includes(p.kind));
+
+test('a followed ride, a cancelled connection: one push, the ride re-planned and its card keeps saying so', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id } = await (await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }))).json();
+    await s.app.tick();
+    s.world.clock = at('07:13');
+    s.world.skipped = O1_OFF;
+    await s.app.tick();
+    assert.deepEqual(plan(s), [{ kind: 'cancelled', title: '7:33am Orange Line cancelled', body: 'Next: Orange 7:39am · arrive 8:06am', tag: `ride:${id}:plan`, renotify: true }]);
+    const rec = s.store.get(id);
+    assert.deepEqual([rec.ride.legs[1].tripId, rec.ride.cancelled[1].trips], ['o2', ['o1']]);
+    assert.equal(s.activity.at(-1).state.thenState, 'missed');
+    // Later polls: no second push, the card unchanged; the record dropped by the MBTA.
+    for (const time of ['07:14', '07:15']) { s.world.clock = at(time); await s.app.tick(); }
+    assert.equal(plan(s).length, 1);
+    assert.match(s.store.get(id).activity.last.next, /\(cancelled 7:33am\)$/);
+  } finally { await s.close(); }
+});
+
+test('a followed ride, the app re-plans first: still one push; a re-post pushes nothing', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id } = await (await s.call('POST', '/api/rides', followed())).json();
+    await s.app.tick();
+    s.world.skipped = O1_OFF;
+    const legs = [followed().ride.legs[0], { tripId: 'o2', label: 'Orange', dep: at('07:39'), arr: at('07:56') }];
+    const noted = { boardedAt: at('07:10'), legs, cancelled: { 1: { dep: at('07:33'), label: 'Orange', trips: ['o1'] } } };
+    assert.equal((await s.call('PUT', `/api/rides/${id}`, { ride: noted })).status, 204);
+    s.world.clock = at('07:13');
+    await s.app.tick();
+    assert.equal(plan(s).length, 1);
+    // An older page's PUT without the notes keeps them for the same trips.
+    assert.equal((await s.call('PUT', `/api/rides/${id}`, { ride: { boardedAt: at('07:10'), legs } })).status, 204);
+    assert.deepEqual(s.store.get(id).ride.cancelled, noted.cancelled);
+    // A new record posted with the note: nothing to announce.
+    await s.call('DELETE', `/api/rides/${id}`);
+    await s.call('POST', '/api/rides', followed({ ride: noted }));
+    s.world.clock = at('07:14');
+    await s.app.tick();
+    assert.equal(plan(s).length, 1);
+  } finally { await s.close(); }
+});
+
+for (const [what, set] of [['cancelled', w => { w.skipped = O1_OFF; }], ['missed', w => { w.orange = '07:20'; w.orangeArr = '07:37'; }]]) {
+  test(`a followed ride, a ${what} connection with no backup: one "No connection" push, held, ended at the ETA without "Arrived"`, async () => {
+    const s = await setup();
+    try {
+      s.world.clock = at('07:12');
+      const { id } = await (await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }))).json();
+      await s.app.tick();
+      s.world.clock = at('07:13');
+      set(s.world);
+      await s.app.tick();
+      assert.deepEqual(plan(s).map(p => p.kind), ['none']);
+      const rec = s.store.get(id);
+      const eta = rec.ride.legs[1].arr + 10 * 60_000;
+      for (const time of [at('07:28'), at('07:40'), eta - 30_000]) { s.world.clock = time; await s.app.tick(); }
+      assert.ok(s.store.get(id), 'held until the old ETA');
+      assert.equal(s.store.get(id).activity.last.head.startsWith('No connection after'), true);
+      // Shown to the widget and a share while held.
+      s.world.clock = eta;
+      await s.app.tick();
+      assert.equal(s.store.get(id), null);
+      assert.equal(plan(s).length, 1);
+      const end = s.activity.at(-1);
+      assert.equal(end.event, 'end');
+      assert.match(end.state.head, /^No connection after/);
+      assert.equal(end.dismissAt, eta / 1000);
+      assert.ok(s.activity.every(a => !/Arrived|Walking/.test(a.state.title)));
+    } finally { await s.close(); }
+  });
+}
+
+test('the widget and a share of a ride with a cancelled connection, and with none left', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const legs = [{ tripId: 'b1', label: 'Bus 132', route: '132', dep: at('07:10'), arr: at('07:25') }, { tripId: 'o1', label: 'Orange', route: 'Orange', dep: at('07:33'), arr: at('07:50') }];
+    const state = { trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs, boardedAt: at('07:10') } };
+    const widget = async () => (await s.call('POST', '/api/widget', { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state })).json();
+    const shared = await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state });
+    assert.equal(shared.status, 201);
+    const { id, secret } = await shared.json();
+    s.world.skipped = O1_OFF;
+    let view = await widget();
+    assert.deepEqual([view.entries[0].thenState, view.entries[0].thenText], ['missed', 'at 7:39am']);
+    const answer = async () => (await s.call('GET', `/api/shares/${id}`)).json();
+    assert.equal((await answer()).follow.ride.legs[1].tripId, 'o2');
+    s.world.clock = at('07:20');
+    s.world.orange2 = null;
+    // The app, having seen it, sends the leg flagged: kept after the departure.
+    legs[1].cancelled = true;
+    assert.equal((await s.call('PUT', `/api/shares/${id}`, { state }, null, { authorization: `Bearer ${secret}` })).status, 204);
+    view = await widget();
+    assert.equal(view.entries[0].thenText, 'No connection after 7:30am');
+    assert.ok(view.entries.every(e => !/Arrive|Walking/.test(e.head)));
+    assert.equal(view.end, at('08:00') / 1000);
+    assert.equal((await answer()).follow.outlook.none, true);
+    s.world.clock = at('08:00');
+    const over = await answer();
+    assert.deepEqual([over.status, over.end.reason], ['ended', 'arrived']);
+  } finally { await s.close(); }
+});

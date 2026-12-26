@@ -5,9 +5,9 @@
 // under `t-minus-sim:` (localStorage), the rest in IndexedDB `t-minus-sim` (one key-value store:
 // `coverage` the replayed days' docs, `static:<url>` pass-through copies, `live` the changes,
 // location and pushes, `server` the in-page server's store, `snaps` and `snap:<id>`).
-import { createFakeMbta, scenarioFromSchedules, staticFromIncluded, mergeTripStops, applyTweaks } from './sim-mbta.js?v=ebe8d6ac4b';
-import { PRESETS } from './sim-presets.js?v=8ad9deb13b';
-import { tripShape, legQuery, simDayQuery, serviceDate, pickSnapshot, offsetPoint, legPoints, distanceMeters, ridePhase, nativeBoardingStep, GEOFENCE_METERS } from './core.js?v=fc3bf81741';
+import { createFakeMbta, scenarioFromSchedules, staticFromIncluded, mergeTripStops, applyTweaks } from './sim-mbta.js?v=8188f46b17';
+import { PRESETS } from './sim-presets.js?v=ecfe7f1513';
+import { tripShape, legQuery, simDayQuery, serviceDate, pickSnapshot, offsetPoint, legPoints, distanceMeters, ridePhase, nativeBoardingStep, GEOFENCE_METERS } from './core.js?v=f886a2c907';
 
 export const SIM_PREFIX = 't-minus-sim:';
 export const SIM_CTL = 't-minus-simctl';
@@ -206,7 +206,7 @@ export async function startSimPage(sim, { mbtaApi }) {
   }
 
   // ---------- this server, in the page ----------
-  const [{ createApp }, { createMemoryStore }] = await Promise.all([import('./server/app.mjs?v=e244451991'), import('./server/memory-store.mjs?v=e4ddf0da16')]);
+  const [{ createApp }, { createMemoryStore }] = await Promise.all([import('./server/app.mjs?v=7bfeecfc90'), import('./server/memory-store.mjs?v=e4ddf0da16')]);
   const memStore = createMemoryStore();
   memStore.load(serverDump);
   const json = (status, body) => new Response(body == null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });

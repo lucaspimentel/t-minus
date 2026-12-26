@@ -238,6 +238,7 @@
   .row.ride.red .big { color: var(--red); }
   .row.ride:not(.amber):not(.red) .big { color: var(--green); }
   .ride-head { font-size: 20px; font-weight: 700; color: var(--green); }
+  .row.ride.red .ride-head { color: var(--red); }
   .row.ride.arrived .ride-head { color: var(--text); }
   .step.current { color: var(--text); font-weight: 600; }
   .row.tracked { outline: 2px solid var(--green); outline-offset: -2px; }

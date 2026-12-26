@@ -28,7 +28,7 @@ severity (must, should or nice to fix).
 15. **An old share response can overwrite a newer ended state**: fixed in `156e1d2`.
 18. **A walk that is 20 seconds late shows as on time**: fixed in `841c394`.
 14. **A manual trip pick expires at the wrong time across DST changes**: fixed in `6445c5f`.
-13. **The 3 a.m. service-day change can mark today's rides as tomorrow's**: fixed in this group.
+13. **The 3 a.m. service-day change can mark today's rides as tomorrow's**: fixed in `f42c8b8`.
 
 <details>
 <summary>Original findings 1-3</summary>

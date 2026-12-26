@@ -218,7 +218,8 @@ export function createFakeMbta(scenario, staticData = {}) {
     const vehicle = { type: 'vehicle', id: `veh-${t.id}`, attributes: { current_status: at ? 'STOPPED_AT' : 'IN_TRANSIT_TO', current_stop_sequence: next?.seq ?? null } };
     return {
       data: left.map(s => ({ type: 'prediction', id: `trp-${t.id}-${s.seq}`,
-        attributes: { arrival_time: iso(s.ms), departure_time: iso(s.ms), stop_sequence: s.seq },
+        attributes: t.cancelled?.includes(s.stopId) ? { arrival_time: null, departure_time: null, stop_sequence: s.seq, schedule_relationship: 'SKIPPED' }
+          : { arrival_time: iso(s.ms), departure_time: iso(s.ms), stop_sequence: s.seq },
         relationships: { stop: stopRef(s.stopId), vehicle: { data: { id: vehicle.id, type: 'vehicle' } } } })),
       included: [...left.map(s => stopRecord(s.stopId)), vehicle],
     };
