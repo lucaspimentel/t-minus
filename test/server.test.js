@@ -2975,3 +2975,25 @@ test('a followed ride, a skipped stop restored: the normal card returns', async 
     assert.equal(s.activity.at(-1).state.phase, 'riding');
   } finally { await s.close(); }
 });
+
+test('a CANCELLED connection first seen 4 min after its departure: re-planned by the server, widget and share, never "Not stopping at"', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const legs = [{ tripId: 'b1', label: 'Bus 132', route: '132', dep: at('07:10'), arr: at('07:25') }, { tripId: 'o1', label: 'Orange', route: 'Orange', dep: at('07:33'), arr: at('07:50') }];
+    const state = { trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs, boardedAt: at('07:10') } };
+    const made = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    const { id } = await (await s.call('POST', '/api/rides', followed())).json();
+    s.world.clock = at('07:37');
+    s.world.skipped = O1_OFF;
+    const view = await (await s.call('POST', '/api/widget', { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state })).json();
+    assert.equal(view.entries[0].note, 'Cancelled 7:33am');
+    const { follow } = await (await s.call('GET', `/api/shares/${made.id}`)).json();
+    assert.deepEqual([follow.ride.legs[1].tripId, follow.ride.legs[1].skipped], ['o2', undefined]);
+    await s.app.tick();
+    assert.deepEqual(plan(s).map(p => [p.kind, p.title]), [['cancelled', '7:33am Orange Line cancelled']]);
+    assert.ok(s.sent.every(p => !/Not stopping/.test(p.title)));
+    assert.equal(s.store.get(id).ride.legs[1].tripId, 'o2');
+  } finally { await s.close(); }
+});

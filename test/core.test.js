@@ -3669,10 +3669,11 @@ const CX = (() => {
   const trains = { o1: ['07:31', '07:46'], o2: ['07:36', '07:51'], o3: ['08:00', '08:15'] };
   const out = (t, kind) => ({ kind: 'CANCELLED', stops: [transit[1].stop, transit[1].alight], ...kind });
   const stop = id => ({ type: 'stop', id, attributes: { name: id === transit[1].alight ? 'State' : 'Stop' } });
-  // `live`: train ids predicted; `off`: { [id]: the cancelled stops (0 board, 1 alight) }; `sched`: ids in the schedules.
-  const maps = ({ live = ['o1', 'o2', 'o3'], off = {}, sched = [], times = {} } = {}) => {
+  // `live`: train ids predicted; `off`: { [id]: the cancelled stops (0 board, 1 alight) }; `rel`: what those
+  // records say; `sched`: ids in the schedules.
+  const maps = ({ live = ['o1', 'o2', 'o3'], off = {}, rel = 'SKIPPED', sched = [], times = {} } = {}) => {
     const recs = (type, id, i, [dep, arr], cancel = []) => [transit[i].stop, transit[i].alight].map((s, k) => (cancel.includes(k)
-      ? rec(type, id, s, null, null, { schedule_relationship: 'SKIPPED' })
+      ? rec(type, id, s, null, null, { schedule_relationship: rel })
       : rec(type, id, s, k ? arr : dep, k ? arr : dep)));
     const all = { ...trains, ...times };
     const train = mergeTrips(
@@ -3932,6 +3933,76 @@ test('cancelled: the card line, the DELETE and the share words', () => {
   assert.equal(pushDeletePath({ kind: 'reminders', id: 'a', cancelled: true }), '/reminders/a?reason=cancelled');
   assert.equal(shareEndText({ reason: 'cancelled' }, 0), 'This ride was cancelled');
   assert.equal(nextPush({ kind: 'reminder', cancelled: true }, 0), null);
+});
+
+test('trackLegs: a whole trip CANCELLED cancels an assumed boarding whenever it is seen, never a known one', () => {
+  const { transit, maps, ride, plan } = CX;
+  const whole = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  const track = (r, t) => trackLegs(r.legs, transit, whole, null, at(t))[1];
+  // First looked at 5 min after the departure (the app was closed): re-planned, not "Not stopping at".
+  const late = track(ride(), '07:35');
+  assert.deepEqual([late.cancelled, late.skipped], [true, undefined]);
+  const p = plan(ride(), whole, '07:35');
+  assert.deepEqual([legIds(p.ride), p.phase.kind, p.ride.cancelled[1].trips, rideBroken(p.ride)], [['b1', 'o2'], 'transfer', ['o1'], null]);
+  // The same records as SKIPPED are the ridden train missing the drop-off.
+  const skip = trackLegs(ride().legs, transit, maps({ off: { o1: [0, 1] } }), null, at('07:36'))[1];
+  assert.deepEqual([skip.cancelled, skip.skipped], [undefined, 'State']);
+  // Known to be aboard (picked and left, or got off it): neither cancelled nor skipped.
+  for (const extra of [{ picked: true }, { off: at('07:40') }]) {
+    for (const t of ['07:32', '07:36']) {
+      const kept = track(ride('o1', extra), t);
+      assert.deepEqual([kept.cancelled, kept.skipped], [undefined, undefined], JSON.stringify([extra, t]));
+    }
+  }
+  // Picked, but not left yet: cancelled all the same.
+  assert.equal(track(ride('o1', { picked: true }), '07:20').cancelled, true);
+  // The first leg of a ride is boarded: a CANCELLED record changes nothing.
+  const bus = mergeTrips(doc(['a', 'b'].map((_, k) => rec('prediction', 'b1', [transit[0].stop, transit[0].alight][k], null, null, { schedule_relationship: 'CANCELLED' }))), null);
+  const first = trackLegs(ride().legs, transit, [bus, maps()[1]], null, at('07:20'))[0];
+  assert.deepEqual([first.cancelled, first.skipped], [undefined, undefined]);
+});
+
+test('trackLegs: a skipped record first seen after the leg arrived doesn\'t take the ride back', () => {
+  const { transit, maps, ride } = CX;
+  const skip = maps({ off: { o1: [1] } });
+  const track = (r, t) => trackLegs(r.legs, transit, skip, null, at(t))[1];
+  assert.equal(track(ride(), '07:47').skipped, 'State'); // o1 arrives 7:46: under 2 min after
+  assert.equal(track(ride(), '07:48').skipped, undefined);
+  assert.equal(ridePhase({ ...ride(), legs: trackLegs(ride().legs, transit, skip, null, at('07:50')) }, 10, at('07:50')).kind, 'walking');
+  // Already flagged: held.
+  assert.equal(track(ride('o1', { skipped: 'State' }), '07:50').skipped, 'State');
+});
+
+test('planRide: of two cancelled trips, restoring one keeps the other out', () => {
+  const { maps, ride, plan } = CX;
+  const off = ids => ({ off: Object.fromEntries(ids.map(id => [id, [0, 1]])), rel: 'CANCELLED' });
+  let r = plan(ride(), maps(off(['o1'])), '07:20').ride;
+  r = plan(r, maps(off(['o1', 'o2'])), '07:21').ride;
+  assert.deepEqual([legIds(r), r.cancelled[1].trips], [['b1', 'o3'], ['o1', 'o2']]);
+  // The first one's record dropped, the second back: onto the second; the first stays out.
+  const b = plan(r, maps({ live: ['o2', 'o3'], sched: ['o1'] }), '07:22');
+  assert.deepEqual([legIds(b.ride), b.ride.cancelled], [['b1', 'o2'], { 1: { trips: ['o1'] } }]);
+  assert.equal(outlookText(b.outlook, b.ride, at('07:22')).late, false);
+  assert.deepEqual(legIds(plan(b.ride, maps({ live: ['o2', 'o3'], sched: ['o1'] }), '07:23').ride), ['b1', 'o2']);
+  // The first one restored, the second still cancelled: back on the first, no stale note.
+  const a = plan(r, maps(off(['o2'])), '07:22');
+  assert.deepEqual([legIds(a.ride), a.ride.cancelled], [['b1', 'o1'], { 1: { trips: ['o2'] } }]);
+  assert.doesNotMatch(outlookText(a.outlook, a.ride, at('07:22')).text, /cancelled/);
+  const next = plan(a.ride, maps(off(['o2'])), '07:23');
+  assert.doesNotMatch(outlookText(next.outlook, next.ride, at('07:23')).text, /cancelled/);
+});
+
+test('mergeTrips: a live time wins over a skipped record at the same station, in either order', () => {
+  const parents = [stopInc('p1', 'place-x'), stopInc('p2', 'place-x')];
+  const skipped = rec('prediction', 't1', 'p1', null, null, { schedule_relationship: 'SKIPPED' });
+  const moved = rec('prediction', 't1', 'p2', '07:30', '07:30');
+  for (const data of [[skipped, moved], [moved, skipped]]) {
+    const stops = mergeTrips(doc(data, parents), doc([rec('schedule', 't1', 'p1', '07:28', '07:28')], parents)).get('t1');
+    assert.deepEqual([stops.get('place-x').cancelled, stops.get('place-x').dep], [undefined, at('07:30')], data[0].relationships.stop.data.id);
+    assert.equal(stops.get('p1').cancelled, true); // that platform
+  }
+  // Skipped only: the station is skipped, schedule or not.
+  assert.equal(mergeTrips(doc([skipped], parents), doc([rec('schedule', 't1', 'p1', '07:28', '07:28')], parents)).get('t1').get('place-x').cancelled, true);
 });
 
 // ---------- the ridden vehicle skips the drop-off ----------

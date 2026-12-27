@@ -1579,9 +1579,16 @@ export function mergeTrips(predictionsDoc, schedulesDoc) {
     stops.train ??= names.get(tripId);
     if (source === 'live' && a.schedule_relationship === 'ADDED') stops.added = true; // not in the schedules
     if (source === 'live' && (a.schedule_relationship === 'SKIPPED' || a.schedule_relationship === 'CANCELLED')) {
-      const out = { cancelled: true, ...(stopName.has(stopId) && { name: stopName.get(stopId) }) };
-      stops.set(stopId, out);
-      if (parents.has(stopId)) stops.set(parents.get(stopId), out);
+      // `whole`: the trip is CANCELLED, not only this stop SKIPPED.
+      const out = { cancelled: true, ...(a.schedule_relationship === 'CANCELLED' && { whole: true }), ...(stopName.has(stopId) && { name: stopName.get(stopId) }) };
+      // A live time for the trip at the same stop or station wins (a platform change: skipped on
+      // one platform, predicted on another), whichever record comes first.
+      const set = key => {
+        const was = stops.get(key);
+        if (!(was?.source === 'live' && !was.cancelled)) stops.set(key, out);
+      };
+      set(stopId);
+      if (parents.has(stopId)) set(parents.get(stopId));
       return;
     }
     const arr = toMs(a.arrival_time);
@@ -2149,7 +2156,11 @@ export function migrateEnRoute(all) {
 // An explicit CANCELLED / SKIPPED record (never a prediction that merely disappears) flags the
 // leg: `cancelled` before the rider boarded it (either stop; the boarding stop still up to
 // CANCEL_LATE_MIN after its departure, later the boarding already assumed stands), `skipped`
-// (the drop-off's name) on the ridden vehicle. Only a usable live record clears a flag.
+// (the drop-off's name) on the ridden vehicle, newly only up to CANCEL_LATE_MIN after its arrival
+// (a finished leg isn't gone back to). A CANCELLED drop-off (the whole trip) also cancels a later
+// leg whose boarding was only assumed, whatever the time: it never ran. It never skips, and never
+// takes the rider off a vehicle they're known to be on (got off it, or it left and they're on
+// leg 0 or picked it). Only a usable live record clears a flag.
 export const CANCEL_LATE_MIN = 2;
 export function trackLegs(legs, transit, tripsMaps, memory = null, nowMs = null) {
   return legs.map((leg, i) => {
@@ -2177,12 +2188,13 @@ export function trackLegs(legs, transit, tripsMaps, memory = null, nowMs = null)
     const boardOut = !!board?.cancelled;
     const alightOut = !!alight?.cancelled;
     const live = e => usable(e) && e.source === 'live';
+    const aboard = leg.off != null || (nowMs != null && nowMs >= leg.dep && (i === 0 || !!leg.picked));
     const waiting = i > 0 && (nowMs == null || nowMs < leg.dep);
     const justLeft = i > 0 && !waiting && nowMs < leg.dep + CANCEL_LATE_MIN * MIN;
-    if ((waiting && (boardOut || alightOut)) || (justLeft && boardOut)) out.cancelled = true;
+    if (i > 0 && !aboard && (alight?.whole || (waiting && (boardOut || alightOut)) || (justLeft && boardOut))) out.cancelled = true;
     else {
       if (live(board) && !alightOut) delete out.cancelled;
-      if (alightOut && !out.cancelled) out.skipped = alight.name ?? true;
+      if (alightOut && !alight.whole && !out.cancelled && (nowMs == null || nowMs < out.arr + CANCEL_LATE_MIN * MIN)) out.skipped = alight.name ?? true;
     }
     if (live(alight)) delete out.skipped;
     return out;
@@ -2792,6 +2804,10 @@ export function applyOutlook(ride, phase, outlook) {
     cancelled[k] = { dep: d.dep, label: d.label, trips: trips.slice(-CANCELLED_KEPT) };
     if (+k === outlook.leg) missed = undefined;
   }
+  // Switched to a vehicle leaving no later than the cancelled one (restored): nothing was lost.
+  if (outlook?.earlier && cancelled[outlook.leg]?.dep != null && legs[outlook.leg].dep <= cancelled[outlook.leg].dep) {
+    cancelled[outlook.leg] = withoutNotes({ 0: cancelled[outlook.leg] }, 0)[0];
+  }
   // No replacement: the planned leg is judged by its times again.
   if (outlook?.none) legs = legs.map((l, k) => { if (k !== outlook.leg) return l; const { picked: _, ...leg } = l; return leg; });
   const behind = k => phase.leg > k || (phase.kind === 'riding' && phase.leg === k);
@@ -2809,7 +2825,13 @@ export function planRide(rideIn, trip, maps, memory, nowMs) {
   const { transit, walkAfter, transfers } = tripShape(trip);
   let before = { ...rideIn, legs: trackLegs(rideIn.legs, transit, maps, memory, nowMs) };
   if (before.cancelled) {
-    const kept = Object.entries(before.cancelled).filter(([k, v]) => !running(maps[k]?.get(v.trips.at(-1)), transit[k]));
+    // A trip running again leaves the list; the note's time goes with the latest one.
+    const kept = Object.entries(before.cancelled).flatMap(([k, v]) => {
+      const trips = v.trips.filter(t => !running(maps[k]?.get(t), transit[k]));
+      if (!trips.length) return [];
+      const { dep, label, ...note } = v;
+      return [[k, { ...note, ...(trips.at(-1) === v.trips.at(-1) && dep != null && { dep, label }), trips }]];
+    });
     const { cancelled: _, ...rest } = before;
     before = { ...rest, ...(kept.length && { cancelled: Object.fromEntries(kept) }) };
   }

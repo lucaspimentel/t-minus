@@ -421,14 +421,20 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
 - In the iOS app, location can tell the stop, the vehicle boarded, a missed one and getting off
   (see "Boarding from location" under "iOS app").
 - **Cancelled connections (2026-12-26):** a prediction that is explicitly `CANCELLED` or `SKIPPED`
-  (`mergeTrips` keeps it as `{ cancelled: true }`; a prediction that merely disappears means
-  nothing) flags a later leg not yet boarded (`trackLegs`: leg `cancelled`; up to
-  `CANCEL_LATE_MIN` = 2 after its departure for the boarding stop). The flag stays until a live
-  prediction returns. The connection is then re-planned like a missed one, the rider's own pick
+  (`mergeTrips` keeps it as `{ cancelled: true }`, with `whole: true` for `CANCELLED`; a prediction
+  that merely disappears means nothing; a live time for the same trip at the same station wins over
+  the record, in either order, e.g. skipped on one platform and predicted on another) flags a later
+  leg not yet boarded (`trackLegs`: leg `cancelled`; up to `CANCEL_LATE_MIN` = 2 after its
+  departure for the boarding stop). A `CANCELLED` drop-off (the whole trip) flags it whatever the
+  time while the boarding was only assumed (the app was closed past the departure). A boarding the
+  rider is known to have made (left and picked, or got off) is never cancelled or skipped by
+  `CANCELLED`. The flag stays until a live prediction returns. The connection is then re-planned like a missed one, the rider's own pick
   included (`transferOutlook`), and the ride keeps a note (`cancelled: { [leg]: { dep, label,
   trips } }`); a later leg cancelled too is re-planned at once, and announced when it is next. A
   cancelled vehicle isn't offered again from the schedule (`withoutCancelled`); if it comes back
-  live and 2+ min sooner it is taken again (`EARLIER_MIN`), unless the rider picked another.
+  live and 2+ min sooner it is taken again (`EARLIER_MIN`), unless the rider picked another. Each
+  restored vehicle leaves the note's `trips` on its own; the note's time goes when the latest one
+  is back, or when the ride switches to a vehicle leaving no later than the cancelled one.
   With nothing left, cancelled or missed, the ride holds in the transfer until its old ETA
   ("No connection after 7:31am" as the headline), then is over, without "Arrived".
   `planRide` is the one place that folds this, for the app, the server, the widget, shares and
@@ -535,9 +541,10 @@ tap, for browsers that want a gesture). Nothing happens where the API is missing
   shown one isn't polled by the app, so only the server notices (opened after the record is gone,
   the app can still ask); a cancellation first seen just after an assumed boarding doesn't undo it
   ("Missed it" is offered for 2 min).
-- **The ridden vehicle skips the drop-off (2026-12-26):** an explicit `SKIPPED` / `CANCELLED`
-  record at the drop-off of the vehicle being ridden sets the leg's `skipped`; only a live
-  prediction there clears it. The headline says so, the card turns red, the connection line and
+- **The ridden vehicle skips the drop-off (2026-12-26):** an explicit `SKIPPED` record at the
+  drop-off of the vehicle being ridden sets the leg's `skipped` (`CANCELLED` doesn't), newly only
+  until 2 min (`CANCEL_LATE_MIN`) after the leg's arrival, so a late record doesn't take a finished
+  leg back; only a live prediction there clears it. The headline says so, the card turns red, the connection line and
   "Different connection?" go away ("On a different train?" and "Cancel trip" stay), no new route is
   offered. The ride stays "riding" past the old arrival and ends at the old ETA, never "Walking" or
   "Arrived"; getting off (seen from location) moves it on as usual.
@@ -2972,7 +2979,8 @@ Grilled and mocked up 2026-11-14 (the bar and setup's card as in the mockups).
   fixes, so arrival at the stop, the vehicle boarded, a missed one and getting off work, on the
   web too.
 - A preset's cancelled stops answer `SKIPPED` with no times in a trip's own stop list too
-  (`filter[trip]`), as in the leg predictions (2026-12-26).
+  (`filter[trip]`), as in the leg predictions (2026-12-26); a scenario trip with `wholeCancelled`
+  answers `CANCELLED` there.
 
 ## Auto-route with buses (phase 2)
 

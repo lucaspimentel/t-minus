@@ -207,6 +207,23 @@ test('no connection left: the card holds, then the ride ends', async ({ page }) 
   await expect(card(page)).toHaveCount(0);
 });
 
+test('a connection cancelled while the app was closed: re-planned on reopening, not "Not stopping at"', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  const url = page.url();
+  await page.goto('/manifest.json');
+  // The 7:32 CANCELLED (the whole trip), first seen 4 min after it was due.
+  Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70036', '70022'], wholeCancelled: true });
+  await page.clock.setSystemTime(at('07:36'));
+  await page.goto(url);
+  await tick(page, 3000);
+  await transferHead(page, '~7:38am');
+  await expect(card(page).locator('.ride-outlook')).toHaveText('Toward Forest Hills (cancelled 7:32am)');
+  await expect(card(page)).not.toContainText('Not stopping');
+});
+
 // The bus cancelled at both its stops.
 const cancelBus = scenario => Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
 
