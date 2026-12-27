@@ -2857,7 +2857,8 @@ export function applyOutlook(ride, phase, outlook, waitedMs = null) {
   if (missed && behind(missed.leg)) missed = undefined;
   cancelled = Object.fromEntries(Object.entries(cancelled).map(([k, v]) => [k, behind(+k) ? withoutNotes({ 0: v }, 0)[0] : v]));
   // The rider is still waiting: none is listed, or the one for this leg hasn't left.
-  if (outlook && waitedMs != null && (outlook.none || waitedMs < legs[outlook.leg].dep)) rest.since = { leg: outlook.leg, at: toMinute(waitedMs) };
+  // Never moved back for the same leg: a minute's rounding would put it before a "Missed it" tap.
+  if (outlook && waitedMs != null && (outlook.none || waitedMs < legs[outlook.leg].dep)) rest.since = { leg: outlook.leg, at: Math.max(toMinute(waitedMs), rest.since?.leg === outlook.leg ? rest.since.at : 0) };
   return { ...rest, legs, ...(missed && { missed }), ...(Object.keys(cancelled).length && { cancelled }) };
 }
 
@@ -4549,8 +4550,8 @@ function gotOff(track, snaps, ctx) {
 }
 
 // The part of a ride's sync key (its alert's `sync`) the server must hear of: each leg's vehicle,
-// and whether the rider picked or was located aboard it (`picked`).
-export const syncLegs = ride => ride.legs.map(l => (l.picked ? `${l.tripId}*` : l.tripId)).join(',');
+// whether the rider picked or was located aboard it (`picked`), and when they got off it (`off`).
+export const syncLegs = ride => ride.legs.map(l => `${l.tripId}${l.picked ? '*' : ''}${l.off != null ? `@${l.off}` : ''}`).join(',');
 // The web app and native code compare en-route states by this signature: a detected action
 // applies only to the state it was computed from.
 export function boardingBase(state) {

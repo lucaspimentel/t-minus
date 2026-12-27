@@ -37,7 +37,7 @@
       <div class="t">New version available</div>
       <button id="reload-new" class="big-btn" type="button">Reload</button></div>
     <p class="status" id="status"><span id="status-text">Loading…</span><span id="retry-wrap" hidden> · <button class="link" id="retry" type="button">Retry</button></span></p>
-    <footer class="version">Version 2026-12-26 · ca0fb79b89</footer>
+    <footer class="version">Version 2026-12-26 · bfb456a12b</footer>
   </div>
   <section id="setup" class="setup" hidden></section>
   <div id="map-sheet" class="map-sheet" role="dialog" aria-modal="true" aria-labelledby="map-title" hidden>
@@ -97,14 +97,14 @@ import {
   validateConfig, shareNameOk, withTripIds, newTripId, setupSavePlan, sameLegsAs, staleServerEntries, keptPushDeletes, addPushDelete, pushDeletePath, enRouteByClock, tripUnderWay, tripsUnderWay, leftoverTrips, replaceTripText, reminderKeyOf, reminderRef, tripReminders, tripShape, tripMarker, commuteEntities, shownTrip, widgetRequest, widgetState, pickByLocation, scheduleWindow, nextServiceWindow, rollServiceDay, fillRows,
   departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, mergeTrips, legVehicles, rememberLive, liveKey, storeLive, loadLive, tripVehicles, legTime, sourceText, averageHeadway, pickTimingLeg, tripRows,
   rowState, targetRow, timelineSteps, stopNames, tripStopsQuery, tripStopCount, tripStopShares, withStopShares, legsKey, stopCountTrip, rideLine, serviceDate, startEnRoute, tripStarted, pinTarget, advanceEnRoute, enRouteActive, enRouteStatus, pollIntervalMs, dataAgeText, retryDelayMs, rateLimitDelayMs, pullOffset, PULL_READY, PULL_HOLD, pageVersion, isNewerPage, RUM_SDK_URL, rumInitOptions, isStagingHost, stagingPlugins,
-  unpinTarget, autoBellTrips, answerBoarding, askAnswerMatches, migrateEnRoute, askActivityState, ASK_MINUTES, onVehicle, vehicleLabel, toward, NO_TRIPS_HELP, legRoutes, planRide, skippedRide, stuckRide, withoutCancelled, knownCancelled, rideBody, firstCancelled, keptCancelled, cancelledRowShown, cancelledNoticeShown, cancelledNoticeText, cancelTarget, rideTold, adoptRide, REPLAN_AFTER_MIN, stateSig, rideBackMinutes, legsEta, leaveCancelledState, ridePhase, canUndoBoarding, legBoardedAt, replanFrom, rideHeadline, liveActivityState, walkActivityState, rideStops, rideStopsQuery, boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, shownStops, transferOutlook, outlookText, otherVehicles, connectionChoices, vehicleNoun, previousRides, switchLeg,
+  unpinTarget, autoBellTrips, answerBoarding, askAnswerMatches, ASK_MATCH_MIN, migrateEnRoute, askActivityState, ASK_MINUTES, onVehicle, vehicleLabel, toward, NO_TRIPS_HELP, legRoutes, planRide, skippedRide, stuckRide, withoutCancelled, knownCancelled, rideBody, firstCancelled, keptCancelled, cancelledRowShown, cancelledNoticeShown, cancelledNoticeText, cancelTarget, rideTold, adoptRide, REPLAN_AFTER_MIN, stateSig, rideBackMinutes, legsEta, leaveCancelledState, ridePhase, canUndoBoarding, legBoardedAt, replanFrom, rideHeadline, liveActivityState, walkActivityState, rideStops, rideStopsQuery, boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, shownStops, transferOutlook, outlookText, otherVehicles, connectionChoices, vehicleNoun, previousRides, switchLeg,
   filterAlerts, tripAlerts, withTripAlerts, flagStop, expandStops, childToParentMap, formatTime, formatCountdown, countdownLabel, statusProblem, vehicleNote, rowAriaLabel, legQuery, predictionQuery,
   missLeg, boardingSession, boardingWindow, boardingBase, syncLegs, legPoints, mapLegs, followState, shareTrip,
   simCurrentRide, simJumpTargets, simPhaseKey, dayRides, simRideLabel, nextWeekday, bostonMs,
   stopsKey, shapesQuery, trimShapesDoc, stopListStretch, routeMapModel, mapPoint, zoomedOut, vehicleShown, viewLimits, zoomView, panView, areaRect, insideReach, wholeView, easeView, FOLLOW_SPANS, nextFollowLevel, viewAt, projector, fitChoice, fitTap, sameView, TAP_SLOP_PX, DOUBLE_TAP_MS, TAP_ZOOM, doubleTap, twoFingerTap, wheelZoom, vehiclesQuery, vehiclePositions, BOARDING_POLL_MS, VEHICLE_REFRESH_MIN_MS, basemapLayers, basemapNames, stopsToShow, PIN_LABEL_X, rideFollow, followAsk,
-} from './core.js?v=089878accc';
-import { el, badge, BELL_SVG, SHARE_SVG, WALK_SVG, walkStep, fullStops, renderTimeline, rideStopRows as uiRideStopRows, SVG_NS, svgEl, textOn, mapColor, basemap, loadBasemap, basemapFor, basemapGroup, basemapWidgets, toolIcon, mapToolButton, mapWidget, replaceKeepingFocus } from './ui.js?v=5aa7ba6fd3';
-import { openSetup, keptCopy, keepInPlace, SAVED_TTL } from './setup.js?v=abffec0f59';
+} from './core.js?v=cfe1c83973';
+import { el, badge, BELL_SVG, SHARE_SVG, WALK_SVG, walkStep, fullStops, renderTimeline, rideStopRows as uiRideStopRows, SVG_NS, svgEl, textOn, mapColor, basemap, loadBasemap, basemapFor, basemapGroup, basemapWidgets, toolIcon, mapToolButton, mapWidget, replaceKeepingFocus } from './ui.js?v=997a48b3f4';
+import { openSetup, keptCopy, keepInPlace, SAVED_TTL } from './setup.js?v=2b6eb816b8';
 
 const API = 'https://api-v3.mbta.com';
 // The simulator (DESIGN.md "Simulator"; sim.js, sim-page.js): on, the app's keys are its own copies.
@@ -614,35 +614,79 @@ function rememberCancelled(ref, state, now) {
 // re-plans. At most CATCH_UP_MS; no answer: the page goes on by itself. One request, to our server.
 const FRESH_MS = 90_000; // current data: a poll and a half
 const CATCH_UP_MS = 3000;
-let catchUpRef = null; // the trip syncEnRoute leaves alone meanwhile
-let bellChecked = Promise.resolve(); // takeBoarding waits for it
-let adopted = null; // { ref, was, now, at }: boardingBase before and after adoptRide, and when it was asked
-const askServer = path => serverFetch(path, { signal: AbortSignal.timeout(CATCH_UP_MS) }).then(res => (res.ok ? res.json() : null)).catch(() => null);
-function catchUp() {
-  if (!SERVER_API || !config || catchUpRef) return;
-  const ref = refOf(tripIdx);
+// The trips being asked about (syncEnRoute leaves them alone), by trip: { at (asked), again, bell, done }.
+const catching = new Map();
+const adopted = new Map(); // trip -> { was, now, at }: boardingBase before and after adoptRide, and when it was asked
+const bellsChecked = () => Promise.all([...catching.values()].filter(c => c.bell).map(c => c.done));
+function timeoutSignal(ms) {
+  if (AbortSignal.timeout) return AbortSignal.timeout(ms);
+  const c = new AbortController();
+  setTimeout(() => c.abort(), ms);
+  return c.signal;
+}
+async function askServer(path) {
+  try {
+    const res = await serverFetch(path, { signal: timeoutSignal(CATCH_UP_MS) });
+    return res.ok ? await res.json() : null;
+  } catch { return null; }
+}
+// What there is to ask about `ref`: { bellId } or { rideId }, or null.
+function toAsk(ref, now) {
   const s = stateOf(ref);
+  if (s?.bell && !s.ride && s.target && now >= s.target.legs[0].dep) {
+    const bellId = reminders[reminderKeyOf(ref, s.target.key)]?.id;
+    if (bellId) return { s, bellId };
+  }
+  const trip = config.trips[idxOf(ref)];
+  return trip && rideTold(s) && now < legsEta(s.ride.legs, tripShape(trip).walkAfter) + REPLAN_AFTER_MIN * 60_000 ? { s, rideId: s.alert.id } : null;
+}
+async function askAbout(ref, { s, bellId, rideId }) {
   const now = Date.now();
-  const bellId = s?.bell && !s.ride && s.target && now >= s.target.legs[0].dep ? reminders[reminderKeyOf(ref, s.target.key)]?.id : null;
-  const rideId = rideTold(s) && now < legsEta(s.ride.legs, tripShape(config.trips[tripIdx]).walkAfter) + REPLAN_AFTER_MIN * 60_000 ? s.alert.id : null;
-  if (!bellId && !rideId) return;
-  catchUpRef = ref;
-  const done = (async () => {
-    const answer = await askServer(bellId ? `/reminders/${bellId}` : `/rides/${rideId}`);
-    catchUpRef = null;
-    const cur = stateOf(ref);
-    if (bellId && answer?.cancelled && cur?.bell && !cur.ride && cur.target?.key === s.target.key) {
-      const t = Date.now();
-      rememberCancelled(ref, cur, t);
-      setEnRoute(cancelTarget(cur, t), ref, { cancelled: true });
-    } else if (rideId && answer?.ride && rideTold(cur) && cur.alert.id === rideId) {
-      const next = { ...cur, ride: adoptRide(cur.ride, answer.ride) };
-      adopted = { ref, was: boardingBase(cur), now: boardingBase(next), at: now };
-      setEnRoute(next, ref);
+  const answer = await askServer(bellId ? `/reminders/${bellId}` : `/rides/${rideId}`);
+  const cur = stateOf(ref);
+  if (bellId && answer?.cancelled && cur?.bell && !cur.ride && cur.target?.key === s.target.key) {
+    const t = Date.now();
+    rememberCancelled(ref, cur, t);
+    setEnRoute(cancelTarget(cur, t), ref, { cancelled: true });
+  } else if (rideId && answer?.ride && rideTold(cur) && cur.alert.id === rideId && boardingBase(cur) === boardingBase(s)) {
+    // Not over a change made since the request (another vehicle, "Got off").
+    const next = { ...cur, ride: adoptRide(cur.ride, answer.ride) };
+    adopted.set(ref, { was: boardingBase(cur), now: boardingBase(next), at: now });
+    setEnRoute(next, ref);
+  }
+}
+// Asks about `ref` (the shown trip), or joins the question already out; resolves when answered (or
+// given up), never rejects. `returned`: the app is back after a while, so a question asked before it
+// was hidden is asked again.
+function catchUp({ returned = false } = {}) {
+  const ref = refOf(tripIdx);
+  const out = catching.get(ref);
+  if (out) {
+    if (returned && out.at < hiddenAt) out.again = true;
+    return out.done;
+  }
+  if (!SERVER_API || !config || !toAsk(ref, Date.now())) return Promise.resolve();
+  const entry = { at: 0, again: false, bell: false };
+  catching.set(ref, entry);
+  entry.done = (async () => {
+    try {
+      do {
+        entry.again = false;
+        entry.at = Date.now();
+        const q = toAsk(ref, entry.at);
+        if (!q) break;
+        entry.bell = !!q.bellId;
+        await askAbout(ref, q);
+      } while (entry.again);
+      catching.delete(ref);
+      if (!setupView) render();
+    } catch (e) {
+      nativeLog('catchUp', e.message);
+    } finally {
+      if (catching.get(ref) === entry) catching.delete(ref);
     }
-    if (!setupView) render();
   })();
-  if (bellId) bellChecked = done;
+  return entry.done;
 }
 
 // Advances the en-route state (boarding, live leg times) and ends it when it's over. Returns
@@ -650,7 +694,7 @@ function catchUp() {
 function syncEnRoute(now) {
   let s = enRouteState();
   if (!s || !config) return null;
-  if (catchUpRef === refOf(tripIdx)) return enRouteActive(s, tripShape(config.trips[tripIdx]).walkAfter, now) ? s : null; // the server is asked first (catchUp)
+  if (catching.has(refOf(tripIdx))) return enRouteActive(s, tripShape(config.trips[tripIdx]).walkAfter, now) ? s : null; // the server is asked first (catchUp)
   const before = JSON.stringify(s);
   const trip = config.trips[tripIdx];
   const { transit, walkAfter } = tripShape(trip);
@@ -666,7 +710,7 @@ function syncEnRoute(now) {
   // Not before the first answer (or failure): a reload doesn't know yet what was cancelled.
   if (!s.ride && (c?.lastOk || c?.lastError)) s = advanceEnRoute(s, currentRows(now, s), now);
   // Data from before the server was asked knows less than its answer: not re-planned from it.
-  if (s.ride && c && !(adopted?.ref === refOf(tripIdx) && c.lastOk < adopted.at)) {
+  if (s.ride && c && !(c.lastOk < adopted.get(refOf(tripIdx))?.at)) {
     // Live times, and a connection that no longer works (missed, cancelled) re-planned; what
     // happened to it shows until boarding.
     const maps = transit.map((l, i) => mergeTrips(c.predictions?.[i], c.schedules?.docs[i]));
@@ -862,7 +906,7 @@ function serverFetch(path, init) {
   return fetch(`${SERVER_API}${path}`, init);
 }
 // The simulator, started before anything uses it (sim-page.js; null when off).
-const SIM = SIM_ON ? await import('./sim-page.js?v=75bef97ce7').then(m => m.startSimPage(window.tminusSim, { mbtaApi })) : null;
+const SIM = SIM_ON ? await import('./sim-page.js?v=ddf33b9356').then(m => m.startSimPage(window.tminusSim, { mbtaApi })) : null;
 // Deletes of reminders and followed rides the server hasn't acknowledged: sent again every 30 s until
 // it has (ok / 404), kept across reloads.
 const KEY_PUSH_DELETES = `${P}push-deletes`;
@@ -1041,7 +1085,7 @@ let rideAlertRetryAt = 0;
 const stopAlertsAvailable = () => !!SERVER_API && pushSupported;
 async function syncRideAlert(s, now) {
   if (!stopAlertsAvailable() || rideAlertBusy || now < rideAlertRetryAt) return;
-  if (catchUpRef === refOf(tripIdx)) return; // the stored ride would replace the server's re-plan
+  if (catching.has(refOf(tripIdx))) return; // the stored ride would replace the server's re-plan
   // Followed for stop alerts (notifications allowed, not turned off for this ride) and/or, in the
   // iOS app, for its Live Activity (alerts: false when only for that).
   const alerts = notifyPermission() === 'granted' && !s.alert?.off;
@@ -1312,7 +1356,7 @@ function endCancelledCards(now) {
 function syncLeaveCard(now) {
   endCancelledCards(now);
   if (!native || !leaveCard || leaveCardBusy) return;
-  if (leaveCard.tripRef === catchUpRef) return; // not advanced meanwhile: its card isn't over
+  if (catching.has(leaveCard.tripRef)) return; // not advanced meanwhile: its card isn't over
   const s = (store.get(KEY_EN_ROUTE) ?? {})[leaveCard.tripRef];
   const cardTrip = config?.trips[idxOf(leaveCard.tripRef)];
   const shown = !!s && leaveCard.tripRef === refOf(tripIdx);
@@ -1368,7 +1412,7 @@ if (native) {
 // event, or at the next open: the latest action, with Undo) and sends the setting: on while
 // Location is While Using or Always (`t-minus:boarding-location`, the toggle before 2026-11-10, is
 // ignored). Coordinates stay in the native code: nothing here logs or sends them.
-const CORE_JS = './core.js?v=089878accc'; // the native code loads the same core.js (npm run stamp)
+const CORE_JS = './core.js?v=cfe1c83973'; // the native code loads the same core.js (npm run stamp)
 let boardingOk = null; // the build has it (null: not known yet)
 let boardingSent = null; // the last session armed ('off': disarmed)
 let boardingSettingSent = null;
@@ -1427,7 +1471,7 @@ async function syncBoarding() {
 // with Undo. At an open, only while that ride is still on. A start while another trip is under way
 // asks first (startTracking); held back while that dialog is open.
 async function takeBoarding() {
-  await bellChecked;
+  await bellsChecked();
   if (!bridge() || boardingOk !== true || !config || replaceAsk) return; // before boardingPending, which consumes it
   const a = (await boardingCall('boardingPending'))?.action;
   if (!a || idxOf(a.tripRef) < 0) return;
@@ -1435,7 +1479,8 @@ async function takeBoarding() {
   const applies = () => {
     const i = idxOf(a.tripRef);
     const base = boardingBase(stateOf(a.tripRef));
-    const was = adopted?.ref === a.tripRef && adopted.now === base ? adopted.was : base; // the native code knew the ride before it
+    const ad = adopted.get(a.tripRef);
+    const was = ad?.now === base ? ad.was : base; // the native code knew the ride before it
     if (i < 0 || ![base, was].some(b => b === a.base || b === a.from)) return false;
     return !a.state || enRouteActive(a.state, tripShape(config.trips[i]).walkAfter, Date.now());
   };
@@ -2193,7 +2238,7 @@ function render() {
   if (riding) syncBoardingRefetch(en, now);
   syncStopShares();
   syncLeaveCard(now);
-  if (catchUpRef !== refOf(tripIdx)) syncLiveActivity(en, now); // not from the stored ride, over the server's card
+  if (!catching.has(refOf(tripIdx))) syncLiveActivity(en, now); // not from the stored ride, over the server's card
   syncBoarding(now);
   if (en?.ride) {
     syncRideAlert(en, now);
@@ -2450,7 +2495,15 @@ function cancelTracking() {
 
 // "Did you get on?" at a belled ride's departure (the bar, or the push's actions in the iOS app):
 // Yes tracks the ride from its departure; "Missed it" drops the pin.
-function answer(yes) {
+async function answer(yes) {
+  // The server is being asked whether this bus was cancelled: its answer first, then the question
+  // as it stands (gone when it was).
+  const ref = refOf(tripIdx);
+  const check = catching.get(ref);
+  if (check?.bell) {
+    await check.done;
+    if (refOf(tripIdx) !== ref) return;
+  }
   const s = enRouteState();
   if (!s?.asking) return;
   const apply = () => {
@@ -2465,28 +2518,44 @@ function answer(yes) {
   }
   startTracking(refOf(tripIdx), s, apply, { gone: 'Question closed', again: () => (enRouteState()?.asking?.dep === dep ? s : null) });
 }
+// The belled trip shown for a tapped answer: the server is asked first, also when the question was
+// already out, so a bus it saw cancelled is never boarded. Without data yet (another trip was shown),
+// the departure's question comes from the clock.
+async function openBelled(idx) {
+  setTrip(idx, true);
+  await catchUp();
+  setTrip(idx, true); // another may have been picked meanwhile
+  const now = Date.now();
+  syncEnRoute(now);
+  const c = cache[refOf(idx)];
+  if (!c?.lastOk && !c?.lastError) {
+    const s = enRouteState();
+    const next = enRouteByClock(s, now);
+    if (next !== s) setEnRoute(next);
+  }
+  if (!setupView) render();
+}
+// A first vehicle leaving about then was cancelled: its row or notice says so.
+const cancelledAbout = dep => Object.values(store.get(KEY_CANCELLED) ?? {}).flat().some(e => Math.abs(e.firstDep - dep) <= ASK_MATCH_MIN * 60_000);
+const belledIdx = () => idxOf(Object.entries(store.get(KEY_EN_ROUTE) ?? {}).find(([, st]) => st?.bell && !st.ride)?.[0]);
 if (native) {
   // The push's Yes / Missed it (both open the app; a plain tap just shows the bar): the bell's
   // trip is shown, and the answer applies once its departure is reached.
-  Promise.resolve().then(() => plugins.PushNotifications.addListener('pushNotificationActionPerformed', ({ actionId, notification }) => {
+  Promise.resolve().then(() => plugins.PushNotifications.addListener('pushNotificationActionPerformed', async ({ actionId, notification }) => {
     if (notification?.data?.kind !== 'board' || !config) return;
-    const idx = idxOf(Object.entries(store.get(KEY_EN_ROUTE) ?? {}).find(([, st]) => st?.bell && !st.ride)?.[0]);
+    const idx = belledIdx();
     if (idx < 0) return;
-    setTrip(idx, true);
-    syncEnRoute(Date.now());
+    await openBelled(idx);
     if (actionId === 'yes' || actionId === 'missed') answer(actionId === 'yes');
   })).catch(e => nativeLog('push', `action listener: ${e.message}`));
   // The card's and the medium widget's Yes / Missed it (`tminus://answer?a=yes&dep=<s>`, opening
   // the app): applied only to the open question for that departure, else "Question closed".
-  Promise.resolve().then(() => plugins.TMinus.addListener('answer', ({ answer: a, dep }) => {
+  Promise.resolve().then(() => plugins.TMinus.addListener('answer', async ({ answer: a, dep }) => {
     if (!config) return;
-    const idx = idxOf(Object.entries(store.get(KEY_EN_ROUTE) ?? {}).find(([, st]) => st?.bell && !st.ride)?.[0]);
-    if (idx >= 0) {
-      setTrip(idx, true);
-      syncEnRoute(Date.now());
-    }
-    if (idx != null && askAnswerMatches(enRouteState(), Number(dep))) answer(a === 'yes');
-    else showToast('Question closed');
+    const idx = belledIdx();
+    if (idx >= 0) await openBelled(idx);
+    if (askAnswerMatches(enRouteState(), Number(dep))) answer(a === 'yes');
+    else if (!cancelledAbout(Number(dep) * 1000)) showToast('Question closed');
   })).catch(e => nativeLog('liveActivity', `answer listener: ${e.message}`));
 }
 
@@ -2742,14 +2811,14 @@ const setupSimulator = () => ({
   presets: () => import('./sim-presets.js?v=5660e01e49').then(m => m.PRESETS.map(p => ({ id: p.id, name: p.name }))),
   async rides(i, date) {
     const trip = savedConfig.trips[i];
-    const { dayDocs } = await import('./sim-page.js?v=75bef97ce7');
+    const { dayDocs } = await import('./sim-page.js?v=ddf33b9356');
     const { docs, coverage } = await dayDocs(trip, date, mbtaApi);
     simSeed = { tripRef: trip.id, date, coverage };
     return dayRides(trip, docs, date, stopSlackMinutes(savedConfig)).filter(r => !r.missed && r.leaveBy != null)
       .map(r => ({ label: simRideLabel(r), leaveBy: r.leaveBy }));
   },
   async start({ mode, tripIdx: i, date, leaveBy, early, presetId }) {
-    const m = await import('./sim-page.js?v=75bef97ce7');
+    const m = await import('./sim-page.js?v=ddf33b9356');
     if (mode === 'preset') {
       const { PRESETS } = await import('./sim-presets.js?v=5660e01e49');
       const preset = PRESETS.find(p => p.id === presetId);
@@ -3503,7 +3572,7 @@ document.addEventListener('visibilitychange', () => {
     mapSheet?.widget.snapVehicles?.();
     checkForUpdate();
     widgetSent = null; // the widget may have fallen behind
-    if (Date.now() - hiddenAt >= 60_000) catchUp();
+    if (Date.now() - hiddenAt >= 60_000) catchUp({ returned: true });
     if (!setupView) { refresh(); locate(); }
     syncAutoBells();
     sendRevocations();
@@ -3695,7 +3764,7 @@ if (!SIM_ON) {
   let ctl = null;
   try { ctl = JSON.parse(localStorage.getItem('t-minus-simctl')); } catch { /* none */ }
   if (ctl && !ctl.on) {
-    const purge = () => import('./sim-page.js?v=75bef97ce7').then(m => m.purgeSim()).catch(() => {});
+    const purge = () => import('./sim-page.js?v=ddf33b9356').then(m => m.purgeSim()).catch(() => {});
     if (ctl.endedAt && Date.now() - ctl.endedAt < 10_000) {
       showToast('Simulator ended', 'Undo', () => {
         localStorage.setItem('t-minus-simctl', JSON.stringify({ ...ctl, on: true, endedAt: null, clock: { ...ctl.clock, keepPlaying: false } }));

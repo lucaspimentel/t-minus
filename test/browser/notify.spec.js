@@ -322,7 +322,7 @@ test('a cancelled ride that comes back is a normal row again, without its bell',
 
 // The app closed through the whole cancellation; the MBTA dropped its record, so only the schedule's
 // copy of the bus is left. The server knows (GET /reminders/:id).
-async function reopened(page, time, { answer, hang = false } = {}) {
+async function reopened(page, time, { answer, hang = false, init = null } = {}) {
   const calls = await fakeServer(page);
   await page.context().route(`${PUSH}/reminders/*`, async route => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -340,6 +340,7 @@ async function reopened(page, time, { answer, hang = false } = {}) {
   const url = page.url();
   await page.goto('/manifest.json');
   await page.clock.setSystemTime(at(time));
+  if (init) await page.addInitScript(init); // after the page clock, which replaces some globals
   await page.goto(url);
   return calls;
 }
@@ -412,4 +413,10 @@ test('a belled trip that wasn\'t the one shown at launch: the server is asked wh
   await tick(page, 2000);
   await expect(page.locator('.cancel-notice span')).toHaveText('Your 7:08am bus was cancelled');
   await expect(page.locator('#enroute').getByText('Did you get on')).toHaveCount(0);
+});
+
+test('the server asked without AbortSignal.timeout: the page goes on by itself', async ({ page }) => {
+  await reopened(page, '07:10', { answer: { cancelled: false }, init: () => { delete AbortSignal.timeout; } });
+  await tick(page, 2000);
+  await expect(question(page)).toHaveCount(1);
 });

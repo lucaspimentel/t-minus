@@ -139,3 +139,55 @@ test('opened again: the server is asked for its ride before anything is written 
   expect(rideCalls(calls).at(-1).body.ride.legs[1].tripId).toBe('OLin-0738');
   await expect(card(page)).toContainText('7:38am');
 });
+
+// A followed ride, reloaded with the server slow to answer about it.
+async function heldRide(page) {
+  const calls = await ride(page, 'granted');
+  await expect.poll(() => rideCalls(calls).map(c => `${c.method} ${c.path}`)).toEqual(['POST /rides']);
+  await expect.poll(() => page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('t-minus:en-route')))[0].alert?.id)).toBe('ride1');
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.context().route(`${PUSH}/rides/*`, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    calls.push({ method: 'GET', path: new URL(route.request().url()).pathname });
+    await held;
+    return route.fulfill({ status: 404, json: {}, headers: { 'access-control-allow-origin': '*' } }).catch(() => {});
+  });
+  const gets = () => calls.filter(c => c.method === 'GET' && c.path.startsWith('/rides/')).map(c => c.path);
+  return { calls, gets, release };
+}
+
+test('back in the app while the server is still asked from before: asked again afterwards', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => !!window.isHidden }));
+  const { gets, release } = await heldRide(page);
+  const away = hidden => page.evaluate(h => { window.isHidden = h; document.dispatchEvent(new Event('visibilitychange')); }, hidden);
+  await page.reload();
+  await expect.poll(gets).toEqual(['/rides/ride1']);
+  await away(true);
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() + 61_000)); // no timers: the request is still out
+  await away(false);
+  expect(gets()).toHaveLength(1);
+  release();
+  await expect.poll(gets).toEqual(['/rides/ride1', '/rides/ride1']);
+  await tick(page, 2000);
+  expect(gets()).toHaveLength(2); // once
+});
+
+test('another trip picked while the server is asked about one: asked about that one too', async ({ page }) => {
+  const { gets, release } = await heldRide(page);
+  await page.route(`${PUSH}/reminders/*`, route => route.fulfill({ json: { cancelled: false }, headers: { 'access-control-allow-origin': '*' } }));
+  // A bell past its departure on the other trip.
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem('t-minus:en-route'));
+    const dep = Date.now() - 60_000;
+    all.office = { kind: 'track', at: dep - 600_000, pinned: true, bell: true, target: { key: 'k', legs: [{ tripId: 'k', label: 'Orange', dep, arr: dep + 900_000 }, { tripId: 'k2', label: 'Bus 132', dep: dep + 1_200_000, arr: dep + 1_800_000 }] } };
+    localStorage.setItem('t-minus:en-route', JSON.stringify(all));
+    localStorage.setItem('t-minus:reminders', JSON.stringify({ 'office/k': { id: 'r9', bell: true, dep, leaveBy: dep - 300_000 } }));
+  });
+  await page.reload();
+  await expect.poll(gets).toEqual(['/rides/ride1']);
+  const asked = page.waitForRequest(`${PUSH}/reminders/r9`, { timeout: 2000 });
+  await page.locator('#toggle select').selectOption('1');
+  await asked;
+  release();
+});

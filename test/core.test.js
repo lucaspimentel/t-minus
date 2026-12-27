@@ -4240,7 +4240,7 @@ test('no connection while still riding: no arrival on any surface; the badge gon
   assert.equal(stuckRide(back.ride, back.phase, back.outlook), null);
 });
 
-import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, adoptRide, stateSig, rideBackMinutes, serviceDayEnd } from '../core.js';
+import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, syncLegs, adoptRide, stateSig, rideBackMinutes, serviceDayEnd } from '../core.js';
 
 test('the cancelled notice: 5 to 30 min after the departure, unless the row was seen or it was closed; never with the row', () => {
   const entry = { belled: true, firstDep: at('07:12'), legs: [{ label: 'Bus 132' }] };
@@ -4308,4 +4308,34 @@ test('planRide: a rider seen waiting is never put on a train that left before th
   // The 8:00 cancelled: nothing left that they could have caught, not the 7:36.
   const p = plan(r, maps({ off: { o1: [0, 1], o3: [0, 1] }, rel: 'CANCELLED' }), '07:45');
   assert.deepEqual([p.outlook.none, p.phase.kind], [true, 'transfer']);
+});
+
+test('"Missed it" within the departure\'s minute: a later look never moves "waiting since" back to it', () => {
+  const { maps, ride, plan } = CX;
+  const tap = at('07:31') + 30_000; // the 7:31 left 30 s ago
+  const look = (r, m, t) => planRide(r, homeToOffice, m, null, t);
+  const m = maps();
+  const missed = missLeg({ kind: 'track', ride: ride() }, 1, plan(ride(), m, '07:31').vehicles, [5], tap).state.ride;
+  const seen = look(missed, m, tap).ride;
+  assert.deepEqual([legIds(seen), seen.since], [['b1', 'o2'], { leg: 1, at: tap }]);
+  // The 7:36 cancelled: on to the 8:00, not back to the train that was missed.
+  const next = look(seen, maps({ off: { o2: [0, 1] }, rel: 'CANCELLED' }), at('07:34'));
+  assert.deepEqual(legIds(next.ride), ['b1', 'o3']);
+});
+
+test('planRide: looks under 2 min apart count as one: a train first listed after it left isn\'t assumed', () => {
+  const { maps, ride } = CX;
+  const r = { ...ride(), since: { leg: 1, at: at('07:35') } };
+  const p = planRide(r, homeToOffice, maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' }), null, at('07:36') + 30_000);
+  assert.deepEqual([legIds(p.ride), p.phase.kind], [['b1', 'o3'], 'transfer']);
+});
+
+test('"Got off" is something the server must hear of: not told until sent', () => {
+  const ride = CX.ride();
+  const s = { kind: 'track', at: 1, ride, alert: { id: 'ride-1', sync: 'b1,o1|true|null|0' } };
+  const off = { ...s, ride: { ...ride, legs: ride.legs.map((l, i) => (i ? l : { ...l, off: at('07:25') })) } };
+  assert.equal(rideTold(off), false);
+  assert.equal('rideId' in followState('home', off), false);
+  assert.equal(rideTold({ ...off, alert: { id: 'ride-1', sync: `${syncLegs(off.ride)}|true|null|0` } }), true);
+  assert.equal(syncLegs(ride), 'b1,o1'); // without it, as before: rides already sent aren't sent again
 });

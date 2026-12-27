@@ -578,3 +578,17 @@ test('armed from a bell: an earlier arm\'s state isn\'t what the change is "from
   const [change] = states(e);
   assert.equal(change.from, change.base);
 });
+
+test('app closed: a change after a silent re-plan is still "from" the ride the page armed', () => {
+  const enRoute = { kind: 'stop', at: at('07:00'), atStop: at('07:04'), ride: { legs: target().legs, boardedAt: at('07:08') }, alert: { id: 'ride1', sync: 'x' } };
+  const e = armed(enRoute);
+  const [, orange] = docs('prediction');
+  e.step({ type: 'doc', key: 'p1', doc: offTrain(orange, 'O732') }, at('07:08:30'));
+  assert.equal(e.session.enRoute.ride.legs[1].tripId, 'O738');
+  e.step({ type: 'location', samples: fixes(at('07:07'), at('07:09:40'), () => move(BUS_STOP, 3)) }, at('07:09:40'), true);
+  e.step({ type: 'doc', key: 'v0', doc: vehiclesDoc(reports('B708', at('07:07'), at('07:09:30'), t => move(BUS_STOP, -Math.max(0, (t - at('07:08')) / 1000) * 8))) }, at('07:09:40'), true);
+  const st = states(e).at(-1);
+  assert.equal(st.toast, 'Missed the 7:08am Bus 132');
+  assert.equal(st.from, boardingBase(enRoute));
+  assert.notEqual(st.base, st.from);
+});
