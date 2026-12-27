@@ -25,6 +25,11 @@ The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound reque
 2. Detect a ride from scratch: with Location on and nothing tracked, match the phone against the
    shown trip's legs' vehicles and offer "On the 9:51am Orange? · Track" (an offer, not
    automatic). Today detection starts only after "Leaving now" / "At the stop". To grill.
+3. Reopened on another trip, a re-planned ride's Live Activity ends too early: with the ride over
+   by its stored times but moved to a later train by the server, only the shown trip waits for the
+   server's answer (`catchUp`, `rideUnsure`), so the launch cleanup (`checkDismissedCards`) and
+   `syncLiveActivity` end it by the old times. Found 2026-12-27 by reading the code, not reproduced;
+   older than #59.
 
 ## Trip planner (point to point)
 
