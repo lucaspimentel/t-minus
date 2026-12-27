@@ -1,7 +1,7 @@
 // Auto-bell: the trip editor's days and arrive-by time go to the push server (stubbed at
 // https://push.test, Push API stubbed too); a bell the server set shows as belled here.
 import { test, expect } from '@playwright/test';
-import { openApp, tickTo, commute } from './helpers.js';
+import { openApp, tickTo, commute, cancelTrip, tripOf } from './helpers.js';
 
 const PUSH = 'https://push.test';
 const at = hhmm => Date.parse(`2026-10-05T${hhmm}:00-04:00`);
@@ -86,7 +86,7 @@ test('a bell the server set goes off when its ride is cancelled', async ({ page 
   await page.addInitScript(pushStub());
   await openApp(page, { time: '06:50', scenario });
   await expect(page.locator('.row').first().locator('.summary .bell')).toHaveCount(1);
-  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+  cancelTrip(tripOf(scenario, '132in-0708'));
   await tickTo(page, '06:53');
   await expect(page.locator('.row.cancelled .big')).toHaveText('Cancelled · 7:08am');
   await expect(page.locator('.bell')).toHaveCount(0);

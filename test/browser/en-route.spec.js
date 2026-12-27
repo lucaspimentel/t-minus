@@ -3,7 +3,7 @@
 // Timeline used below (home to office): bus 132 7:08 → 7:22 (via Pond St 7:12), 5-min
 // transfer, Orange 7:32 → 7:47 (every 6 min), 10-min walk → arrive 7:57.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, rowHeads, commute, WAKE_STUB, riding, CONFIG, cssColor, at, stateBar } from './helpers.js';
+import { openApp, tick, tickTo, rowHeads, commute, WAKE_STUB, riding, CONFIG, cssColor, at, stateBar, cancelTrip, tripOf } from './helpers.js';
 import { series } from './fake-mbta.js';
 
 test.beforeEach(({ page }) => {
@@ -155,7 +155,6 @@ test('a bus running late: under the transfer time is tight; leaving before the a
 });
 
 // A connection the MBTA marks CANCELLED / SKIPPED (both Orange stops).
-const cancelTrain = t => Object.assign(t, { live: true, cancelled: ['70036', '70022'] });
 
 test('a cancelled connection is re-planned, picked or not', async ({ page }) => {
   const scenario = commute();
@@ -164,7 +163,7 @@ test('a cancelled connection is re-planned, picked or not', async ({ page }) => 
   await tickTo(page, '07:09');
   const outlook = card(page).locator('.ride-outlook');
   await expect(outlook).toHaveText('Then Orange Line toward Forest Hills at ~7:32am · 5 min to spare');
-  cancelTrain(scenario.trips.find(t => t.id === 'OLin-0732'));
+  cancelTrip(scenario.trips.find(t => t.id === 'OLin-0732'));
   await tickTo(page, '07:11');
   await expect(outlook).toHaveText('Then Orange Line toward Forest Hills at ~7:38am (cancelled 7:32am)');
   await expect(outlook).toHaveCSS('color', await cssColor(page, '--red'));
@@ -172,7 +171,7 @@ test('a cancelled connection is re-planned, picked or not', async ({ page }) => 
   await card(page).getByRole('button', { name: 'Different connection?' }).click();
   await card(page).getByRole('button', { name: /^Orange ~7:44am$/ }).click();
   await tick(page, 500);
-  cancelTrain(scenario.trips.find(t => t.id === 'OLin-0744'));
+  cancelTrip(scenario.trips.find(t => t.id === 'OLin-0744'));
   await tickTo(page, '07:13');
   await expect(outlook).toHaveText('Then Orange Line toward Forest Hills at ~7:38am (cancelled 7:44am)');
   await tickTo(page, '07:23');
@@ -191,7 +190,7 @@ test('no connection left: the card holds, then the ride ends', async ({ page }) 
   await openApp(page, { time: '07:00', scenario });
   await atTheStop(page);
   await tickTo(page, '07:09');
-  for (const t of scenario.trips) if (t.route === 'Orange' && t.direction === 0 && t.id >= 'OLin-0732') cancelTrain(t);
+  for (const t of scenario.trips) if (t.route === 'Orange' && t.direction === 0 && t.id >= 'OLin-0732') cancelTrip(t);
   await tickTo(page, '07:11');
   await expect(card(page).locator('.ride-outlook')).toHaveText('No connection after 7:27am');
   // Still on the bus: no times for the train, no badge on it, no arrival.
@@ -223,7 +222,7 @@ test('a connection cancelled while the app was closed: re-planned on reopening, 
   const url = page.url();
   await page.goto('/manifest.json');
   // The 7:32 CANCELLED (the whole trip), first seen 4 min after it was due.
-  Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70036', '70022'], wholeCancelled: true });
+  cancelTrip(tripOf(scenario, 'OLin-0732'), { wholeCancelled: true });
   await page.clock.setSystemTime(at('07:36'));
   await page.goto(url);
   await tick(page, 3000);
@@ -233,7 +232,7 @@ test('a connection cancelled while the app was closed: re-planned on reopening, 
 });
 
 // The bus cancelled at both its stops.
-const cancelBus = scenario => Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+const cancelBus = scenario => cancelTrip(tripOf(scenario, '132in-0708'));
 
 test('walking to a belled ride that is cancelled goes on to the next one', async ({ page }) => {
   const scenario = commute();
@@ -806,7 +805,7 @@ test('a connection cancelled while the app was closed, its replacement gone too:
   await tickTo(page, '07:09');
   const url = page.url();
   await page.goto('/manifest.json');
-  Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70036', '70022'], wholeCancelled: true });
+  cancelTrip(tripOf(scenario, 'OLin-0732'), { wholeCancelled: true });
   await page.clock.setSystemTime(at('07:42'));
   await page.goto(url);
   await tick(page, 3000);

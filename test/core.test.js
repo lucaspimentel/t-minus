@@ -3712,7 +3712,7 @@ test('transferOutlook: a cancelled connection is re-planned, picked or not', () 
   for (const extra of [{}, { picked: true }]) {
     const p = plan(ride('o1', extra), maps({ off: { o1: [0, 1] } }), '07:20');
     assert.deepEqual(legIds(p.ride), ['b1', 'o2']);
-    assert.deepEqual([p.outlook.cancelledDep, p.outlook.missedDep, p.outlook.dropped], [at('07:31'), null, { 1: { dep: at('07:31'), label: 'Orange Line', tripId: 'o1' } }]);
+    assert.deepEqual([p.outlook.missedDep, p.outlook.dropped], [null, { 1: { dep: at('07:31'), label: 'Orange Line', tripId: 'o1' } }]);
     assert.deepEqual(p.ride.cancelled, { 1: { dep: at('07:31'), label: 'Orange Line', trips: ['o1'] } });
     assert.equal('cancelled' in p.ride.legs[1], false);
     assert.equal('picked' in p.ride.legs[1], false);
@@ -4240,14 +4240,14 @@ test('no connection while still riding: no arrival on any surface; the badge gon
   assert.equal(stuckRide(back.ride, back.phase, back.outlook), null);
 });
 
-import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, syncLegs, adoptRide, stateSig, rideBackMinutes, serviceDayEnd } from '../core.js';
+import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, syncLegs, adoptRide, stateSig, rideBackMinutes, serviceDayEnd, cancelledEntry } from '../core.js';
 
 test('the cancelled notice: 5 to 30 min after the departure, unless the row was seen or it was closed; never with the row', () => {
   const entry = { belled: true, firstDep: at('07:12'), legs: [{ label: 'Bus 132' }] };
   for (const [t, row, notice] of [['07:00', true, false], ['07:16', true, false], ['07:17', false, true], ['07:41', false, true], ['07:42', false, false]]) {
     assert.deepEqual([cancelledRowShown(entry, at(t)), cancelledNoticeShown(entry, at(t))], [row, notice], t);
   }
-  for (const extra of [{ seen: true }, { closed: true }, { belled: false }]) assert.equal(cancelledNoticeShown({ ...entry, ...extra }, at('07:20')), false);
+  for (const extra of [{ seen: true }, { belled: false }]) assert.equal(cancelledNoticeShown({ ...entry, ...extra }, at('07:20')), false);
   assert.equal(cancelledNoticeText(entry, at('07:20')), 'Your 7:12am bus was cancelled');
   assert.equal(cancelledNoticeText({ ...entry, legs: [{ label: 'Orange' }] }, at('07:20')), 'Your 7:12am train was cancelled');
 });
@@ -4278,11 +4278,21 @@ test('adoptRide: the server\'s plan of the same ride, without its alerts', () =>
   assert.equal(adoptRide(mine, null), mine);
 });
 
+test('cancelledEntry and knownCancelled', () => {
+  const legs = [{ tripId: 'b1', dep: at('07:12') }, { tripId: 'o1' }];
+  assert.deepEqual(cancelledEntry({ target: { key: 'k', legs }, bell: true }), { legs, firstDep: at('07:12'), belled: true });
+  assert.equal(cancelledEntry({ target: { key: 'k', legs } }).belled, false);
+  assert.deepEqual(knownCancelled(null, ['b0']), [['b0']]);
+  assert.deepEqual(knownCancelled({ legs: [{ tripId: 'b1' }, { tripId: 'o2', cancelled: true }], cancelled: { 1: { trips: ['o1'] } } }, ['b0']), [['b0'], ['o1', 'o2']]);
+});
+
 test('rideBackMinutes and serviceDayEnd', () => {
   assert.equal(rideBackMinutes(null, at('07:45')), 5);
   assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('07:45')), 38);
   assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('07:20'), 30), 30);
   assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('12:00')), 180);
+  // By whole minutes, whatever the seconds: every look in a minute asks for the same schedules.
+  for (const s of [0, 20, 40, 59]) assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') + 37_000 } }, at('07:45') + s * 1000), 38);
   assert.equal(serviceDayEnd(at('07:00')), at('03:00') + 24 * 3600_000);
   assert.equal(serviceDayEnd(at('02:59')), at('03:00'));
 });

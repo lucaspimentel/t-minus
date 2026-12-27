@@ -34,7 +34,6 @@ export function createMemoryStore() {
     due: t => byPoll([...reminders.values()].filter(r => r.nextPollAt <= t)),
     all: () => byPoll(reminders.values()),
     count: () => reminders.size,
-    countFor: endpoint => [...reminders.values()].filter(r => r.endpoint === endpoint).length,
     forEndpoint: endpoint => byPoll([...reminders.values()].filter(r => r.endpoint === endpoint)),
     deleteFor: endpoint => {
       let n = 0;

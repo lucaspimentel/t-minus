@@ -4,7 +4,7 @@
 // server is stubbed at https://push.test. Home to office at 6:50: the 7:08 bus 132, leave by 7:02.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, riding, commute, pauseClock } from './helpers.js';
+import { openApp, tick, tickTo, at, riding, commute, pauseClock, cancelTrip, tripOf } from './helpers.js';
 
 const PUSH = 'https://push.test';
 const TOKEN = 'AB'.repeat(32);
@@ -1036,7 +1036,7 @@ test('the native session carries the cancelled first buses, so the closed app ne
   await notifyMe(page);
   await page.locator('#enroute').getByRole('button', { name: 'Leaving now' }).click();
   await expect.poll(async () => (await boardingCalls(page, 'arm')).at(-1)?.session?.dropped).toEqual([]);
-  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+  cancelTrip(tripOf(scenario, '132in-0708'));
   await tickTo(page, '06:58');
   await expect.poll(async () => (await boardingCalls(page, 'arm')).at(-1)?.session?.dropped).toEqual([{ tripId: '132in-0708', dep: at('07:08') }]);
 });
@@ -1050,7 +1050,7 @@ test('the app\'s own walk card shows "Ride cancelled" and is ended 2 min later, 
   await tickTo(page, '06:55');
   await page.locator('#enroute').getByRole('button', { name: 'Leaving now' }).click();
   await expect.poll(async () => (await activityCalls(page))[0]?.call).toBe('start');
-  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+  cancelTrip(tripOf(scenario, '132in-0708'));
   // To the poll that sees it.
   for (let n = 0; n < 24 && (await activityCalls(page)).at(-1)?.state?.title !== 'Ride cancelled'; n++) await tick(page, 5000);
   expect((await activityCalls(page)).at(-1)).toMatchObject({ call: 'update', id: 'act1', state: { title: 'Ride cancelled' } });

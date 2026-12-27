@@ -389,8 +389,8 @@ A cancelled ride that wasn't belled drops out as before.
 A rider who didn't see that row gets a notice instead (2026-12-27), "Your 7:12am bus was
 cancelled" ("train" for a train), muted, above the list, with a ✕ to dismiss it: from 5 until 30
 min after the departure (`cancelledNoticeShown`), never with the row. None once the row was drawn
-on a visible page, also before the departure (the entry's `seen`), or after ✕ (`closed`); the
-same cancellation recorded again keeps both. After 30 min there is just the list.
+on a visible page (also before the departure), or after ✕: both set the entry's `seen`, kept when
+the same cancellation is recorded again. After 30 min there is just the list.
 
 ### En route ("Leaving now" / "At the stop")
 

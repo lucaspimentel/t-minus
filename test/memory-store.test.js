@@ -15,7 +15,7 @@ function run(store) {
   store.add(rem('a', 'e1', 30));
   store.add(rem('b', 'e1', 10));
   store.add(rem('c', 'e2', 20, { n: 1 }));
-  out.push(store.due(20).map(r => r.id), store.all().map(r => r.id), store.count(), store.countFor('e1'));
+  out.push(store.due(20).map(r => r.id), store.all().map(r => r.id), store.count());
   const c = store.get('c');
   c.n = 2;
   out.push(store.get('c').n); // a copy

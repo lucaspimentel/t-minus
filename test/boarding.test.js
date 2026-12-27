@@ -510,7 +510,7 @@ test('app closed, the belled ride cancelled: not boarded at its departure, the n
     ? { ...r, attributes: { arrival_time: null, departure_time: null, schedule_relationship: 'CANCELLED' } } : r)) };
   e.step({ type: 'doc', key: 'p0', doc: off }, at('07:05'));
   const st = states(e).at(-1);
-  assert.deepEqual([st.cancelled.key, st.cancelled.belled, st.cancelled.firstDep], ['B708', true, at('07:08')]);
+  assert.deepEqual([st.cancelled.legs[0].tripId, st.cancelled.belled, st.cancelled.firstDep], ['B708', true, at('07:08')]);
   assert.deepEqual([st.state.kind, st.state.bell, st.state.target.key], ['stop', undefined, 'B736']);
   // The record dropped: the schedule's copy isn't taken up again, and nothing boards at 7:08.
   e.step({ type: 'doc', key: 'p0', doc: { ...bus, data: bus.data.filter(r => r.relationships.trip.data.id !== 'B708') } }, at('07:06'));

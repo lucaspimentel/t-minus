@@ -569,7 +569,7 @@ test('POST /reminders with a requestId: a retry returns the first reminder', asy
     const retry = await post(1, 'a1');
     assert.equal(retry.status, 200);
     assert.deepEqual(await retry.json(), { id, headsUps });
-    assert.equal(s.store.countFor(subscription(1).endpoint), 1);
+    assert.equal(s.store.forEndpoint(subscription(1).endpoint).length, 1);
     const other = await post(1, 'a2');
     assert.equal(other.status, 201);
     assert.notEqual((await other.json()).id, id);

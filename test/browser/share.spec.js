@@ -4,7 +4,7 @@
 // Orange 7:56 → 8:11, a 10-min walk: arrive 8:21.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, hopTo, frozen, at, commute, CONFIG } from './helpers.js';
+import { openApp, tick, tickTo, hopTo, frozen, at, commute, CONFIG, cancelTrip, tripOf } from './helpers.js';
 import { series } from './fake-mbta.js';
 
 test.beforeEach(({ page }) => {
@@ -800,7 +800,7 @@ test('the belled ride cancelled: the page says so', async ({ page, context }) =>
   await belled(page);
   const url = await share(page, 'Lucas');
   const rp = await recipient(context, mbta, url, page);
-  Object.assign(scenario.trips.find(t => t.id === '132in-0736'), { live: true, cancelled: ['25996', '5991'] });
+  cancelTrip(tripOf(scenario, '132in-0736'));
   await tickTo(page, '07:03');
   await tick(page, 21_000);
   await expect(head(rp)).toHaveText('This ride was cancelled');
@@ -839,7 +839,7 @@ test('no connection left while still on the bus: the page says so, the rider sti
   await expect(card(page).getByRole('button', { name: 'Sharing' })).toBeVisible();
   const url = (await page.evaluate(() => window.sharedWith)).at(-1).url;
   const rp = await recipient(context, mbta, url, page);
-  for (const t of scenario.trips) if (t.route === 'Orange') Object.assign(t, { live: true, cancelled: ['70036', '70022'] });
+  for (const t of scenario.trips) if (t.route === 'Orange') cancelTrip(t);
   await tickTo(page, '07:11');
   await tick(page, 21_000);
   await expect(head(rp)).toHaveText('No connection after 7:27am');

@@ -2,7 +2,7 @@
 // focus kept across the once-a-second redraw, and the screen-reader announcements (#announce).
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute } from './helpers.js';
+import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute, cancelTrip, seedCancelled, tripOf } from './helpers.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -102,11 +102,11 @@ for (const scheme of ['light', 'dark']) {
     await openApp(page, { time: '07:00', scenario });
     await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
     await tickTo(page, '07:09');
-    Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70036', '70022'] });
+    cancelTrip(tripOf(scenario, 'OLin-0732'));
     await tickTo(page, '07:11');
     await expect(page.locator('.ride-outlook')).toContainText('(cancelled 7:32am)');
     expect(await violations(page)).toEqual([]);
-    for (const t of scenario.trips) if (t.route === 'Orange') Object.assign(t, { live: true, cancelled: ['70036', '70022'] });
+    for (const t of scenario.trips) if (t.route === 'Orange') cancelTrip(t);
     await tickTo(page, '07:34');
     await expect(page.locator('.ride-head')).toContainText('No connection after');
     expect(await violations(page)).toEqual([]);
@@ -121,7 +121,7 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('.row-toggle').first().click();
     await page.getByRole('button', { name: 'Track', exact: true }).click();
     await tick(page, 1000);
-    Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+    cancelTrip(tripOf(scenario, '132in-0708'));
     await tickTo(page, '06:58');
     await expect(page.locator('.row.cancelled')).toHaveCount(1);
     expect(await violations(page)).toEqual([]);
@@ -396,14 +396,10 @@ for (const scheme of ['light', 'dark']) {
   });
 }
 
-const seedCancelled = ([dep, eta]) => {
-  const leg = (tripId, route, d, a) => ({ tripId, route, label: route === '132' ? 'Bus 132' : route, dep: d, arr: a });
-  localStorage.setItem('t-minus:cancelled', JSON.stringify({ home: [{ key: 'gone', legs: [leg('132in-gone', '132', dep, dep + 840000), leg('x', 'Orange', dep + 1440000, eta - 600000)], firstDep: dep, eta, timingIdx: 0, belled: true }] }));
-};
 for (const scheme of ['light', 'dark']) {
   test(`axe finds nothing on the cancelled notice (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.addInitScript(seedCancelled, [at('06:45'), at('07:30')]);
+    await seedCancelled(page, at('06:45'));
     await openApp(page, { time: '06:55' });
     await expect(page.locator('.cancel-notice')).toHaveCount(1);
     expect(await violations(page)).toEqual([]);
