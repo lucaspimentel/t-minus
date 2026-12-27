@@ -194,6 +194,10 @@ test('no connection left: the card holds, then the ride ends', async ({ page }) 
   for (const t of scenario.trips) if (t.route === 'Orange' && t.direction === 0 && t.id >= 'OLin-0732') cancelTrain(t);
   await tickTo(page, '07:11');
   await expect(card(page).locator('.ride-outlook')).toHaveText('No connection after 7:27am');
+  // Still on the bus: no times for the train, no badge on it, no arrival.
+  await expect(card(page).locator('.step.stop .t')).toHaveText([/am$/, /am$/, '', '']);
+  await expect(card(page).locator('.step.end .t')).toHaveText('');
+  await expect(card(page).locator('.tl-leg').nth(1).locator('.badge')).toHaveCount(0);
   // Past the train's time: held in the transfer, the headline once, red.
   await tickTo(page, '07:34');
   await expect(head(page)).toHaveText('No connection after 7:27am');

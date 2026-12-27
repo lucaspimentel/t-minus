@@ -826,3 +826,23 @@ test('the train skips the drop-off: the page says so', async ({ page, context })
   await expect(head(rp)).toHaveText('Not stopping at State');
   await expect(rp.locator('.share-phase')).toHaveCount(0);
 });
+
+test('no connection left while still on the bus: the page says so, the rider still aboard', async ({ page, context }) => {
+  const scenario = commute();
+  const { mbta } = await openShareApp(page, context, { scenario });
+  await bar(page).getByRole('button', { name: 'At the stop' }).click();
+  await tick(page, 1000);
+  await tickTo(page, '07:08:30');
+  await card(page).getByRole('button', { name: 'Share', exact: true }).click();
+  await page.locator('#share-name-input').fill('Lucas');
+  await page.getByRole('button', { name: 'Share', exact: true }).last().click();
+  await expect(card(page).getByRole('button', { name: 'Sharing' })).toBeVisible();
+  const url = (await page.evaluate(() => window.sharedWith)).at(-1).url;
+  const rp = await recipient(context, mbta, url, page);
+  for (const t of scenario.trips) if (t.route === 'Orange') Object.assign(t, { live: true, cancelled: ['70036', '70022'] });
+  await tickTo(page, '07:11');
+  await tick(page, 21_000);
+  await expect(head(rp)).toHaveText('No connection after 7:27am');
+  await expect(rp.locator('.row.ride')).not.toContainText(/Arrives|arrive /);
+  await expect(rp.locator('.row.ride .step.stop .t')).toHaveText([/am$/, /am$/, '', '']);
+});

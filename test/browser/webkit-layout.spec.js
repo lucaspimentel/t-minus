@@ -227,6 +227,9 @@ test('ride card: a cancelled connection, and held with no connection', async ({ 
   await expect(card(page).locator('.ride-outlook')).toContainText('(cancelled 7:32am)');
   await check(page, 'ride card: cancelled connection');
   for (const t of scenario.trips) if (t.route === 'Orange') Object.assign(t, { live: true, cancelled: ['70036', '70022'] });
+  await tickTo(page, '07:13');
+  await expect(card(page).locator('.ride-outlook')).toContainText('No connection after');
+  await check(page, 'ride card: no connection, still riding');
   await tickTo(page, '07:34');
   await expect(page.locator('.ride-head')).toContainText('No connection after');
   await check(page, 'ride card: no connection, held');

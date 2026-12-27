@@ -4108,9 +4108,10 @@ test('a stuck ride\'s timeline keeps no time that no longer holds, on the large 
   assert.doesNotMatch(transfer, /early|short/);
   assert.ok(held.shareWalks.includes(transfer));
   assert.equal(held.footer, 'Updated 7:27am');
-  // Still riding with no connection ahead: the times stay (the link still ends at the old ETA).
+  // Still riding with no connection ahead: the same, the ridden bus's times kept.
   const ahead = show(plan(ride(), maps(none), '07:20'), '07:20');
-  assert.deepEqual([ahead.stops, ahead.end !== '', ahead.footer], [['7:12am', '7:26am', '7:31am', '7:46am'], true, 'Updated 7:20am']);
+  assert.deepEqual([ahead.stops, ahead.rides, ahead.end, ahead.shareEnd, ahead.shareTimes, ahead.footer],
+    [['7:12am', '7:26am', '', ''], [true, false], '', null, [true, true, false, false], 'Updated 7:20am']);
 });
 
 test('transferOutlook: a cancelled or missed connection is re-planned from now once arrival + transfer is past', () => {
@@ -4138,4 +4139,30 @@ test('rideAlertStep: losing the replacement again is announced again', () => {
   assert.deepEqual(step(none, '07:21'), []);
   assert.deepEqual(step(maps({ off: { o1: [0, 1] } }), '07:22'), ['cancelled']);
   assert.deepEqual(step(none, '07:23'), ['none']);
+});
+
+import { stuckRide } from '../core.js';
+
+test('no connection while still riding: no arrival on any surface; the badge gone; back once one appears', () => {
+  const { maps, ride, plan } = CX;
+  const none = maps({ off: { o1: [0, 1], o2: [0, 1], o3: [0, 1] } });
+  const r = ride('o1', { every: '6', source: 'scheduled' });
+  const p = plan(r, none, '07:20');
+  assert.deepEqual([p.phase.kind, p.outlook.none, stuckRide(p.ride, p.phase, p.outlook)], ['riding', true, { kind: 'noConnection', leg: 1 }]);
+  const card = liveActivityState(p.ride, p.phase, null, p.outlook, 10, at('07:20'));
+  assert.deepEqual([card.phase, card.right, card.thenText, card.nextLate, card.next, card.countTo], ['riding', '', 'No connection after 7:31am', true, 'No connection after 7:31am', at('07:26') / 1000]);
+  const follow = { kind: 'ride', ride: p.ride, walkAfter: 10, outlook: p.outlook };
+  const names = new Map();
+  const large = widgetView('Home', [], at('07:20'), follow, { trip: homeToOffice, slack: 1, names, counts: [] });
+  assert.deepEqual([large.entries[0].arrive, large.entries[0].thenText, large.entries[0].thenLate], ['', 'No connection after 7:31am', true]);
+  assert.deepEqual(large.timeline.filter(x => x.kind === 'ride').map(x => x.source), ['live', undefined]);
+  const share = shareView({ status: 'live', name: 'Lucas', at: at('07:20'), trip: homeToOffice, walkAfter: 10, follow, names: [], counts: [] }, at('07:20'));
+  assert.deepEqual([share.headline, share.color, share.phase, share.ridePhase.kind, share.ridePhase.leg, share.ogDescription],
+    ['No connection after 7:31am', 'red', '', 'riding', 0, 'No connection after 7:31am']);
+  const leg = timelineSteps({ legs: p.ride.legs, eta: p.phase.eta, enRoute: true, stuck: { kind: 'noConnection', leg: 1 } }, homeToOffice, 0, at('07:20')).filter(s => s.kind === 'leg')[1];
+  assert.deepEqual([leg.leg.source, leg.leg.every, leg.approx, leg.leg.label], [null, null, false, 'Orange']);
+  // One appears: the times are back.
+  const back = plan(p.ride, maps({ off: { o1: [0, 1] } }), '07:21');
+  assert.match(liveActivityState(back.ride, back.phase, null, back.outlook, 10, at('07:21')).right, /^arrive /);
+  assert.equal(stuckRide(back.ride, back.phase, back.outlook), null);
 });

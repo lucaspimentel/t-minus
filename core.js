@@ -2006,8 +2006,8 @@ export function timelineSteps(row, trip, slackMinutes, nowMs, names = new Map(),
       steps.push({ kind: 'walk', text, walking: true });
     }
     steps.push({
-      kind: 'leg', leg: unboarded(i) ? { ...leg, dep: null, arr: null } : skipped(i) ? { ...leg, arr: null } : leg,
-      minutes: unboarded(i) || skipped(i) ? null : rideMinutes(leg.dep, leg.arr), approx: !!leg.every, ...stopsOf(stopCounts[i]),
+      kind: 'leg', leg: unboarded(i) ? { ...leg, dep: null, arr: null, source: null, every: null } : skipped(i) ? { ...leg, arr: null } : leg,
+      minutes: unboarded(i) || skipped(i) ? null : rideMinutes(leg.dep, leg.arr), approx: !unboarded(i) && !!leg.every, ...stopsOf(stopCounts[i]),
       from: names.get(transit[i]?.stop) ?? null, to: names.get(transit[i]?.alight) ?? null,
     });
   });
@@ -2246,8 +2246,9 @@ export const skippedText = leg => `Not stopping at ${typeof leg.skipped === 'str
 export function stuckRide(ride, phase, outlook) {
   const broken = rideBroken(ride);
   if (!broken || phase.kind === 'done' || phase.kind === 'arrived') return broken;
-  const at = broken.kind === 'skipped' ? phase.kind === 'riding' : phase.kind === 'transfer' && !!outlook?.none;
-  return at && phase.leg === broken.leg ? broken : null;
+  if (broken.kind === 'skipped') return phase.kind === 'riding' && phase.leg === broken.leg ? broken : null;
+  const next = phase.kind === 'riding' ? phase.leg + 1 : phase.kind === 'transfer' ? phase.leg : -1;
+  return outlook?.none && next === broken.leg ? broken : null;
 }
 // The first leg a ride can't finish: { kind: 'noConnection' | 'skipped', leg } or null.
 export function rideBroken(ride) {
@@ -3297,7 +3298,7 @@ function rideCardFields(ride, legs, phase, stops, outlook, eta, nowMs) {
     head: '', countTo: 0, countAfter: false, headTime: '', long: '', headsign: '', right: '', note: '', emoji: '', islandText: '',
     then: [], thenText: '', thenState: '', nextWarn: false, nextLate: false, dropOff: '',
   };
-  const line = (leg, long) => Object.assign(out, { long, headsign: leg.headsign ?? '', right: arrive, emoji: modeEmoji(leg) });
+  const line = (leg, long) => Object.assign(out, { long, headsign: leg.headsign ?? '', right: outlook?.none ? '' : arrive, emoji: modeEmoji(leg) });
   const { cancelled, missed } = connectionNote(outlook, ride);
   const gone = cancelled ?? missed;
   switch (phase.kind) {

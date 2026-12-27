@@ -93,8 +93,12 @@ State" · "Orange Line skips your stop".
 A stuck ride's timeline (the ride card, the large widget, the share page; `stuckRide`,
 `timelineSteps`) keeps no time that no longer holds: no arrival; with a skipped drop-off, none at
 that stop; held with no connection, none on the leg that can't be boarded or those after it, nor its
-ride time; the transfer beside either says "Walk 3 min" or "Transfer", without spare time. While
-still riding toward a connection that is already gone, the times stay.
+ride time; the transfer beside either says "Walk 3 min" or "Transfer", without spare time. The
+same holds while still riding toward a connection that is gone (2026-12-27): the ridden vehicle
+keeps its times, the arrival is hidden on every surface (the cards', island's and widgets'
+"arrive …" too), the share's headline is "No connection after 7:31am" with the rider shown aboard,
+and the times return if a connection appears. A leg that can't be boarded has no source badge
+("EVERY 6 MIN", "SCHEDULED"), riding or in the transfer; its line name and stops stay.
 
 Vehicle names and headsigns (`lineLabel` + `toward` on full text lines, `vehicleArrow` on tight
 ones):
@@ -2166,7 +2170,7 @@ widgets; APNs instead of Web Push). Plan for the later phases (leave-time Live A
   `core.js`): riding, "Get off in 5 stops · 9 min" (the countdown to the drop-off after the stop
   count), "Get off next stop · 2 min", "Get off here", "Get off in 9 min" without a stop list;
   the line "● Orange Line toward Oak Grove" with the trip's arrival ("arrive 7:21pm", the item
-  the old card lacked); the connection "then ● Bus 132 6:38pm · 4 min to spare" ("· tight",
+  the old card lacked; none while there's no connection, 2026-12-27); the connection "then ● Bus 132 6:38pm · 4 min to spare" ("· tight",
   "(missed 6:38pm)" amber; "No connection after 6:31pm"; the headline stays white while riding).
   The transfer: "Bus 132 in 6 min · 6:38pm", the line, the note "4 min to spare" / "tight" /
   "Missed the 6:38pm" (amber, the headline too; from 2026-11-08 and the build after 54, a missed
@@ -2811,7 +2815,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   share: the app forgets it without a `DELETE`, and the server ends it 30 min after the arrival. No answer at "Did you get on?": the page assumes the rider is on board
   ("not confirmed") until the app says so, however long ago; "Missed it" ends it.
 - A ride that can't be finished (no connection left, 2026-12-26): the page says so as its headline
-  ("No connection after 7:31am", red, never "Arrived"), the link preview is the page's title and
+  ("No connection after 7:31am", red, never "Arrived"; also while still on the vehicle before,
+  2026-12-27), the link preview is the page's title and
   that line, and the share ends at the old ETA (no 30 min after).
 - **The page (`share.html`, `share.js`):** "Lucas shared a ride" with a green Live pill (blank name:
   "Shared ride"); the route map (the trip's shapes, its stops, the MBTA positions of the ride's own vehicles only,
