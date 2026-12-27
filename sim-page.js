@@ -7,7 +7,7 @@
 // location and pushes, `server` the in-page server's store, `snaps` and `snap:<id>`).
 import { createFakeMbta, scenarioFromSchedules, staticFromIncluded, mergeTripStops, applyTweaks } from './sim-mbta.js?v=0b8af03c1a';
 import { PRESETS } from './sim-presets.js?v=5660e01e49';
-import { tripShape, legQuery, simDayQuery, serviceDate, pickSnapshot, offsetPoint, legPoints, distanceMeters, ridePhase, nativeBoardingStep, GEOFENCE_METERS } from './core.js?v=26e4ee35ff';
+import { tripShape, legQuery, simDayQuery, serviceDate, pickSnapshot, offsetPoint, legPoints, distanceMeters, ridePhase, nativeBoardingStep, GEOFENCE_METERS } from './core.js?v=a007c3588c';
 
 export const SIM_PREFIX = 't-minus-sim:';
 export const SIM_CTL = 't-minus-simctl';

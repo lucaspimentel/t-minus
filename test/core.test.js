@@ -3973,6 +3973,16 @@ test('trackLegs: a skipped record first seen after the leg arrived doesn\'t take
   assert.equal(track(ride('o1', { skipped: 'State' }), '07:50').skipped, 'State');
 });
 
+test('trackLegs: a CANCELLED trip first seen after the leg arrived doesn\'t take the ride back', () => {
+  const { maps, ride, plan } = CX;
+  const whole = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  assert.deepEqual(legIds(plan(ride(), whole, '07:47').ride), ['b1', 'o3']); // o1 arrives 7:46
+  const p = plan(ride(), whole, '07:50');
+  assert.deepEqual([legIds(p.ride), p.ride.legs[1].cancelled, p.phase.kind], [['b1', 'o1'], undefined, 'walking']);
+  // Already flagged: held.
+  assert.equal(trackLegs(ride('o1', { cancelled: true }).legs, CX.transit, whole, null, at('07:50'))[1].cancelled, true);
+});
+
 test('planRide: of two cancelled trips, restoring one keeps the other out', () => {
   const { maps, ride, plan } = CX;
   const off = ids => ({ off: Object.fromEntries(ids.map(id => [id, [0, 1]])), rel: 'CANCELLED' });

@@ -431,8 +431,9 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
   that merely disappears means nothing; a live time for the same trip at the same station wins over
   the record, in either order, e.g. skipped on one platform and predicted on another) flags a later
   leg not yet boarded (`trackLegs`: leg `cancelled`; up to `CANCEL_LATE_MIN` = 2 after its
-  departure for the boarding stop). A `CANCELLED` drop-off (the whole trip) flags it whatever the
-  time while the boarding was only assumed (the app was closed past the departure). A boarding the
+  departure for the boarding stop). A `CANCELLED` drop-off (the whole trip) flags it until
+  `CANCEL_LATE_MIN` after its arrival while the boarding was only assumed (the app was closed
+  past the departure). A boarding the
   rider is known to have made (left and picked, or got off) is never cancelled or skipped by
   `CANCELLED`. The flag stays until a live prediction returns. The connection is then re-planned like a missed one, the rider's own pick
   included (`transferOutlook`), and the ride keeps a note (`cancelled: { [leg]: { dep, label,

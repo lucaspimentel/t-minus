@@ -2170,7 +2170,7 @@ export function migrateEnRoute(all) {
 // CANCEL_LATE_MIN after its departure, later the boarding already assumed stands), `skipped`
 // (the drop-off's name) on the ridden vehicle, newly only up to CANCEL_LATE_MIN after its arrival
 // (a finished leg isn't gone back to). A CANCELLED drop-off (the whole trip) also cancels a later
-// leg whose boarding was only assumed, whatever the time: it never ran. It never skips, and never
+// leg whose boarding was only assumed, until that same moment: it never ran. It never skips, and never
 // takes the rider off a vehicle they're known to be on (got off it, or it left and they're on
 // leg 0 or picked it). Only a usable live record clears a flag.
 export const CANCEL_LATE_MIN = 2;
@@ -2203,10 +2203,11 @@ export function trackLegs(legs, transit, tripsMaps, memory = null, nowMs = null)
     const aboard = leg.off != null || (nowMs != null && nowMs >= leg.dep && (i === 0 || !!leg.picked));
     const waiting = i > 0 && (nowMs == null || nowMs < leg.dep);
     const justLeft = i > 0 && !waiting && nowMs < leg.dep + CANCEL_LATE_MIN * MIN;
-    if (i > 0 && !aboard && (alight?.whole || (waiting && (boardOut || alightOut)) || (justLeft && boardOut))) out.cancelled = true;
+    const finished = nowMs != null && nowMs >= out.arr + CANCEL_LATE_MIN * MIN; // not gone back to
+    if (i > 0 && !aboard && ((alight?.whole && !finished) || (waiting && (boardOut || alightOut)) || (justLeft && boardOut))) out.cancelled = true;
     else {
       if (live(board) && !alightOut) delete out.cancelled;
-      if (alightOut && !alight.whole && !out.cancelled && (nowMs == null || nowMs < out.arr + CANCEL_LATE_MIN * MIN)) out.skipped = alight.name ?? true;
+      if (alightOut && !alight.whole && !out.cancelled && !finished) out.skipped = alight.name ?? true;
     }
     if (live(alight)) delete out.skipped;
     return out;
