@@ -1200,9 +1200,9 @@ test('a detected boarding waits for the server\'s answer about the bus', async (
 // ---------- a followed ride and what was detected while open ----------
 
 // A tracked ride the server follows (POSTed with its card token), on the Orange at 7:35.
-async function followedRide(page) {
+async function followedRide(page, stub = {}) {
   const calls = await fakeServer(page);
-  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, widget: true, locStatus: 'whenInUse' });
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, widget: true, locStatus: 'whenInUse', ...stub });
   await openApp(page, { time: '07:00' });
   await boardTheBus(page);
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:en-route')).home.alert?.sync ?? '')).toContain('cd'.repeat(40));
@@ -1259,6 +1259,87 @@ async function serverRides(page, answer) {
     return route.fulfill({ json: { ride: await answer() }, headers: { 'access-control-allow-origin': '*' } });
   });
 }
+
+// Reopened at 8:10, the ride over by its stored times (7:57), the MBTA's answers held: the page can't
+// tell yet whether it was re-planned.
+for (const later of [false, true]) {
+  test(`a finished ride reopened: no bar and its Live Activity left alone until the data arrives${later ? ', then its card (re-planned)' : ', then it is over'}`, async ({ page }) => {
+    const calls = await followedRide(page);
+    const posted = ridePosts(calls).find(c => c.method === 'POST').body.ride;
+    const lateRide = { ...posted, legs: posted.legs.map((l, i) => (i ? { ...l, tripId: 'OLin-0802', dep: l.dep + 30 * 60_000, arr: l.arr + 30 * 60_000, picked: true } : l)) };
+    let answer, reply;
+    const answered = new Promise(resolve => { answer = resolve; });
+    const replied = new Promise(resolve => { reply = resolve; });
+    await serverRides(page, async () => { await answered; return later ? lateRide : posted; });
+    const url = page.url();
+    await page.goto('/manifest.json');
+    await page.context().route('https://api-v3.mbta.com/**', async route => { await replied; return route.fallback(); });
+    await page.clock.setSystemTime(at('08:10'));
+    await page.goto(url);
+    const quiet = async () => {
+      await tick(page, 1000);
+      await expect(page.locator('#enroute')).toBeHidden();
+      await expect(page.locator('.row.ride')).toHaveCount(0);
+      expect((await activityCalls(page)).some(c => c.call === 'end')).toBe(false);
+    };
+    await quiet(); // the server is asked
+    if (!later) {
+      answer();
+      await quiet(); // it knows no better: the MBTA's data next
+    }
+    answer();
+    reply();
+    if (later) {
+      await expect.poll(async () => { await tick(page, 500); return page.locator('.row.ride').count(); }).toBe(1);
+      expect((await activityCalls(page)).some(c => c.call === 'end')).toBe(false);
+    } else {
+      await expect.poll(async () => { await tick(page, 500); return (await activityCalls(page)).some(c => c.call === 'end'); }).toBe(true);
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:en-route') ?? '{}').home)).toBeUndefined();
+      await expect(page.locator('#enroute')).toBeVisible();
+    }
+  });
+}
+
+test('a swiped-away card is offered again once the reopened ride turns out to be on', async ({ page }) => {
+  const calls = await followedRide(page, { leave: true });
+  const posted = ridePosts(calls).find(c => c.method === 'POST').body.ride;
+  const lateRide = { ...posted, legs: posted.legs.map((l, i) => (i ? { ...l, tripId: 'OLin-0802', dep: l.dep + 30 * 60_000, arr: l.arr + 30 * 60_000, picked: true } : l)) };
+  let answer;
+  const answered = new Promise(resolve => { answer = resolve; });
+  await serverRides(page, async () => { await answered; return lateRide; });
+  await page.addInitScript(() => { window.fakeDismissed = [{ id: 'act1' }]; });
+  const url = page.url();
+  await page.goto('/manifest.json');
+  await page.clock.setSystemTime(at('08:10'));
+  await page.goto(url);
+  await tick(page, 1000);
+  await expect(page.locator('#toast')).not.toContainText('Lock Screen card closed');
+  answer();
+  await expect.poll(async () => { await tick(page, 300); return page.locator('#toast').innerText(); }).toContain('Lock Screen card closed');
+});
+
+test('a known cancelled bus goes with the widget\'s request, for half an hour, and with the next bell', async ({ page }) => {
+  const calls = await fakeServer(page);
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, widget: true });
+  const scenario = commute();
+  await openApp(page, { time: '06:50', scenario });
+  await notifyMe(page);
+  const last = async () => (await page.evaluate(() => window.widgetBodies ?? [])).at(-1);
+  await expect.poll(async () => (await last())?.state?.pinned).toBe(true);
+  expect((await last()).dropped).toBeUndefined();
+  expect(calls.find(c => c.path === '/reminders').body.dropped).toBeUndefined();
+  cancelTrip(tripOf(scenario, '132in-0708'));
+  await tickTo(page, '06:55');
+  const dropped = [{ tripId: '132in-0708', dep: at('07:08') }];
+  await expect.poll(async () => (await last()).dropped).toEqual({ home: dropped });
+  const next = page.locator('.row:not(.cancelled)').first();
+  await next.locator('.row-toggle').click();
+  await next.getByRole('button', { name: 'Track', exact: true }).click();
+  await tick(page, 200);
+  await expect.poll(() => calls.filter(c => c.method === 'POST' && c.path === '/reminders').at(-1).body.dropped).toEqual(dropped);
+  await tickTo(page, '07:39');
+  await expect.poll(async () => (await last()).dropped).toBeUndefined();
+});
 
 test('the server\'s ride isn\'t taken over a change made while it was asked', async ({ page }) => {
   const calls = await followedRide(page);

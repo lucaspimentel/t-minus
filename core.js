@@ -1869,9 +1869,11 @@ export function predictionQuery(leg) {
 
 // Rows straight from each transit leg's predictions and schedules documents (either may be
 // missing): the notification server's view of a trip.
-export function rowsFromDocs(trip, predictionDocs, scheduleDocs, timingIdx, nowMs, slackMinutes, count = MAX_DEPARTURE_COUNT, enRoute = null) {
+export function rowsFromDocs(trip, predictionDocs, scheduleDocs, timingIdx, nowMs, slackMinutes, count = MAX_DEPARTURE_COUNT, enRoute = null, dropped = []) {
   const { transit } = tripShape(trip);
-  const vehicles = tripVehicles(transit, transit.map((l, i) => mergeTrips(predictionDocs?.[i], scheduleDocs?.[i])), null, nowMs);
+  const maps = transit.map((l, i) => mergeTrips(predictionDocs?.[i], scheduleDocs?.[i]));
+  // `dropped`: first vehicles known cancelled (droppedTrips), which the schedule would offer again.
+  const vehicles = withoutCancelled(tripVehicles(transit, maps, null, nowMs), [dropped], maps, transit);
   return tripRows(trip, vehicles, timingIdx, nowMs, slackMinutes, count, enRoute);
 }
 
@@ -2107,6 +2109,14 @@ export function keptCancelled(list, maps, transit, nowMs) {
   return (Array.isArray(list) ? list : []).filter(e => e?.legs?.length === transit.length && nowMs < e.firstDep + CANCELLED_KEEP_MIN * MIN
     && !running(maps[0]?.get(e.legs[0].tripId), transit[0]));
 }
+// The cancelled rides kept, as the server and the native code get them: [{ tripId, dep }] (`dropped`).
+// Trip ids repeat every day, so each counts only until CANCELLED_KEEP_MIN after its departure.
+const MAX_DROPPED = 20;
+const droppedNow = (d, nowMs) => nowMs < d.dep + CANCELLED_KEEP_MIN * MIN;
+export const droppedList = (entries, nowMs) => (entries ?? []).map(e => ({ tripId: e.legs[0].tripId, dep: e.firstDep })).filter(d => droppedNow(d, nowMs)).slice(-MAX_DROPPED);
+export const droppedTrips = (dropped, nowMs) => (dropped ?? []).filter(d => droppedNow(d, nowMs)).map(d => d.tripId);
+export const validDropped = list => Array.isArray(list) && list.length <= MAX_DROPPED
+  && list.every(d => typeof d?.tripId === 'string' && d.tripId && d.tripId.length <= 200 && Number.isFinite(d.dep));
 export const cancelledRowShown = (entry, nowMs) => !!entry.belled && nowMs < entry.firstDep + MISSED_MINUTES * MIN;
 // After that, "Your 7:12am bus was cancelled" instead, unless the row was seen or the notice
 // closed (`seen`), until the entry goes. Never both.
@@ -3585,10 +3595,13 @@ export function shownTrip(nowMs, cfg, oneOffAt, override, lastUsed, located = -1
 // The widget's request (`POST /api/widget`; the app writes it to the shared keychain): the trips as on
 // the main screen (the one-off last), the stop slack and the trip choice's inputs, and the ride
 // state the widget follows (`state`, widgetState; null: leave times).
-export function widgetRequest(cfg, oneOffAt, override, lastUsed, state = null) {
+// `dropped`: the first vehicles known cancelled, by trip id ({ [ref]: droppedList }), when there are any.
+export function widgetRequest(cfg, oneOffAt, override, lastUsed, state = null, dropped = {}) {
+  const lists = Object.entries(dropped).filter(([ref, l]) => l.length && cfg?.trips?.some(t => t.id === ref));
   return {
     trips: cfg?.trips ?? [], stopSlackMinutes: cfg ? stopSlackMinutes(cfg) : DEFAULT_STOP_SLACK_MINUTES,
     oneOffAt: oneOffAt ?? null, override: override ?? null, lastUsed: typeof lastUsed === 'string' ? lastUsed : null, state,
+    ...(lists.length && { dropped: Object.fromEntries(lists) }),
   };
 }
 
@@ -3657,6 +3670,7 @@ export function widgetRequestError(b) {
   if (b.oneOffAt != null && !Number.isFinite(b.oneOffAt)) return 'oneOffAt is invalid';
   if (b.override != null && !(typeof b.override.id === 'string' && Number.isFinite(b.override.setAt))) return 'override is invalid';
   if (b.lastUsed != null && typeof b.lastUsed !== 'string') return 'lastUsed is invalid';
+  if (b.dropped != null && !(typeof b.dropped === 'object' && !Array.isArray(b.dropped) && Object.keys(b.dropped).length <= 50 && Object.values(b.dropped).every(validDropped))) return 'dropped is invalid';
   if (b.state != null) return typeof b.state === 'object' ? widgetStateError(b.state, b.trips) : 'state is invalid';
   return null;
 }
@@ -4808,7 +4822,7 @@ export function nativeBoardingStep(input) {
   }
   if (!s) return JSON.stringify({ session: null, wants: boardingWants(null, nowMs), actions });
   // Trip ids repeat the next day: forgotten as the page forgets them.
-  if (s.dropped?.length) s = { ...s, dropped: s.dropped.filter(d => nowMs < d.dep + CANCELLED_KEEP_MIN * MIN) };
+  if (s.dropped?.length) s = { ...s, dropped: s.dropped.filter(d => droppedNow(d, nowMs)) };
   const commit = (next, toast, sig, what, extra = {}) => {
     const prev = s.enRoute;
     const pending = { undoId: `${nowMs}:${what}`, tripRef: s.tripRef, tripName: s.trip.name, toast, at: nowMs, state: next, base: boardingBase(prev), from: s.pending?.from ?? s.armed ?? boardingBase(prev), undo: prev, sig, ...(s.pending?.cancelled && { cancelled: s.pending.cancelled }), ...extra };

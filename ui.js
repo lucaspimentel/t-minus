@@ -2,7 +2,7 @@
 // route map widget and the base map. No app state: callers pass in what varies.
 import {
   DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, nameBoxAt, mapObstacles, roadShields, shieldWidth, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
-} from './core.js?v=a87f28a8e6';
+} from './core.js?v=0cd8c80b32';
 
 export function el(tag, cls, text) {
   const e = document.createElement(tag);

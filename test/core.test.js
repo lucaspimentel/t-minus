@@ -2818,6 +2818,26 @@ test('widgetRequest / widgetRequestError: the trips and the choice\'s inputs', (
   assert.equal(widgetRequestError({ ...b, trips: EXAMPLE.trips }), 'trips is invalid'); // without ids
   assert.equal(widgetRequest(cfg, null, null, 1).lastUsed, null);
   assert.equal(widgetRequestError(null), 'trips is invalid');
+  // `dropped`: only the saved trips' non-empty lists.
+  const d = [{ tripId: 'b1', dep: 5 }];
+  const sent = widgetRequest(cfg, null, null, null, null, { home: d, office: [], gone: d });
+  assert.deepEqual(sent.dropped, { home: d });
+  assert.equal(widgetRequestError(sent), null);
+  for (const dropped of ['x', [], { home: 'x' }, { home: [{ tripId: '', dep: 5 }] }, { home: [{ tripId: 'b1' }] }]) {
+    assert.equal(widgetRequestError({ ...b, dropped }), 'dropped is invalid', JSON.stringify(dropped));
+  }
+});
+
+test('droppedList, droppedTrips: the cancelled first vehicles, until 30 min after their departure', () => {
+  const entry = { legs: [{ tripId: 'b1' }, { tripId: 'o1' }], firstDep: at('07:10'), belled: true };
+  const list = droppedList([entry], at('07:39'));
+  assert.deepEqual(list, [{ tripId: 'b1', dep: at('07:10') }]);
+  assert.deepEqual(droppedList([entry], at('07:40')), []);
+  assert.deepEqual(droppedTrips(list, at('07:39')), ['b1']);
+  assert.deepEqual(droppedTrips(list, at('07:40')), []); // trip ids repeat every day
+  assert.deepEqual([droppedTrips(null, 0), droppedList(null, 0)], [[], []]);
+  assert.equal(droppedList(Array(30).fill(entry), at('07:00')).length, 20);
+  assert.equal(validDropped(Array(21).fill(list[0])), false);
 });
 
 test('widgetState: the one state the widget follows, ride first; only what the server needs', () => {
@@ -4240,7 +4260,7 @@ test('no connection while still riding: no arrival on any surface; the badge gon
   assert.equal(stuckRide(back.ride, back.phase, back.outlook), null);
 });
 
-import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, syncLegs, adoptRide, stateSig, rideBackMinutes, serviceDayEnd, cancelledEntry } from '../core.js';
+import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, syncLegs, adoptRide, stateSig, rideBackMinutes, serviceDayEnd, cancelledEntry, droppedList, droppedTrips, validDropped } from '../core.js';
 
 test('the cancelled notice: 5 to 30 min after the departure, unless the row was seen or it was closed; never with the row', () => {
   const entry = { belled: true, firstDep: at('07:12'), legs: [{ label: 'Bus 132' }] };

@@ -5,7 +5,7 @@
 import {
   validateConfig, TRIP_ID_RE, legsKey, tripShape, legQuery, predictionQuery, scheduleWindow, rideBackMinutes, serviceDayEnd, rowsFromDocs, reminderStep, reminderText, reminderPollMs,
   headsUpsDue, remHeadsUps, testPushText, TEST_PUSH_DELAY_MS, routeDistances, NEARBY_ME_DEGREES,
-  checkRide, firstCancelled, cancelTarget, mergeTrips, planRide, rideBody, rideBroken, ridePhase, transferOutlook, rideStops, rideStopsQuery, rideAlertStep, liveActivityState,
+  checkRide, firstCancelled, cancelTarget, droppedTrips, validDropped, CANCELLED_KEEP_MIN, enRouteActive, mergeTrips, planRide, rideBody, rideBroken, ridePhase, transferOutlook, rideStops, rideStopsQuery, rideAlertStep, liveActivityState,
   leavePhase, leaveActivityState, leaveCancelledState, leaveCardStarts, leaveCardEarly, leaveStartText, LEAVE_CARD_EARLY_MIN, REMINDER_MISSING, askActivityState, ASK_MINUTES, LIVE_SOON_MS,
   rideAlertText, nextPush, RIDE_POLL_MS, MBTA_PROXY_PATHS, CACHE_CLASSES, proxyRequestError, mbtaCacheKey,
   transitNetwork, planTrips, pointEnds, nextWeekday, optionToForm, formToTrip, timedOptions, TIMED_WINDOW_MIN,
@@ -23,6 +23,7 @@ const AUTO_BELL_ROWS = 100; // rows searched for the auto-bell's ride (4 h of a 
 const RATE_LIMIT = 30; // requests per IP per minute
 const MAX_BODY = 16 * 1024;
 const RETRY_MS = 20_000; // after an MBTA error
+const CANCELLED_WAIT_MS = 2 * MIN; // a known cancellation waits this long for the next ride (the MBTA unreachable)
 const MAX_TESTS = 100; // pending test notifications, in memory only
 const SEND_TIMEOUT_MS = 30_000;
 const LOG_MAX = 50; // sent pushes kept per phone (24 h)
@@ -173,8 +174,9 @@ function pendingView(e, t) {
 }
 
 // A followed ride past its last connection, kept a while for its re-plans (`keptUntil`): not one
-// being followed any more (the list, the per-phone limit, the auto-bell).
-const listed = e => !e.keptUntil;
+// being followed any more (the list, the per-phone limit, the auto-bell). Nor a cancelled ride's reminder kept only to end
+// its card (`ending`).
+const listed = e => !e.keptUntil && !e.ending;
 const nearBoston = (lat, lon) => lat >= 41.5 && lat <= 43.5 && lon >= -72.5 && lon <= -69.5;
 const TRANSIT_KINDS = /^(highway=(bus_stop|platform)|public_transport=|railway=(station|halt|stop|tram_stop|subway_entrance|platform)|amenity=(bus_station|shelter))/;
 const round5 = x => Number(Number(x).toFixed(5));
@@ -402,6 +404,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     if (b.tripName != null && (typeof b.tripName !== 'string' || b.tripName.length > 100)) return 'tripName is invalid';
     if (b.startToken != null && !validToken(b.startToken)) return 'startToken is invalid';
     if (b.requestId != null && !(typeof b.requestId === 'string' && /^[\w-]{1,64}$/.test(b.requestId))) return 'requestId is invalid';
+    if (b.dropped != null && !validDropped(b.dropped)) return 'dropped is invalid';
     if (b.stopsAt != null) return stopSharesError(b.stopsAt, n); // the legs bar's stop shares (2026-11-13)
     return null;
   }
@@ -558,6 +561,9 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         // ride today" only when today's rows reach the end of service uncut).
         const large = url.searchParams.get('size') === 'large';
         const slack = body.stopSlackMinutes;
+        // A trip's first vehicles known cancelled: the app's, and the belled one the server remembers.
+        const bus = bellCancelled(body.state) ? body.state.target.legs[0] : null;
+        const droppedOf = trip => droppedTrips([...(body.dropped?.[trip.id] ?? []), ...(bus && trip.id === body.state.trip ? [bus] : [])], t);
         // The shown ride: { legs, nextDay } (a next-day row counts on that day's trips).
         const timeline = async (trip, docs, { legs, nextDay }) => ({
           trip, slack, names: stopNames(...docs.scheduleDocs, ...docs.predictions, ...(docs.nextDay ?? [])),
@@ -565,7 +571,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         });
         if (body.state) {
           const trip = cfg.trips.find(x => x.id === body.state.trip);
-          const { follow, docs } = await widgetFollowing(trip, body.state, slack, t);
+          const { follow, docs } = await widgetFollowing(trip, body.state, slack, t, droppedOf(trip));
           if (follow) {
             // `next`: widgetView shows it in the bell's and walking states only.
             const big = large && {
@@ -576,7 +582,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
           }
         }
         const trip = cfg.trips[shownTrip(t, cfg, body.oneOffAt, body.override, body.lastUsed)];
-        const { rows, docs } = await widgetRows(trip, slack, t);
+        const { rows, docs } = await widgetRows(trip, slack, t, droppedOf(trip));
         const big = large && url.searchParams.get('show') === 'timeline' && rows.length ? await timeline(trip, docs, rows[0]) : null;
         return reply(res, 200, widgetView(trip.name, rows, t, null, big));
       } catch (e) {
@@ -595,9 +601,11 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         const entries = store.forEndpoint(ep);
         const ids = entries.map(e => e.id);
         const shown = entries.filter(listed).length;
-        for (const e of entries) endCardNow(e, t);
+        const kept = entries.filter(e => (e.cancelled || e.ending) && cardUp(e));
+        for (const e of entries) if (!kept.includes(e)) endCardNow(e, t);
         store.deleteFor(ep);
         for (const id of ids) schedules.delete(id);
+        for (const e of kept) store.add(onlyEnding(e, t));
         return reply(res, 200, { deleted: shown });
       }
       return reply(res, 200, { now: t, entries: store.forEndpoint(ep).filter(listed).map(e => pendingView(e, t)), log: store.logFor(ep, t - DAY) });
@@ -659,7 +667,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     // trip ids; the app deletes it), tripName, key, leaveBy, dep, headsUps, timingIdx, legs }].
     if (req.method === 'POST' && path === '/bells') {
       if (!validSubscription(body?.subscription)) return reply(res, 400, { error: 'subscription is invalid' });
-      const bells = store.forEndpoint(body.subscription.endpoint).filter(e => e.kind !== 'ride' && e.auto && !e.cancelled)
+      const bells = store.forEndpoint(body.subscription.endpoint).filter(e => e.kind !== 'ride' && e.auto && !e.cancelled && listed(e))
         .map(e => ({ id: e.id, tripRef: e.auto.tripRef ?? null, tripName: e.tripName, key: e.key, leaveBy: e.leaveBy, dep: e.seen?.firstDep ?? e.auto.dep, headsUps: remHeadsUps(e), timingIdx: e.timingIdx, legs: e.seen?.legs ?? e.auto.legs }));
       return reply(res, 200, { bells });
     }
@@ -680,7 +688,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         leaveBy: body.leaveBy, headsUps: headsUpsDue(body.leaveBy, t), missing: 0, nextPollAt: t, createdAt: t,
         ...(body.firstTrip && { first: { tripId: body.firstTrip, ...(body.dep != null && { dep: body.dep }) } }),
         ...(body.startToken && { startToken: body.startToken }), ...(body.leaveBy <= t && { late: true }), ...(body.stopsAt && { stopsAt: body.stopsAt }),
-        ...(body.requestId && { requestId: body.requestId }),
+        ...(body.requestId && { requestId: body.requestId }), ...(body.dropped?.length && { dropped: body.dropped }),
       };
       store.add(rem);
       log(`reminder ${rem.id} for ${rem.key}, leave by ${new Date(rem.leaveBy).toISOString()}`);
@@ -894,7 +902,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       // `restartCard` ("Show again" in the app): a new start push at the next check; past the
       // leave-by, at "Departs in" (as a late bell).
       if (b?.restartCard) {
-        if (rem.asked || rem.started || !rem.startToken) return reply(res, 409, { error: "The card can't start now" });
+        if (rem.asked || rem.started || rem.ending || !rem.startToken) return reply(res, 409, { error: "The card can't start now" });
         rem.card = null;
         if (rem.left) { rem.left = false; rem.late = true; }
         rem.nextPollAt = t;
@@ -913,6 +921,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         rem.card = live
           ? { ...live, token: b.activity.token, error: null }
           : { token: b.activity.token, started: t, last: null, was: null, left: false, firstDep: null, sent: 0, error: null };
+        if (rem.ending) rem.nextPollAt = t; // the card a cancelled ride left: ended now
         log(`leave card token for ${rem.id}`);
       }
       store.update(rem);
@@ -925,9 +934,15 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       // `?reason=cancelled`: the app saw the ride cancelled; the next check tells the rider.
       if (rem && rem.kind !== 'ride' && url.searchParams.get('reason') === 'cancelled') {
         rem.cancelled = true;
+        rem.cancelledAt ??= t;
         rem.nextPollAt = t;
         store.update(rem);
         store.cancelledAdd(rem.id, serviceDayEnd(t));
+        return reply(res, 204, undefined);
+      }
+      // Cancelled: over, but its card is still to be ended.
+      if ((rem?.cancelled || rem?.ending) && cardUp(rem)) {
+        if (!rem.ending) store.update(onlyEnding(rem, t));
         return reply(res, 204, undefined);
       }
       if (rem && rem.kind !== 'ride' && url.searchParams.get('reason') !== 'started') endCardNow(rem, t);
@@ -1125,7 +1140,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // Each leg's predictions and today's schedules (the shared cache), and the trip's rows from
   // them (missed ones too), timed on the leg the page would pick from schedules. `toEnd`: the
   // rows are all of today's left (the window reaches the end of service, and `count` didn't cut them).
-  async function widgetDocs(trip, slack, t, count = WIDGET_ROWS + 1, get = publicMbta, state = null) {
+  async function widgetDocs(trip, slack, t, count = WIDGET_ROWS + 1, get = publicMbta, state = null, dropped = []) {
     const { transit } = tripShape(trip);
     const w = scheduleWindow(t, rideBackMinutes(state, t));
     const [predictions, scheduleDocs] = await Promise.all([
@@ -1134,7 +1149,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     ]);
     const timing = scheduleTimingLeg(trip, scheduleDocs);
     const alerts = tripAlerts(predictions, t);
-    const rows = rowsFromDocs(trip, predictions, scheduleDocs, timing, t, slack, count).map(r => withTripAlerts(r, alerts));
+    const rows = rowsFromDocs(trip, predictions, scheduleDocs, timing, t, slack, count, null, dropped).map(r => withTripAlerts(r, alerts));
     return { predictions, scheduleDocs, timing, rows, toEnd: w.coversEndOfService && rows.length < count };
   }
 
@@ -1152,16 +1167,17 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // The followed state now (widgetFollow), a ride with its legs refreshed by trip id, a missed
   // connection re-planned, and the ridden vehicle's stops (as checkFollowed); null: leave times.
   // Returns { follow, docs } (the docs read, for the large size's stop names).
-  async function widgetFollowing(trip, state, slack, t) {
+  async function widgetFollowing(trip, state, slack, t, dropped = []) {
     const { walkAfter } = tripShape(trip);
     state = withFollowed(state, trip);
-    const docs = await widgetDocs(trip, slack, t, undefined, undefined, state);
-    if (bellCancelled(state)) return { follow: null, docs };
+    const docs = await widgetDocs(trip, slack, t, undefined, undefined, state, dropped);
     let follow;
-    if (targetCancelled(state, trip, docs, t)) {
-      // The bell is off (leave times); walking goes on to the next ride.
-      const enRoute = state.asking ? null : cancelTarget(state, t);
-      const row = enRoute ? rowsFromDocs(trip, docs.predictions, docs.scheduleDocs, docs.timing, t, slack, undefined, enRoute).find(r => !r.missed && r.legs[0].tripId !== state.target.legs[0].tripId) : null;
+    if (bellCancelled(state) || targetCancelled(state, trip, docs, t)) {
+      // The bell is off (leave times); walking goes on to the next ride, also from the question. Its
+      // half hour runs from the departure at the latest: this state stays until the app is opened.
+      const next = cancelTarget(state, Math.min(t, state.target.legs[0].dep));
+      const enRoute = next && enRouteActive(next, walkAfter, t) ? next : null;
+      const row = enRoute ? rowsFromDocs(trip, docs.predictions, docs.scheduleDocs, docs.timing, t, slack, undefined, enRoute, dropped).find(r => !r.missed && r.legs[0].tripId !== state.target.legs[0].tripId) : null;
       follow = row ? { kind: 'walk', row, enRoute } : null;
     } else follow = widgetFollow(state, docs.rows, walkAfter, t);
     if (follow?.kind !== 'ride') return { follow, docs };
@@ -1197,10 +1213,10 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // The trip's next WIDGET_ROWS upcoming rows (missed ones left out); once today's service runs
   // out, the next service day's first ones.
   // Returns { rows, docs } (the docs read, `nextDay` too, for the large size's stop names).
-  async function widgetRows(trip, slack, t) {
+  async function widgetRows(trip, slack, t, dropped = []) {
     const { transit } = tripShape(trip);
     const w = scheduleWindow(t);
-    const docs = await widgetDocs(trip, slack, t);
+    const docs = await widgetDocs(trip, slack, t, undefined, undefined, null, dropped);
     const rows = docs.rows.filter(r => !r.missed).slice(0, WIDGET_ROWS);
     if (rows.length >= WIDGET_ROWS || !w.coversEndOfService) return { rows, docs };
     const nextDay = await Promise.all(transit.map(l => publicMbta('/schedules', { ...legQuery(l), ...winOf(nextServiceWindow(t)) })));
@@ -1423,24 +1439,36 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     return true;
   }
 
+  // The departure of a reminder's ride, as last known.
+  const remDep = rem => rem.seen?.firstDep ?? rem.auto?.dep ?? rem.card?.firstDep ?? rem.first?.dep;
+  // Its trip's rows, without the first vehicles the app knew were cancelled (and `also`).
+  const remRows = (rem, docs, t, enRoute = null, also = []) => rowsFromDocs(rem.trip, docs.predictions, docs.schedules, rem.timingIdx, t, rem.stopSlackMinutes, undefined, enRoute, [...droppedTrips(rem.dropped, t), ...also]);
+
   // Updates rem for its next poll; returns true when it was dropped.
   async function check(rem) {
     const t = now();
+    if (rem.ending) return endCancelledCard(rem, t);
+    const legs = rem.seen?.legs ?? rem.auto?.legs
+      ?? (rem.first ? [{ tripId: rem.first.tripId, dep: rem.first.dep ?? Infinity }] : rem.timingIdx === 0 ? [{ tripId: rem.key, dep: Infinity }] : null);
     let docs;
     try { docs = await fetchDocs(rem, t, rem.leaveBy); } catch (e) {
       log(`${rem.id}: ${e.message}`);
-      // Cancelled and its departure past: nothing left to tell.
-      if (rem.cancelled && t >= (rem.seen?.firstDep ?? rem.auto?.dep ?? rem.card?.firstDep ?? rem.first?.dep ?? Infinity)) return drop(rem);
+      // Cancelled (the app saw it): told without the next ride after CANCELLED_WAIT_MS, or at the
+      // leave-by, but not before a second try; past its departure it ends quietly.
+      if (rem.cancelled) {
+        rem.cancelledAt ??= t;
+        const due = t >= Math.min(rem.cancelledAt + CANCELLED_WAIT_MS, rem.leaveBy);
+        if (t >= (remDep(rem) ?? Infinity) || (due && rem.cancelTried)) return cancelledNow(rem, null, legs, t);
+        rem.cancelTried = true;
+      }
       rem.nextPollAt = t + RETRY_MS;
       return false;
     }
     rem.lastCheckAt = t;
     // Cancelled (the MBTA's record, or the app saw it): before anything else reads the ride.
-    const legs = rem.seen?.legs ?? rem.auto?.legs
-      ?? (rem.first ? [{ tripId: rem.first.tripId, dep: rem.first.dep ?? Infinity }] : rem.timingIdx === 0 ? [{ tripId: rem.key, dep: Infinity }] : null);
     const { transit } = tripShape(rem.trip);
     if (rem.cancelled || (legs && firstCancelled(legs, transit[0], mergeTrips(docs.predictions?.[0], docs.schedules?.[0]), t))) return cancelledNow(rem, docs, legs, t);
-    const found = withTripAlerts(rowsFromDocs(rem.trip, docs.predictions, docs.schedules, rem.timingIdx, t, rem.stopSlackMinutes).find(r => r.key === rem.key) ?? null, tripAlerts(docs.predictions, t));
+    const found = withTripAlerts(remRows(rem, docs, t).find(r => r.key === rem.key) ?? null, tripAlerts(docs.predictions, t));
     const row = found && { ...found, legs: withStopShares(found.legs, rem.stopsAt) }; // the legs bar's dots (2026-11-13)
     // The ride as last seen (its departure, and its legs for the question once it's gone).
     if (row) rem.seen = { firstDep: row.firstDep, legs: row.legs, eta: row.eta };
@@ -1462,6 +1490,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     if (rem.card?.token) {
       const done = await cardStep(rem, step, row, t);
       if (done === 'dropped') return true;
+      if (done === 'ending') return false;
       if (done === 'kept') return schedule(rem, t);
     } else if (row && leaveCardStarts(rem, step, t) && await startCard(rem, step, row, t)) {
       // `quiet`: only the card (and the app) showed this leave-by, no notification did.
@@ -1504,8 +1533,9 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // ---------- leave cards (a reminder's Live Activity, iOS Phase 3a) ----------
 
   // Sends a Live Activity push to `token`; the error text, or null when sent. Starts, alerts
-  // and ends go to the phone's push log (sent or failed), quiet updates only when they fail.
-  async function sendCard(rem, token, payload, t) {
+  // and ends go to the phone's push log (sent or failed), quiet updates only when they fail
+  // (`quiet`: a retry, its failure not logged there again).
+  async function sendCard(rem, token, payload, t, { quiet = false } = {}) {
     const aps = payload.body.aps;
     const entry = { at: t, ref: rem.id, kind: 'activity', tripName: rem.tripName ?? null, title: `Live Activity: ${aps.alert?.title ?? aps['content-state'].title}`, body: aps.alert?.body ?? aps['content-state'].sub };
     const record = extra => { try { store.logPush(rem.subscription.endpoint, { ...entry, ...extra }, t - DAY, LOG_MAX); } catch (e) { log(`push log: ${e.message}`); } };
@@ -1514,7 +1544,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     } catch (e) {
       const error = `${e.statusCode ?? ''} ${e.reason ?? e.message ?? ''}`.trim().slice(0, 200);
       log(`leave card ${aps.event} for ${rem.id} failed: ${error}`);
-      record({ ok: false, error });
+      if (!quiet) record({ ok: false, error });
       return { error, gone: e.statusCode === 410 };
     }
     if (aps.event !== 'update' || aps.alert) record({ ok: true });
@@ -1543,10 +1573,10 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
 
   // An update (or end) to the card; false when it failed (a dead token is dropped: notifications
   // take over).
-  async function cardPush(rem, push, t) {
-    const failed = await sendCard(rem, rem.card.token, apnsActivityPush({ nowMs: t, ...push }), t);
+  async function cardPush(rem, push, t, opts) {
+    const failed = await sendCard(rem, rem.card.token, apnsActivityPush({ nowMs: t, ...push }), t, opts);
     if (failed) {
-      rem.card = { ...rem.card, error: failed.error, ...(failed.gone && { token: null }) };
+      rem.card = { ...rem.card, error: failed.error, ...(failed.gone && { token: null, dead: true }) };
       return false;
     }
     rem.card = { ...rem.card, error: null, sent: (rem.card.sent ?? 0) + 1, ...(push.event === 'update' && { last: push.state }) };
@@ -1554,32 +1584,59 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   }
 
   // "Ride cancelled", with the next ride (`next`, when there is one): an alert on the leave card,
-  // ended 2 min later, or else (or when that update fails) the notification. One of the two.
+  // ended 2 min later, or else (or when that update fails) the notification. One of the two. The
+  // reminder is done: returns true when it was dropped (endCancelledCard).
   async function cancelCard(rem, next, t) {
     const alert = reminderText('cancelled', rem.tripName, next, t);
     const state = leaveCancelledState(rem.card?.last, next ? alert.body : undefined);
-    if (rem.card?.token && await cardPush(rem, { event: 'update', state, urgent: true, alert }, t)) {
-      await cardPush(rem, { event: 'end', state, dismissAt: t + 2 * MIN }, t);
-    } else await push(rem, 'cancelled', next, t);
+    if (!(rem.card?.token && await cardPush(rem, { event: 'update', state, urgent: true, alert }, t))) await push(rem, 'cancelled', next, t);
+    return endCancelledCard(rem, t, { state, linger: 2 * MIN });
+  }
+
+  // A leave card on the phone: with its token, or started and the token still to come (`dead`: APNs
+  // said it's gone).
+  const cardUp = rem => rem.kind !== 'ride' && !!rem.card && !!(rem.card.token || (rem.card.started && !rem.card.tried && !rem.card.dead));
+  // A cancelled ride's reminder kept only to end its card (`ending`), until CANCELLED_KEEP_MIN after
+  // the departure. `state`: what the card ends on, `linger` ms on screen.
+  function onlyEnding(rem, t, { state = rem.card?.last ?? leaveCancelledState(null), linger = 0 } = {}) {
+    const dep = remDep(rem);
+    rem.ending ??= { state, linger, until: (Number.isFinite(dep) ? dep : t) + CANCELLED_KEEP_MIN * MIN };
+    rem.nextPollAt = t;
+    return rem;
+  }
+  // Ends a cancelled ride's card, then drops the reminder. A failed end is tried again every
+  // RETRY_MS: a card left alone counts down to a vehicle that isn't coming.
+  async function endCancelledCard(rem, t, card) {
+    const quiet = !!rem.ending?.tried;
+    const { state, linger, until } = onlyEnding(rem, t, card).ending;
+    if (rem.card?.token) {
+      if (await cardPush(rem, { event: 'end', state, dismissAt: t + linger }, t, { quiet })) return drop(rem);
+      rem.ending.tried = true;
+    }
+    if (!cardUp(rem) || t >= until) return drop(rem);
+    rem.nextPollAt = t + RETRY_MS;
+    return false;
+  }
+  // The app changed the reminder during the check that told the rider: still `ending`, so nobody is
+  // told twice, with the app's card (its token).
+  function keepEnding(rem) {
+    const cur = rem.ending && store.get(rem.id);
+    return !!cur && store.update({ ...cur, ending: rem.ending, nextPollAt: rem.nextPollAt });
   }
 
   // The ride a reminder is for was cancelled. Before its departure the rider is told, with the next
-  // ride; at or after it the card ends quietly and nothing asks "Did you get on?".
+  // ride (`docs` null: the MBTA is unreachable, without it); at or after it the card ends quietly and
+  // nothing asks "Did you get on?".
   async function cancelledNow(rem, docs, legs, t) {
     store.cancelledAdd(rem.id, serviceDayEnd(t));
-    const dep = legs?.[0]?.dep;
-    if (rem.asked || (Number.isFinite(dep) && t >= dep)) {
-      if (rem.card?.token) await cardPush(rem, { event: 'end', state: rem.card.last ?? leaveCancelledState(null), dismissAt: t }, t);
-      return drop(rem);
-    }
+    if (rem.asked || t >= (remDep(rem) ?? Infinity)) return endCancelledCard(rem, t, { state: rem.card?.last ?? leaveCancelledState(null), linger: 0 });
     const enRoute = rem.started ? { at: t, atStop: rem.started.atStop } : null;
-    const next = rowsFromDocs(rem.trip, docs.predictions, docs.schedules, rem.timingIdx, t, rem.stopSlackMinutes, undefined, enRoute)
-      .find(r => !r.missed && r.legs[0].tripId !== legs?.[0]?.tripId) ?? null;
-    await cancelCard(rem, next, t);
-    return drop(rem);
+    const gone = legs?.[0]?.tripId;
+    const next = docs && (remRows(rem, docs, t, enRoute, gone ? [gone] : []).find(r => !r.missed && r.legs[0].tripId !== gone) ?? null);
+    return cancelCard(rem, next, t);
   }
 
-  // A reminder step for a leave card: 'dropped', 'kept' (no notification), or 'fallback' (the
+  // A reminder step for a leave card: 'dropped', 'ending' (endCancelledCard), 'kept' (no notification), or 'fallback' (the
   // card send failed: the step's notification goes out as without a card).
   async function cardStep(rem, step, row, t) {
     const card = rem.card;
@@ -1609,8 +1666,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         return 'kept';
       }
       case 'cancelled':
-        await cancelCard(rem, row, t);
-        return drop(rem) && 'dropped';
+        return await cancelCard(rem, row, t) ? 'dropped' : 'ending';
       case 'expire':
         await cardPush(rem, { event: 'end', state: card.last ?? leaveCancelledState(null), dismissAt: t }, t);
         return drop(rem) && 'dropped';
@@ -1860,7 +1916,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       return save();
     }
     const mine = store.forEndpoint(a.subscription.endpoint);
-    if (mine.some(e => e.kind !== 'ride')) return done('a bell is already set');
+    if (mine.some(e => e.kind !== 'ride' && listed(e))) return done('a bell is already set');
     if (mine.some(e => e.kind === 'ride' && listed(e) && e.trip?.id === a.tripRef)) return done('riding this trip');
     const rem = {
       id: globalThis.crypto.randomUUID(), subscription: a.subscription, trip: a.trip, tripName: a.tripName,
@@ -1906,7 +1962,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         if (!rem) continue;
         // A lost write leaves the row due: the next tick checks the app's version, so a push the lost
         // check sent can go out once more, with the same tag.
-        if (!(await (rem.kind === 'ride' ? checkFollowed(rem) : check(rem))) && !store.update(rem)) log(`${id}: changed during its check, checked again next tick`);
+        if (!(await (rem.kind === 'ride' ? checkFollowed(rem) : check(rem))) && !store.update(rem) && !keepEnding(rem)) log(`${id}: changed during its check, checked again next tick`);
       }
     } finally {
       ticking = false;

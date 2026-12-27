@@ -475,6 +475,9 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
     engine's) writes neither `since` nor `rode`. For the same leg it never moves back (a look
     rounds it down to the minute, which would put it before a "Missed it" tap).
   - Cancelled trips stay in `cancelled[leg].trips` after boarding (the words go, the ids stay).
+  - Reopened after the stored arrival, the ride may be over or re-planned to a later train: not
+    known before the server's answer and the first data or error (`rideUnsure`). Until then there is
+    no bar and no card, and its Live Activity isn't ended; then its card shows, or it is over.
   - A followed ride's record on the server carries all this. The app asks for it
     (`GET /rides/:id`) at launch and on return after 60 s or more, before re-planning or ending
     the ride itself, waiting at most 3 s (`catchUp`; the card stays on screen, and nothing is
@@ -1693,6 +1696,15 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     the app, having seen it first, DELETEs the reminder with `?reason=cancelled`, which marks it for
     the next check. With a leave card, the card gets the alert (and ends 2 min later) instead; only
     if that fails does the notification go out.
+    - The next ride is never a bus the app knew was cancelled: the bell's request carries them
+      (`dropped`: `[{ tripId, dep }]`, each until 30 min after its departure).
+    - The MBTA unreachable: tried for 2 min or until the leave-by, whichever is first, and at least
+      twice (20 s apart); then sent without a next ride. No second push when it answers again.
+    - A card that can't be ended (APNs failing) is tried again every 20 s until 30 min after the
+      departure or its token is dead (`endCancelledCard`). The reminder is kept for that alone
+      (`ending`): not listed, not counted, no MBTA requests, no more notifications.
+      The same for a card started moments ago whose token hasn't come yet, and after Delete or
+      Clear in "Pending notifications".
   - **Skipped drop-off (2026-12-26):** one push ("Not stopping at State" · "Orange Line skips your
     stop", tag `ride:<id>:<leg>`), no heads-up or get-off alert for it, and an urgent card update. A
     restored stop brings the normal alerts back; skipped again pushes nothing.
@@ -2745,9 +2757,12 @@ The iOS app shows its permissions at the end of setup's Settings card, below a d
   every followed state, small and medium) and `widget-large-<theme>.png` (every large state, the
   overflow and the fallback; 2026-11-17 the badges, Next / Last ride today, Updated, their
   overflow, and old answers without them).
-- A cancelled belled ride (2026-12-26): the widget shows leave times again; walking, the next ride.
+- A cancelled belled ride (2026-12-26): the widget shows leave times again; walking, the next ride
+  (also when "Did you get on?" was open), for at most 30 min after the cancelled departure.
   The state's `bellId` (the reminder's id, with a bell and no ride) lets the server answer so also
-  once the MBTA has dropped the record (2026-12-27).
+  once the MBTA has dropped the record (2026-12-27). A bus known cancelled is left out of its times:
+  that belled one, and the app's, sent with the request (`dropped`: `{ [trip id]: [{ tripId, dep }] }`,
+  each until 30 min after its departure).
 - A skipped drop-off (2026-12-26): the followed ride's entries show "Not stopping at …" in red, no
   countdown, until the old ETA.
 
