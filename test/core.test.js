@@ -4102,3 +4102,30 @@ test('a stuck ride\'s timeline keeps no time that no longer holds, on the large 
   const ahead = show(plan(ride(), maps(none), '07:20'), '07:20');
   assert.deepEqual([ahead.stops, ahead.end !== '', ahead.footer], [['7:12am', '7:26am', '7:31am', '7:46am'], true, 'Updated 7:20am']);
 });
+
+test('transferOutlook: a cancelled or missed connection is re-planned from now once arrival + transfer is past', () => {
+  const { maps, ride, plan } = CX;
+  // 7:37, needed 7:31: o2 (7:36) has left.
+  assert.deepEqual(legIds(plan(ride('o1', { cancelled: true }), maps(), '07:37').ride), ['b1', 'o1']); // restored: it stays
+  assert.deepEqual(legIds(plan(ride('o1', { cancelled: true }), maps({ live: ['o2', 'o3'] }), '07:37').ride), ['b1', 'o3']);
+  assert.deepEqual(legIds(plan(ride('o1'), maps(), '07:37').ride), ['b1', 'o1']); // riding it
+  assert.deepEqual(legIds(plan(ride('o1'), maps({ live: ['o2', 'o3'], times: { o2: ['07:36', '07:51'] } }), '07:30').ride), ['b1', 'o1']);
+});
+
+test('rideAlertStep: losing the replacement again is announced again', () => {
+  const { maps, ride, plan } = CX;
+  const none = maps({ off: { o1: [0, 1], o2: [0, 1], o3: [0, 1] } });
+  let alert = { sent: {} };
+  let r = ride();
+  const step = (m, t) => {
+    const p = plan(r, m, t);
+    r = p.ride;
+    const out = rideAlertStep(alert, p.ride, p.phase, null, p.outlook, at(t));
+    alert = out.alert;
+    return out.sends.map(s => s.kind).filter(k => k !== 'getOff');
+  };
+  assert.deepEqual(step(none, '07:20'), ['none']);
+  assert.deepEqual(step(none, '07:21'), []);
+  assert.deepEqual(step(maps({ off: { o1: [0, 1] } }), '07:22'), ['cancelled']);
+  assert.deepEqual(step(none, '07:23'), ['none']);
+});

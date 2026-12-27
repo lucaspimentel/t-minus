@@ -248,6 +248,39 @@ test('walking to a belled ride that is cancelled goes on to the next one', async
   await expect(bar(page)).not.toContainText('Did you get on');
 });
 
+// The MBTA drops a cancelled record: the schedule offers the same bus again.
+test('a cancelled ride stays out once only its scheduled copy is left', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '06:55', scenario });
+  await page.locator('.row-toggle').first().click();
+  await page.getByRole('button', { name: 'Track', exact: true }).click();
+  cancelBus(scenario);
+  await tickTo(page, '06:58');
+  await expect(page.locator('.row.cancelled')).toHaveCount(1);
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: undefined, cancelled: undefined });
+  await tickTo(page, '07:00:30');
+  await expect(page.locator('.row:not(.cancelled)').first()).toContainText('7:30am');
+  await expect(page.locator('.row.cancelled')).toHaveCount(1);
+});
+
+// Before the first answer, a reload doesn't know the bus was cancelled.
+test('reopened after the departure of a ride cancelled meanwhile: never boarded', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:01');
+  const url = page.url();
+  await page.goto('/manifest.json');
+  // Cancelled, its record still listed (it was running 5 min late).
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: { delay: 5 }, cancelled: ['25996', '5991'] });
+  await page.clock.setSystemTime(at('07:09'));
+  await page.goto(url);
+  await tick(page, 3000);
+  await expect(card(page)).toHaveCount(0);
+  await expect(bar(page)).not.toContainText('Did you get on');
+  await expect(page.locator('.row.catch .big')).toContainText('7:36am');
+});
+
 test('a cancelled ride that was not belled drops out', async ({ page }) => {
   const scenario = commute();
   await openApp(page, { time: '06:55', scenario });

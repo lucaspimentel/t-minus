@@ -3048,3 +3048,19 @@ test('a reminder marked cancelled is kept while the MBTA fails, until its depart
     assert.equal(cancels(s).length, 1);
   } finally { await s.close(); }
 });
+
+test('/bells leaves out an auto-bell reminder marked cancelled', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('03:30');
+    withB2(s);
+    await s.call('PUT', '/api/auto-bells', autoBells({ days: [3], arriveBy: '08:10' }));
+    for (const time of ['04:10', '06:14']) { s.world.clock = at(time); await s.app.tick(); }
+    const [rem] = autoRems(s);
+    const bells = async () => (await (await s.call('POST', '/api/bells', { subscription: subscription() })).json()).bells.map(b => b.id);
+    assert.deepEqual(await bells(), [rem.id]);
+    await s.call('DELETE', `/api/reminders/${rem.id}?reason=cancelled`);
+    assert.equal(s.store.get(rem.id).cancelled, true);
+    assert.deepEqual(await bells(), []);
+  } finally { await s.close(); }
+});
