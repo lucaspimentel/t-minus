@@ -4066,3 +4066,39 @@ test('a skipped drop-off pushes once, without the get-off alerts, and the normal
   assert.deepEqual(step(normal.ride, '07:45'), ['getOff']);
   assert.deepEqual(step(r.ride, '07:45'), []);
 });
+
+test('a stuck ride\'s timeline keeps no time that no longer holds, on the large widget and the share page', () => {
+  const { maps, ride, plan } = CX;
+  const names = [['place-ogmnl', 'Oak Grove']];
+  const show = (r, t) => {
+    const follow = { kind: 'ride', ride: r.ride, walkAfter: 10, outlook: r.outlook };
+    const large = widgetView('Home', [], at(t), follow, { trip: homeToOffice, slack: 1, names: new Map(names), counts: [] });
+    const share = shareView({ status: 'live', name: 'Lucas', at: at(t), trip: homeToOffice, walkAfter: 10, follow, names, counts: [] }, at(t));
+    const rows = large.timeline;
+    const walks = steps => steps.filter(s => s.kind === 'walk').map(s => s.text);
+    const legs = share.steps.filter(s => s.kind === 'leg');
+    return {
+      stops: rows.filter(x => x.kind === 'stop').map(x => x.time),
+      rides: rows.filter(x => x.kind === 'ride').map(x => / min$/.test(x.text)),
+      end: rows.at(-1).time, walks: walks(rows), shareWalks: walks(share.steps),
+      shareTimes: legs.flatMap(s => [s.leg.dep, s.leg.arr]).map(x => x != null), shareEnd: share.steps.at(-1).time, footer: share.footer,
+    };
+  };
+  const skipped = show(plan(ride(), maps({ off: { o1: [1] } }), '07:33'), '07:33');
+  assert.deepEqual(skipped.stops, ['7:12am', '7:26am', '7:31am', '']);
+  assert.deepEqual([skipped.rides, skipped.end, skipped.shareEnd], [[true, false], '', null]);
+  assert.deepEqual(skipped.shareTimes, [true, true, true, false]);
+  assert.equal(skipped.footer, 'Updated 7:33am');
+  const none = { off: { o1: [0, 1], o2: [0, 1], o3: [0, 1] } };
+  const held = show(plan(ride(), maps(none), '07:27'), '07:27');
+  assert.deepEqual(held.stops, ['7:12am', '7:26am', '', '']);
+  assert.deepEqual([held.rides, held.end, held.shareEnd], [[true, false], '', null]);
+  assert.deepEqual(held.shareTimes, [true, true, false, false]);
+  const transfer = held.walks.find(w => !/^Walk 10/.test(w));
+  assert.doesNotMatch(transfer, /early|short/);
+  assert.ok(held.shareWalks.includes(transfer));
+  assert.equal(held.footer, 'Updated 7:27am');
+  // Still riding with no connection ahead: the times stay (the link still ends at the old ETA).
+  const ahead = show(plan(ride(), maps(none), '07:20'), '07:20');
+  assert.deepEqual([ahead.stops, ahead.end !== '', ahead.footer], [['7:12am', '7:26am', '7:31am', '7:46am'], true, 'Updated 7:20am']);
+});

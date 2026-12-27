@@ -1992,15 +1992,27 @@ export function timelineSteps(row, trip, slackMinutes, nowMs, names = new Map(),
     const parts = [walkBefore > 0 && `Walk ${walkBefore} min`, slackMinutes > 0 && `${slackMinutes} min early at the stop`].filter(Boolean);
     if (parts.length) steps.push({ kind: 'walk', text: parts.join(' · '), walking: walkBefore > 0 });
   }
+  // A stuck ride (stuckRide) keeps no time that no longer holds: the skipped drop-off's; all of the
+  // leg that can't be boarded and of those after it; the spare time of a transfer from or to either;
+  // the arrival.
+  const { stuck = null } = row;
+  const unboarded = i => stuck?.kind === 'noConnection' && i >= stuck.leg;
+  const skipped = i => stuck?.kind === 'skipped' && i === stuck.leg;
   row.legs.forEach((leg, i) => {
-    if (i > 0) steps.push({ kind: 'walk', text: transferText(row.legs[i - 1].arr, leg.dep, transfers[i - 1] ?? 0, !!leg.every), walking: true });
+    if (i > 0) {
+      const walk = transfers[i - 1] ?? 0;
+      const text = unboarded(i) || skipped(i - 1) ? (walk > 0 ? `Walk ${walk} min` : 'Transfer')
+        : transferText(row.legs[i - 1].arr, leg.dep, walk, !!leg.every);
+      steps.push({ kind: 'walk', text, walking: true });
+    }
     steps.push({
-      kind: 'leg', leg, minutes: rideMinutes(leg.dep, leg.arr), approx: !!leg.every, ...stopsOf(stopCounts[i]),
+      kind: 'leg', leg: unboarded(i) ? { ...leg, dep: null, arr: null } : skipped(i) ? { ...leg, arr: null } : leg,
+      minutes: unboarded(i) || skipped(i) ? null : rideMinutes(leg.dep, leg.arr), approx: !!leg.every, ...stopsOf(stopCounts[i]),
       from: names.get(transit[i]?.stop) ?? null, to: names.get(transit[i]?.alight) ?? null,
     });
   });
   if (walkAfter > 0) steps.push({ kind: 'walk', text: `Walk ${walkAfter} min`, walking: true });
-  steps.push({ kind: 'end', label: 'Arrive', time: row.eta, approx: !!row.legs[row.legs.length - 1]?.every });
+  steps.push({ kind: 'end', label: 'Arrive', time: stuck ? null : row.eta, approx: !!row.legs[row.legs.length - 1]?.every });
   return steps;
 }
 
@@ -2227,6 +2239,15 @@ function unboardable(legs, i) {
 // rider is seen to get off.
 export const skippedRide = leg => !!leg?.skipped && !leg.off;
 export const skippedText = leg => `Not stopping at ${typeof leg.skipped === 'string' ? leg.skipped : 'your stop'}`;
+// Where a ride is stuck now (rideBroken, once it's there): the skipped drop-off's leg being
+// ridden, or the transfer with no connection (`outlook.none`), and after the ETA. Null while the
+// timeline's times still hold, a later break included.
+export function stuckRide(ride, phase, outlook) {
+  const broken = rideBroken(ride);
+  if (!broken || phase.kind === 'done' || phase.kind === 'arrived') return broken;
+  const at = broken.kind === 'skipped' ? phase.kind === 'riding' : phase.kind === 'transfer' && !!outlook?.none;
+  return at && phase.leg === broken.leg ? broken : null;
+}
 // The first leg a ride can't finish: { kind: 'noConnection' | 'skipped', leg } or null.
 export function rideBroken(ride) {
   for (let i = 0; i < ride.legs.length; i++) {
@@ -3721,16 +3742,17 @@ export function shareView(answer, nowMs) {
   // transfer and past the old ETA.
   const broken = ride ? rideBroken(ride) : null;
   const skipped = broken?.kind === 'skipped';
-  const stuck = broken && (arrived || (skipped ? phase.kind === 'riding' && phase.leg === broken.leg : phase.kind === 'transfer' && follow.outlook?.none));
+  const stuck = broken && (arrived || !!stuckRide(ride, phase, follow.outlook));
+  // A broken ride's link ends at its old ETA, not SHARE_AFTER_MIN after an arrival.
+  const updated = `Updated ${formatTime(answer.at, nowMs)}`;
   if (stuck) {
     const { transfers } = tripShape(trip);
     const headline = skipped ? skippedText(ride.legs[broken.leg])
       : `No connection after ${formatTime(follow.outlook?.needed ?? ride.legs[broken.leg - 1].arr + (transfers[broken.leg - 1] ?? 0) * MIN, nowMs)}`;
-    const steps = timelineSteps(row, trip, 0, nowMs, names, answer.counts ?? []);
-    steps[steps.length - 1] = { ...steps[steps.length - 1], time: null };
+    const steps = timelineSteps({ ...row, stuck: broken }, trip, 0, nowMs, names, answer.counts ?? []);
     return {
       title, live: true, color: 'red', ridePhase: phase, headline, phase: '', note: '', steps,
-      footer: `Updated ${formatTime(answer.at, nowMs)} · the link ends ${SHARE_AFTER_MIN} min after arrival`,
+      footer: updated,
       ogTitle: title, ogDescription: headline,
     };
   }
@@ -3768,7 +3790,7 @@ export function shareView(answer, nowMs) {
     title, live: true, color, ridePhase: phase,
     headline: arrived ? `Arrived ${arrive}` : `Arrives in ${formatCountdown(eta - nowMs)} · ${arrive}`,
     phase: arrived ? '' : text, note: follow.unconfirmed && !arrived ? 'not confirmed' : '', steps,
-    footer: `Updated ${formatTime(answer.at, nowMs)} · the link ends ${SHARE_AFTER_MIN} min after arrival`,
+    footer: broken ? updated : `${updated} · the link ends ${SHARE_AFTER_MIN} min after arrival`,
     ogTitle: `${who} · arrives ${arrive}`, ogDescription: 'Live on T-Minus',
   };
 }
@@ -3979,7 +4001,8 @@ function widgetFollowView(tripName, follow, nowMs, large = null) {
   const view = { name: tripName ?? '', rows: [], entries: [], end: null, refresh: sec(nowMs + WIDGET_RIDE_REFRESH_MIN * MIN) };
   // The large size's timeline (en route: no first walk); `stateAt` gives each entry's marks.
   const eta = follow.kind === 'ride' ? follow.ride.legs[follow.ride.legs.length - 1].arr + follow.walkAfter * MIN : null;
-  const tl = large ? widgetTimeline(follow.kind === 'ride' ? { legs: follow.ride.legs, eta } : follow.row,
+  const stuck = follow.kind === 'ride' ? stuckRide(follow.ride, ridePhase(follow.ride, follow.walkAfter, nowMs), follow.outlook) : null;
+  const tl = large ? widgetTimeline(follow.kind === 'ride' ? { legs: follow.ride.legs, eta, stuck } : follow.row,
     large.trip, large.slack, large.names, large.counts ?? [], { enRoute: true }) : null;
   if (tl) view.timeline = tl.rows;
   const nextRide = follow.kind === 'walk' && large?.next ? { nextRide: large.next } : {};

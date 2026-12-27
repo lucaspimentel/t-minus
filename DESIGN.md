@@ -90,6 +90,12 @@ when the stop has no name), red, in place of the headline and countdown on every
 compact island says "Skipped"; no connection line and no arrival. The push: "Not stopping at
 State" · "Orange Line skips your stop".
 
+A stuck ride's timeline (the ride card, the large widget, the share page; `stuckRide`,
+`timelineSteps`) keeps no time that no longer holds: no arrival; with a skipped drop-off, none at
+that stop; held with no connection, none on the leg that can't be boarded or those after it, nor its
+ride time; the transfer beside either says "Walk 3 min" or "Transfer", without spare time. While
+still riding toward a connection that is already gone, the times stay.
+
 Vehicle names and headsigns (`lineLabel` + `toward` on full text lines, `vehicleArrow` on tight
 ones):
 
@@ -2817,7 +2823,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   the Arrive row has no time: the headline has it; the ridden leg's stops on its bar). Colors as the
   cards: green; amber (the bell past its leave-by, a tight connection); red (past the last chance, a
   late walk, a missed or no connection); the text color once arrived. Footer "Updated 7:10am · the link
-  ends 30 min after arrival". It reads the server every 20 s while visible (only the newest look's answer counts: an older one
+  ends 30 min after arrival" (on a ride that can't be finished, only "Updated 8:20am": the link ends
+  at the old ETA). It reads the server every 20 s while visible (only the newest look's answer counts: an older one
   arriving late is dropped) and words the answer every
   second (`shareView`, the one wording function: the server uses it for the link preview too). Ended:
   "This ride has ended" (an unknown or purged id the same; "Missed Bus 132 7:36am" after a miss), no

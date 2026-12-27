@@ -200,6 +200,10 @@ test('no connection left: the card holds, then the ride ends', async ({ page }) 
   await expect(card(page).getByText('No connection after 7:27am')).toHaveCount(1);
   await expect(head(page)).toHaveCSS('color', await cssColor(page, '--red'));
   await expect(card(page)).toHaveClass(/\bred\b/);
+  // The train that can't be boarded has no times, nor has the arrival.
+  await expect(card(page).locator('.step.stop .t')).toHaveText([/am$/, /am$/, '', '']);
+  await expect(card(page).locator('.step.end .t')).toHaveText('');
+  await expect(card(page).locator('.step.walk').first()).not.toContainText(/early|short/);
   await tickTo(page, '07:50');
   await expect(head(page)).toHaveText('No connection after 7:27am');
   await expect(card(page)).not.toContainText(/Walking|Arrived/);
@@ -267,6 +271,9 @@ test('the train skips the drop-off: the headline says so and holds to the ETA', 
   await expect(head(page)).toHaveCSS('color', await cssColor(page, '--red'));
   await expect(card(page)).toHaveClass(/\bred\b/);
   await expect(card(page).locator('.ride-outlook')).toHaveCount(0);
+  // No time at the drop-off, nor an arrival.
+  await expect(card(page).locator('.step.stop .t').last()).toHaveText('');
+  await expect(card(page).locator('.step.end .t')).toHaveText('');
   // Restored mid-ride: the countdown is back.
   train.cancelled = [];
   await tickTo(page, '07:37');
