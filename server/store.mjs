@@ -90,6 +90,7 @@ export function openStore(dir) {
     shareUpdate: db.prepare('UPDATE shares SET expires_at = ?, body = ? WHERE id = ?'),
     shareGet: db.prepare('SELECT body FROM shares WHERE id = ?'),
     sharesFor: db.prepare('SELECT body FROM shares WHERE owner = ?'),
+    sharesForRide: db.prepare("SELECT body FROM shares WHERE json_extract(body, '$.state.rideId') = ?"),
     sharePrune: db.prepare('DELETE FROM shares WHERE expires_at < ?'),
     shareCount: db.prepare('SELECT count(*) AS n FROM shares WHERE expires_at > ?'),
     cacheGet: db.prepare('SELECT body, last_modified, fetched_at FROM mbta_cache WHERE key = ?'),
@@ -151,6 +152,7 @@ export function openStore(dir) {
     shareUpdate: x => { q.shareUpdate.run(x.expiresAt, JSON.stringify(x), x.id); },
     shareGet: id => parse([q.shareGet.get(id)].filter(Boolean))[0] ?? null,
     sharesFor: owner => parse(q.sharesFor.all(owner)),
+    sharesForRide: rideId => parse(q.sharesForRide.all(rideId)),
     sharePrune: t => Number(q.sharePrune.run(t).changes),
     shareCount: after => q.shareCount.get(after).n,
     // { text, lastModified, at } or null.

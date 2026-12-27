@@ -26,12 +26,6 @@ The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound reque
    shown trip's legs' vehicles and offer "On the 9:51am Orange? · Track" (an offer, not
    automatic). Today detection starts only after "Leaving now" / "At the stop". To grill.
 
-## Rides that can't be finished (2026-12-27, to decide)
-
-- A held ride ("No connection") whose replacement appears after the app closed moves on in the app's
-  next look, but the widget and the share page keep the held answer meanwhile.
-- Still riding with no connection ahead, the timeline still shows the old arrival.
-
 ## Trip planner (point to point)
 
 The planner builds a trip (walk, legs, transfers, walk); the existing engine times it with live

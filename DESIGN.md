@@ -435,9 +435,10 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
   that merely disappears means nothing; a live time for the same trip at the same station wins over
   the record, in either order, e.g. skipped on one platform and predicted on another) flags a later
   leg not yet boarded (`trackLegs`: leg `cancelled`; up to `CANCEL_LATE_MIN` = 2 after its
-  departure for the boarding stop). A `CANCELLED` drop-off (the whole trip) flags it until
-  `CANCEL_LATE_MIN` after its arrival while the boarding was only assumed (the app was closed
-  past the departure). A boarding the
+  departure for the boarding stop). A `CANCELLED` drop-off (the whole trip) flags it at any later
+  time while the boarding was only assumed (the app was closed past the departure), unless a look
+  with current, live data already saw the rider past that leg (leg `rode: true`, `planRide`,
+  2026-12-27): a rider seen on the final walk isn't taken back by a late record. A boarding the
   rider is known to have made (left and picked, or got off) is never cancelled or skipped by
   `CANCELLED`. The flag stays until a live prediction returns. The connection is then re-planned like a missed one, the rider's own pick
   included (`transferOutlook`), and the ride keeps a note (`cancelled: { [leg]: { dep, label,
@@ -448,8 +449,40 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
   is back, or when the ride switches to a vehicle leaving no later than the cancelled one.
   With nothing left, cancelled or missed, the ride holds in the transfer until its old ETA
   ("No connection after 7:31am" as the headline), then is over, without "Arrived".
+  A look up to 60 min after the old ETA (`REPLAN_AFTER_MIN`) still re-plans it (the limit: trip
+  ids repeat every day).
   `planRide` is the one place that folds this, for the app, the server, the widget, shares and
   the native engine.
+- **Boarding is assumed after a re-plan (2026-12-27)**, whether the connection was cancelled,
+  missed or found after "No connection": once the first vehicle the rider could catch has left,
+  they are on it, on every surface, and stay on it ("On a different train?" corrects it). If that
+  vehicle is cancelled too, the ride is re-planned again.
+  - A re-plan searches from when the connection was needed (previous arrival + transfer), not
+    from now, so a look long afterwards finds the vehicle the rider took, not the next one. It
+    also re-plans from the new phase when the replacement has already left (`planRide`).
+  - `ride.since: { leg, at }` is when the rider was last seen waiting for that leg: written by a
+    look with current data while there's no connection or the leg's vehicle hasn't left
+    (`applyOutlook`), and by "Missed it" and a pick of a vehicle that hasn't left (`missLeg`,
+    `switchLeg`). A search never starts before it, so a train first listed after it left, or one
+    that left while the rider was seen on the platform, is never assumed. Looks under 2 min apart
+    count as continuous and search from now. Old data (the app's after a reload, the native
+    engine's) writes neither `since` nor `rode`.
+  - Cancelled trips stay in `cancelled[leg].trips` after boarding (the words go, the ids stay).
+  - A followed ride's record on the server carries all this. The app asks for it
+    (`GET /rides/:id`) at launch and on return after 60 s or more, before re-planning or ending
+    the ride itself, waiting at most 3 s (`catchUp`; the card stays on screen, and nothing is
+    posted over the record meanwhile); no answer: it plans by itself. The widget and share pages
+    use the record by `rideId` (see "Widget" and "Share my ride"). The schedules asked for reach
+    back to the boarding, at most 3 h (`rideBackMinutes`; same number of requests).
+  - Limits: without notifications or a Live Activity the server has no record, so a surface that
+    looks only now and then depends on what the MBTA still lists (with both the cancelled record
+    and the prediction gone, the schedule can offer the cancelled train again, and an unscheduled
+    replacement disappears); such a look doesn't know when a replacement was first listed. A
+    stop-level `SKIPPED` record is ignored from 2 min after the departure, so an unfollowed,
+    closed ride returns to the planned train then. For an unfollowed ride with no `rode` mark, a
+    `CANCELLED` record that arrives after the ride ended moves it to the next train. A departed
+    vehicle is judged by its scheduled times. "On a different train?" lists only recent
+    departures, so a much later correction isn't offered.
 - Boarding is assumed when the target's first vehicle departs (live or scheduled time) while
   it was reachable: its legs (trip id + times) become the ride, and a trip card replaces the
   list and the bar:
@@ -491,7 +524,7 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
     also a negative margin: the transfer time is an estimate, and the rider may make it).
     Missed only when it's impossible: leg i+1 leaves before leg i arrives, or before now. That
     re-plans legs i+1… to the earliest feasible chain after `needed` (never an earlier
-    vehicle) and reads "Then Orange 7:36am (missed 7:31am)" until that leg is boarded
+    vehicle, also when `needed` has passed; see "Boarding is assumed after a re-plan") and reads "Then Orange 7:36am (missed 7:31am)" until that leg is boarded
     (`ride.missed`); no chain: "No connection after 7:26am", plan kept. No extra requests (the
     per-leg vehicles already polled). (Before 2026-10-08 a negative margin counted as missed:
     at Oak Grove with time to spare, the 6:40pm bus was dropped for the 7:06pm.)
@@ -1765,6 +1798,8 @@ service on Railway (`server/`), which also serves the app (see Hosting).
   - **Endpoints** (under `/api/`; `GET /health` also at the root, for Railway's health check):
     `GET /vapid`, `GET /health` (`{ ok, reminders, commit }`; `commit`: the deployed commit), `POST /reminders`, `DELETE /reminders/:id`,
     `POST /test-push`, `POST /rides`, `PUT /rides/:id`, `DELETE /rides/:id` (stop alerts and Live Activities),
+    `GET /rides/:id` (`{ ride }`, the followed ride as re-planned; 404 for an unknown id; the
+    unguessable id authorizes it, as for `PUT` and `DELETE`; no MBTA request),
     `POST /pending` and `POST /pending/clear` (setup's "Pending notifications": this phone's
     entries without the subscription keys, each with `nextPush`, and its push log; POST so the
     push endpoint stays out of URLs), `POST /log` and `POST /log/read` (the iOS app's
@@ -2476,6 +2511,9 @@ getting off (`core.js` "Boarding from location", `BoardingLocation.swift`). The 
   change. It keeps the trip id, so the schedule's copy isn't taken up again. The page's own list of
   cancelled first vehicles goes with the session (`dropped`: trip id and departure); re-arming adds
   to the engine's list, and each entry is forgotten 30 min after its departure.
+- **The ride as re-planned (2026-12-27):** the engine keeps it in its session (`planRide`), as
+  the server does, so a later look still finds the rider on the replacement. The page is told only
+  with a change of the engine's own, which it accepts from the state it armed (`armed`).
 
 ### Permissions in setup (2026-11-10, build 58)
 
@@ -2551,7 +2589,10 @@ The iOS app shows its permissions at the end of setup's Settings card, below a d
   The page stays the writer while open. Known gap: that state carries no stop shares (`at`), so the
   legs bar has no stop dots until the app is opened.
 - **Cancelled connections** (2026-12-26): the request's legs carry `cancelled` (and the state's
-  `ride.cancelled` notes), and `planRide` on the server re-plans them the same way.
+  `ride.cancelled` notes), and `planRide` on the server re-plans them the same way. While the
+  server follows the ride, the state also carries its record's id (`rideId`), and the server
+  answers from the record (the same boarding and legs only), so re-plans made while the app was
+  closed show (2026-12-27).
 - **Which trip:** the main screen's choice without the location match (`shownTrip`, `core.js`):
   the one-off trip unless another was picked by hand since, the manual pick until the next window
   start, the trip whose window contains now, else the last used.
@@ -2873,6 +2914,9 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   "Live on T-Minus") without timing anything. Records are
   kept 24 h past the end, then pruned. A PUT or DELETE reads the record again after checking the secret. Limits: a link 120 looks and 20 changes a minute (429 with
   `retry-after`), 2000 live shares (503; ended records and those past their end don't count), 10 new shares an hour per IP (429), the IP's 30 a minute.
+  A followed ride's state carries `rideId`: the page shows the server record's ride (never the id
+  itself, which no public answer holds), and when the followed ride ends and its record goes, its
+  shares keep the final ride (2026-12-27).
 - **App (`index.html`):** `KEY_SHARE` `{ secret, share: { id, tripRef, sig, tripJson, sentAt, resume,
   retryAt } | null, pending: [{ id, reason, leg, dep, retryAt }] }`; `syncShare` (from each render) PUTs the changed state at most every 4 s, retries after 30 s,
   and ends the share where the rider does; `endShare`, `resumeShare`, `startShare`.

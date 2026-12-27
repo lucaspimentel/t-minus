@@ -1462,6 +1462,13 @@ export function scheduleWindow(nowMs, backMinutes = 5, aheadMinutes = 360) {
   return { date, minTime: hhmm(min), maxTime: hhmm(max), coversEndOfService: max >= SERVICE_DAY_END };
 }
 
+// How far back a trip's schedules must reach while its ride is on: from its boarding, so a vehicle
+// that left meanwhile is still listed for the re-plan (at most 3 h; `min` without a ride).
+export function rideBackMinutes(state, nowMs, min = 5) {
+  const from = state?.ride?.boardedAt ?? state?.asking?.dep ?? state?.target?.legs?.[0]?.dep;
+  return from == null ? min : Math.min(180, Math.max(min, Math.ceil((nowMs - from) / MIN) + 5));
+}
+
 // Morning of the next service day, used to fill rows once today's service has ended.
 export function nextServiceWindow(nowMs) {
   return { date: addDays(serviceDate(nowMs).date, 1), minTime: '03:00', maxTime: '12:00' };
@@ -2204,7 +2211,7 @@ export function trackLegs(legs, transit, tripsMaps, memory = null, nowMs = null)
     const waiting = i > 0 && (nowMs == null || nowMs < leg.dep);
     const justLeft = i > 0 && !waiting && nowMs < leg.dep + CANCEL_LATE_MIN * MIN;
     const finished = nowMs != null && nowMs >= out.arr + CANCEL_LATE_MIN * MIN; // not gone back to
-    if (i > 0 && !aboard && ((alight?.whole && !finished) || (waiting && (boardOut || alightOut)) || (justLeft && boardOut))) out.cancelled = true;
+    if (i > 0 && !aboard && !leg.rode && (alight?.whole || (waiting && (boardOut || alightOut)) || (justLeft && boardOut))) out.cancelled = true;
     else {
       if (live(board) && !alightOut) delete out.cancelled;
       if (alightOut && !alight.whole && !out.cancelled && !finished) out.skipped = alight.name ?? true;
@@ -2312,7 +2319,7 @@ export function missLeg(state, i, vehiclesByLeg, transfers, nowMs) {
   if (!chain) return { state, note: 'No later connection.' };
   const legs = state.ride.legs.map((l, k) => (chain[k - i] ? onVehicle(l, chain[k - i]) : l));
   const { cancelled } = state.ride;
-  return { state: { ...state, ride: { ...state.ride, legs, ...(cancelled && { cancelled: withoutNotes(cancelled, i) }) } }, note: null };
+  return { state: { ...state, ride: { ...state.ride, legs, since: { leg: i, at: nowMs }, ...(cancelled && { cancelled: withoutNotes(cancelled, i) }) } }, note: null };
 }
 
 // Remaining stops of the ridden vehicle from `/predictions?filter[trip]=…&include=stop,vehicle`:
@@ -2661,6 +2668,7 @@ function rideNotesError(ride, n) {
   const obj = v => v != null && typeof v === 'object' && !Array.isArray(v);
   const at = k => Number.isInteger(k) && k >= 1 && k < n;
   if (ride.missed != null && !(at(ride.missed.leg) && Number.isFinite(ride.missed.dep))) return 'ride.missed is invalid';
+  if (ride.since != null && !(at(ride.since.leg) && Number.isFinite(ride.since.at))) return 'ride.since is invalid';
   if (ride.cancelled != null) {
     const ok = obj(ride.cancelled) && Object.entries(ride.cancelled).every(([k, v]) => at(Number(k)) && obj(v)
       && Array.isArray(v.trips) && v.trips.length <= CANCELLED_KEPT && v.trips.every(t => typeof t === 'string' && t.length <= 200)
@@ -2669,6 +2677,7 @@ function rideNotesError(ride, n) {
   }
   for (const l of ride.legs) {
     if (l.cancelled != null && l.cancelled !== true) return 'ride leg cancelled is invalid';
+    if (l.rode != null && l.rode !== true) return 'ride leg rode is invalid';
     if (l.skipped != null && l.skipped !== true && !(typeof l.skipped === 'string' && l.skipped.length <= 100)) return 'ride leg skipped is invalid';
   }
   return null;
@@ -2715,7 +2724,7 @@ export function shownStops(stops, expanded = false) {
 
 // Copies a vehicle's trip and times onto a planned leg.
 // A new vehicle on a leg is no longer the one the rider picked (callers that pick set `picked`).
-export const onVehicle = ({ picked: _, cancelled: __, skipped: ___, ...leg }, v) => ({ ...leg, tripId: v.tripId, dep: v.dep, arr: v.arr, source: v.source, arrSource: undefined, vehicleRoute: v.route, headsign: v.headsign, every: v.every, train: v.train, track: v.track, flag: v.flag });
+export const onVehicle = ({ picked: _, cancelled: __, skipped: ___, rode: ____, ...leg }, v) => ({ ...leg, tripId: v.tripId, dep: v.dep, arr: v.arr, source: v.source, arrSource: undefined, vehicleRoute: v.route, headsign: v.headsign, every: v.every, train: v.train, track: v.track, flag: v.flag });
 
 // A leg's time for display: "~7:56am" on a subway leg shown by its headway (no predictions).
 export const legTime = (leg, ms, nowMs) => `${leg?.every ? '~' : ''}${formatTime(ms, nowMs)}`;
@@ -2774,13 +2783,19 @@ export function transferOutlook(ride, phase, vehiclesByLeg, transfers, nowMs) {
   const needed = ride.legs[i].arr + (transfers[i] ?? 0) * MIN;
   const planned = ride.legs[next];
   const base = { leg: next, needed, margin: planned.dep - needed, legs: ride.legs, missedDep: null, cancelledDep: null, dropped: {}, none: false };
+  // Where a re-plan searches from: the time the connection was needed, not now, so a look long after
+  // the re-plan finds the vehicle the rider took, not the next one. Not before they were last seen
+  // waiting for this leg (`since`, applyOutlook); looks close together count as one: from now.
+  const { since } = ride;
+  const waited = since?.leg !== next ? -Infinity : nowMs - since.at < SINCE_FRESH_MIN * MIN ? nowMs : since.at;
+  const from = Math.max(needed, waited);
   const replanned = (legs, from, chain) => legs.map((l, k) => (k >= from ? onVehicle(l, chain[k - from]) : l));
   // The cancelled legs after `next` re-planned, and what was replaced.
   const finish = out => {
     let legs = out.legs;
     const k = legs.findIndex((l, j) => j > next && l.cancelled);
     if (k > 0) {
-      const chain = replanFrom(vehiclesByLeg, k, Math.max(legs[k - 1].arr + (transfers[k - 1] ?? 0) * MIN, nowMs), transfers, legs[k].tripId);
+      const chain = replanFrom(vehiclesByLeg, k, legs[k - 1].arr + (transfers[k - 1] ?? 0) * MIN, transfers, legs[k].tripId);
       if (chain) legs = replanned(legs, k, chain);
     }
     const dropped = {};
@@ -2796,11 +2811,12 @@ export function transferOutlook(ride, phase, vehiclesByLeg, transfers, nowMs) {
     if (!chain || chain[0].tripId === planned.tripId || chain[0].dep > planned.dep - EARLIER_MIN * MIN) return finish(base);
     return finish({ ...base, legs: replanned(ride.legs, next, chain), earlier: true });
   }
-  const chain = replanFrom(vehiclesByLeg, next, Math.max(needed, nowMs), transfers, planned.cancelled ? planned.tripId : null);
+  const chain = replanFrom(vehiclesByLeg, next, from, transfers, planned.tripId);
   if (!chain) return { ...base, none: true };
   return finish({ ...base, legs: replanned(ride.legs, next, chain), ...(planned.cancelled ? { cancelledDep: planned.dep } : { missedDep: planned.dep }) });
 }
 
+const SINCE_FRESH_MIN = 2;
 const CANCELLED_KEPT = 10; // trips remembered per leg
 // The notes of the legs from `from` on without their times (a new vehicle there): `trips` stays.
 function withoutNotes(cancelled, from) {
@@ -2813,7 +2829,7 @@ function withoutNotes(cancelled, from) {
 // The ride with the outlook taken: its legs, and what to say about them: `missed` ({ leg, dep })
 // and `cancelled` ({ [leg]: { dep?, label?, trips } }, every trip known cancelled, the latest
 // last). Both go once the leg is ridden.
-export function applyOutlook(ride, phase, outlook) {
+export function applyOutlook(ride, phase, outlook, waitedMs = null) {
   const { missed: was, cancelled: notes, ...rest } = ride;
   let missed = was;
   let cancelled = { ...notes };
@@ -2835,7 +2851,9 @@ export function applyOutlook(ride, phase, outlook) {
   if (outlook?.none) legs = legs.map((l, k) => { if (k !== outlook.leg) return l; const { picked: _, ...leg } = l; return leg; });
   const behind = k => phase.leg > k || (phase.kind === 'riding' && phase.leg === k);
   if (missed && behind(missed.leg)) missed = undefined;
-  cancelled = Object.fromEntries(Object.entries(cancelled).filter(([k]) => !behind(+k)));
+  cancelled = Object.fromEntries(Object.entries(cancelled).map(([k, v]) => [k, behind(+k) ? withoutNotes({ 0: v }, 0)[0] : v]));
+  // The rider is still waiting: none is listed, or the one for this leg hasn't left.
+  if (outlook && waitedMs != null && (outlook.none || waitedMs < legs[outlook.leg].dep)) rest.since = { leg: outlook.leg, at: toMinute(waitedMs) };
   return { ...rest, legs, ...(missed && { missed }), ...(Object.keys(cancelled).length && { cancelled }) };
 }
 
@@ -2844,7 +2862,10 @@ export function applyOutlook(ride, phase, outlook) {
 // cancelled note cleared, and the next connection re-planned (transferOutlook, applyOutlook).
 // Returns { before (tracked, not yet re-planned), ride, phase, outlook, vehicles (without the
 // cancelled ones) }.
-export function planRide(rideIn, trip, maps, memory, nowMs) {
+// How long after its ETA a ride can still be re-planned, by a look that comes late.
+export const REPLAN_AFTER_MIN = 60;
+const liveData = map => [...(map?.values() ?? [])].some(stops => [...stops.values()].some(e => e.source === 'live' || e.cancelled));
+export function planRide(rideIn, trip, maps, memory, nowMs, { fresh = true } = {}) {
   const { transit, walkAfter, transfers } = tripShape(trip);
   let before = { ...rideIn, legs: trackLegs(rideIn.legs, transit, maps, memory, nowMs) };
   if (before.cancelled) {
@@ -2859,10 +2880,27 @@ export function planRide(rideIn, trip, maps, memory, nowMs) {
     before = { ...rest, ...(kept.length && { cancelled: Object.fromEntries(kept) }) };
   }
   const vehicles = withoutCancelled(tripVehicles(transit, maps, memory, nowMs), knownCancelled(before), maps, transit);
-  const phase = ridePhase(before, walkAfter, nowMs);
-  const outlook = transferOutlook(before, phase, vehicles, transfers, nowMs);
-  const ride = applyOutlook(before, phase, outlook);
-  return { before, ride, phase: ridePhase(ride, walkAfter, nowMs), outlook, vehicles };
+  const look = ride => {
+    let at = ridePhase(ride, walkAfter, nowMs);
+    // Past the old ETA with a connection that couldn't be boarded: the re-plan first (not for long:
+    // trip ids repeat every day).
+    const broken = at.kind === 'done' && nowMs < at.eta + REPLAN_AFTER_MIN * MIN ? rideBroken(ride) : null;
+    if (broken?.kind === 'noConnection') at = { ...at, kind: 'transfer', leg: broken.leg };
+    const outlook = transferOutlook(ride, at, vehicles, transfers, nowMs);
+    const next = applyOutlook(ride, at, outlook, fresh ? nowMs : null);
+    return { at, outlook, ride: next, phase: ridePhase(next, walkAfter, nowMs) };
+  };
+  let p = look(before);
+  // The replacement has left (nobody looked meanwhile): aboard it now, so its own next connection.
+  for (let n = 1; n < transit.length && p.outlook && (p.phase.kind !== p.at.kind || p.phase.leg !== p.at.leg); n++) p = look(p.ride);
+  let { ride } = p;
+  const { phase } = p;
+  const outlook = phase.kind === 'done' ? null : p.outlook;
+  // A later leg whose arrival a look with current data saw pass: a record that cancels its trip after
+  // that is late, not news (trackLegs).
+  const rode = (l, i) => fresh && i > 0 && i < phase.leg && !l.cancelled && !l.rode && liveData(maps[i]);
+  if (phase.kind !== 'done' && ride.legs.some(rode)) ride = { ...ride, legs: ride.legs.map((l, i) => (rode(l, i) ? { ...l, rode: true } : l)) };
+  return { before, ride, phase, outlook, vehicles };
 }
 
 // What happened to the planned next vehicle: { cancelled, missed } (its departure, or null).
@@ -2933,11 +2971,11 @@ export function previousRides(trip, vehiclesByLeg, nowMs) {
 // The ride with leg i on `vehicle` and the later legs re-planned from its arrival (kept if
 // there's no connection).
 // The rider's pick: kept by transferOutlook unless it becomes impossible.
-export function switchLeg(ride, i, vehicle, vehiclesByLeg, transfers) {
+export function switchLeg(ride, i, vehicle, vehiclesByLeg, transfers, nowMs = null) {
   const chain = replanFrom(vehiclesByLeg, i + 1, vehicle.arr + (transfers[i] ?? 0) * MIN, transfers) ?? [];
   const legs = ride.legs.map((l, k) => (k === i ? { ...onVehicle(l, vehicle), picked: true } : chain[k - i - 1] ? onVehicle(l, chain[k - i - 1]) : l));
   const { missed: _, ...rest } = ride;
-  return { ...rest, legs, ...(ride.cancelled && { cancelled: withoutNotes(ride.cancelled, i) }), ...(i === 0 && { boardedAt: vehicle.dep }) };
+  return { ...rest, legs, ...(i > 0 && nowMs != null && vehicle.dep > nowMs && { since: { leg: i, at: nowMs } }), ...(ride.cancelled && { cancelled: withoutNotes(ride.cancelled, i) }), ...(i === 0 && { boardedAt: vehicle.dep }) };
 }
 
 // `stops`: rideStops() for the leg being ridden (or null): stops left and minutes to the drop-off,
@@ -3551,7 +3589,7 @@ export function widgetRequest(cfg, oneOffAt, override, lastUsed, state = null) {
 // The leg fields the widget's server needs to name and time a ride's legs. Times to the minute:
 // the server refreshes them by trip id, and the request (rewritten when it changes, reloading the
 // widget) shouldn't change with every poll.
-const WIDGET_LEG_KEYS = ['route', 'label', 'routeLabels', 'vehicleRoute', 'color', 'headsign', 'tripId', 'dep', 'arr', 'source', 'arrSource', 'every', 'picked', 'off', 'at', 'cancelled', 'skipped'];
+const WIDGET_LEG_KEYS = ['route', 'label', 'routeLabels', 'vehicleRoute', 'color', 'headsign', 'tripId', 'dep', 'arr', 'source', 'arrSource', 'every', 'picked', 'off', 'at', 'cancelled', 'skipped', 'rode'];
 const widgetLegs = legs => legs.map(l => Object.fromEntries(WIDGET_LEG_KEYS.filter(k => l[k] != null).map(k => [k, k === 'dep' || k === 'arr' || k === 'off' ? toMinute(l[k]) : l[k]])));
 
 // The one en-route state the widget follows (2026-10-31; KEY_EN_ROUTE's { [tripRef]: state }): a
@@ -3567,6 +3605,11 @@ export function widgetState(all, trips, nowMs = null) {
   return s ? followState(ref, s) : null;
 }
 const followRank = s => (s.ride ? 0 : s.asking ? 1 : s.kind !== 'track' ? 2 : s.bell ? 3 : 4);
+// The server follows this very ride (`alert.sync`, from the last POST or PUT, has its vehicles): its
+// record is then the ride's plan for every surface.
+export const rideTold = s => !!(s?.ride && s.alert?.id && s.alert.sync?.startsWith(`${syncLegs(s.ride)}|`));
+// A followed state's signature: `since` moves on with each look and isn't worth a write of its own.
+export const stateSig = x => JSON.stringify(x, (k, v) => (k === 'since' ? undefined : v));
 // One trip's en-route state in the widget's request shape (widgetState; the app's share sends the
 // same shape), or null when there is nothing to follow (no target to the bell).
 export function followState(ref, s) {
@@ -3575,10 +3618,17 @@ export function followState(ref, s) {
   if (s.target) out.target = { key: s.target.key, legs: widgetLegs(s.target.legs) };
   if (s.asking) out.asking = { dep: s.asking.dep };
   if (s.ride) out.ride = rideBody({ ...s.ride, legs: widgetLegs(s.ride.legs) });
+  if (rideTold(s)) out.rideId = s.alert.id;
   return out;
 }
+// The app's ride as the server followed it (GET /rides/:id): its legs and notes, or the app's own
+// when it isn't the same ride. Alerts are shown only, never kept.
+export function adoptRide(ride, server) {
+  if (server?.boardedAt !== ride.boardedAt || server.legs?.length !== ride.legs.length) return ride;
+  return rideBody({ ...server, legs: server.legs.map(({ alerts: _, ...l }) => l) });
+}
 // A ride as requests carry it.
-export const rideBody = ({ legs, boardedAt, missed, cancelled }) => ({ legs, boardedAt, ...(missed && { missed }), ...(cancelled && { cancelled }) });
+export const rideBody = ({ legs, boardedAt, missed, cancelled, since }) => ({ legs, boardedAt, ...(missed && { missed }), ...(cancelled && { cancelled }), ...(since && { since }) });
 export function widgetStateError(st, trips) {
   const trip = typeof st.trip === 'string' ? trips[tripIndex(trips, st.trip)] : null;
   if (!trip) return 'state.trip is invalid';
@@ -3589,6 +3639,7 @@ export function widgetStateError(st, trips) {
   if (st.asking != null && !(st.target && Number.isFinite(st.asking.dep))) return 'state.asking is invalid';
   if (st.ride != null && !(legsOk(st.ride.legs) && Number.isFinite(st.ride.boardedAt) && !rideNotesError(st.ride, n))) return 'state.ride is invalid';
   if (!st.ride && !st.target) return 'state is invalid';
+  if (st.rideId != null && !/^[\w-]{1,64}$/.test(st.rideId)) return 'state.rideId is invalid';
   return null;
 }
 // The request's error message, or null.
@@ -3626,8 +3677,7 @@ function followTarget(st, rows, walkAfter) {
 
 export function widgetFollow(st, rows, walkAfter, nowMs) {
   if (!st) return null;
-  const done = ride => ridePhase(ride, walkAfter, nowMs).kind === 'done';
-  if (st.ride) return done(st.ride) ? null : { kind: 'ride', ride: st.ride };
+  if (st.ride) return { kind: 'ride', ride: st.ride }; // over or not: judged once planned (planRide)
   const { row, legs, dep, eta } = followTarget(st, rows, walkAfter);
   const ask = () => (nowMs < dep + ASK_MINUTES * MIN ? { kind: 'ask', row: { legs, firstDep: dep, eta } } : null);
   if (st.asking) return ask();
@@ -3636,10 +3686,7 @@ export function widgetFollow(st, rows, walkAfter, nowMs) {
     return row ? { kind: 'bell', row } : null;
   }
   if (nowMs >= dep) {
-    if (st.atStop <= dep) {
-      const ride = { legs, boardedAt: dep };
-      return done(ride) ? null : { kind: 'ride', ride };
-    }
+    if (st.atStop <= dep) return { kind: 'ride', ride: { legs, boardedAt: dep } };
     return st.pinned ? ask() : null;
   }
   if (!st.pinned && nowMs >= st.at + 30 * MIN) return null;
@@ -4541,6 +4588,8 @@ export function boardingSession(web) {
 // The geofence's window for a belled ride: leave-by − GEOFENCE_BEFORE_MIN to the departure + ASK_MINUTES.
 export const boardingWindow = (leaveBy, dep) => ({ from: leaveBy - GEOFENCE_BEFORE_MIN * MIN, to: dep + ASK_MINUTES * MIN });
 
+// What of a ride's plan the engine keeps when it changes.
+const planKey = r => JSON.stringify([r.legs.map(l => [l.tripId, !!l.cancelled, l.skipped ?? null, !!l.rode]), r.missed ?? null, r.cancelled ?? null, r.since ?? null]);
 function rideOf(s, maps, shape, nowMs) {
   const st = s.enRoute;
   return st?.ride ? { ...st.ride, legs: trackLegs(st.ride.legs, shape.transit, maps, null, nowMs) } : null;
@@ -4571,7 +4620,7 @@ export function boardingWants(s, nowMs) {
   const watching = !st.ride && st.kind === 'track' && st.bell && s.window && nowMs < s.window.to;
   const queries = [];
   if (gps || watching) {
-    const w = scheduleWindow(nowMs, 30, 240);
+    const w = scheduleWindow(nowMs, rideBackMinutes(st, nowMs, 30), 240);
     shape.transit.forEach((l, i) => {
       queries.push({ key: `p${i}`, path: '/predictions', params: predictionQuery(l), every: DOCS_POLL_MS });
       queries.push({ key: `s${i}`, path: '/schedules', params: { ...legQuery(l), 'filter[date]': w.date, 'filter[min_time]': w.minTime, 'filter[max_time]': w.maxTime }, every: SCHEDULES_POLL_MS });
@@ -4674,7 +4723,7 @@ function closedAppActions(s, prev, next, nowMs) {
     return w?.ride || w?.target ? w : null;
   };
   const widget = followed(next);
-  if (JSON.stringify(widget) !== JSON.stringify(followed(prev))) out.push({ type: 'widget', state: widget });
+  if (stateSig(widget) !== stateSig(followed(prev))) out.push({ type: 'widget', state: widget });
   return out;
 }
 
@@ -4704,17 +4753,17 @@ export function nativeBoardingStep(input) {
   const log = line => actions.push({ type: 'log', line });
   let s = session;
   switch (event.type) {
-    case 'arm': s = armSession(s, boardingSession(event.session)); break;
+    case 'arm': s = { ...armSession(s, boardingSession(event.session)), armed: boardingBase(event.session.enRoute) }; break;
     case 'bell': {
       // An auto-bell's leave card started with the page closed: its bell (POST /bells), with the
       // page's last `defaults` ({ trips, subscription, slack, alerts }). Not over a started trip.
       const { bell: b, defaults: d, card } = event;
       const trip = d?.trips?.find(t => t.id === b.tripRef);
       if (!trip || (s?.enRoute && tripStarted(s.enRoute))) break;
-      s = armSession(s, boardingSession({
+      s = { ...armSession(s, boardingSession({
         on: true, tripRef: b.tripRef, trip, timingIdx: b.timingIdx, slack: d.slack, alerts: d.alerts, subscription: d.subscription, card,
         reminderId: b.id, window: boardingWindow(b.leaveBy, b.dep), enRoute: pinTarget(null, { key: b.key, legs: b.legs }, nowMs),
-      }));
+      })), armed: null }; // the page armed nothing for this bell
       log(`armed from the bell for ${trip.name}`);
       break;
     }
@@ -4753,7 +4802,7 @@ export function nativeBoardingStep(input) {
   if (s.dropped?.length) s = { ...s, dropped: s.dropped.filter(d => nowMs < d.dep + CANCELLED_KEEP_MIN * MIN) };
   const commit = (next, toast, sig, what, extra = {}) => {
     const prev = s.enRoute;
-    const pending = { undoId: `${nowMs}:${what}`, tripRef: s.tripRef, tripName: s.trip.name, toast, at: nowMs, state: next, base: boardingBase(prev), from: s.pending?.from ?? boardingBase(prev), undo: prev, sig, ...(s.pending?.cancelled && { cancelled: s.pending.cancelled }), ...extra };
+    const pending = { undoId: `${nowMs}:${what}`, tripRef: s.tripRef, tripName: s.trip.name, toast, at: nowMs, state: next, base: boardingBase(prev), from: s.pending?.from ?? s.armed ?? boardingBase(prev), undo: prev, sig, ...(s.pending?.cancelled && { cancelled: s.pending.cancelled }), ...extra };
     s = { ...s, enRoute: next, pending };
     actions.push({ type: 'state', ...pending });
     if (!active) actions.push(...closedAppActions(s, prev, next, nowMs));
@@ -4783,16 +4832,14 @@ export function nativeBoardingStep(input) {
   let st = s.enRoute;
   if (!st || !s.on) return JSON.stringify({ session: s, wants: boardingWants(s, nowMs), actions });
   const maps = docsMaps(s, shape);
-  // A cancelled leg stays flagged in the session: the MBTA drops the record, the schedule doesn't.
+  // The ride as re-planned stays in the session, as the server keeps its own: a look after the
+  // replacement left (or once the MBTA drops the cancelled record) still finds the rider on it. The
+  // page is told only with a verdict (`commit`), from the state it armed (`armed`).
   if (st.ride) {
-    const tracked = rideOf(s, maps, shape, nowMs).legs;
-    if (tracked.some((l, i) => l.cancelled !== st.ride.legs[i].cancelled || l.skipped !== st.ride.legs[i].skipped)) {
-      const legs = st.ride.legs.map((l, i) => {
-        const { cancelled: _, skipped: __, ...leg } = l;
-        const { cancelled, skipped } = tracked[i];
-        return { ...leg, ...(cancelled && { cancelled }), ...(skipped && { skipped }) };
-      });
-      st = { ...st, ride: { ...st.ride, legs } };
+    const fresh = shape.transit.every((_, i) => nowMs - (s.fetched?.[`p${i}`] ?? -Infinity) < 2 * DOCS_POLL_MS);
+    const { ride } = planRide(st.ride, s.trip, maps, null, nowMs, { fresh });
+    if (planKey(ride) !== planKey(st.ride)) {
+      st = { ...st, ride };
       s = { ...s, enRoute: st };
     }
   }

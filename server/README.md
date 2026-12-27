@@ -5,7 +5,7 @@ its API under `/api/`. It takes reminders (`POST /api/reminders`), polls the MBT
 and pushes the heads-up, "Leave now", or "Ride cancelled". Setup's "Pending notifications" lists a phone's reminders and
 followed rides with their next push and its last 24 h of sent pushes (`POST /api/pending`,
 `POST /api/pending/clear`, with the push subscription in the body). It also follows tracked rides for stop
-alerts (`POST /api/rides`, `PUT` / `DELETE /api/rides/:id`): a heads-up 3 stops before each
+alerts (`POST /api/rides`, `GET` / `PUT` / `DELETE /api/rides/:id`): a heads-up 3 stops before each
 drop-off, "get off" with the drop-off next, and missed connections (see `DESIGN.md`,
 Notifications and Hosting). It bells trips on a schedule (auto-bell: `PUT /api/auto-bells`, a
 phone's days and arrive-by times; `POST /api/bells` lists the bells it set; see `DESIGN.md`,

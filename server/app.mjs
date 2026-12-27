@@ -3,7 +3,7 @@
 // the simulator runs it in the page (DESIGN.md "Simulator"); main.mjs wires in web-push, the store, the clock and the Node
 // helpers (server/node-deps.mjs: hashing, gzip, file reads).
 import {
-  validateConfig, TRIP_ID_RE, legsKey, tripShape, legQuery, predictionQuery, scheduleWindow, rowsFromDocs, reminderStep, reminderText, reminderPollMs,
+  validateConfig, TRIP_ID_RE, legsKey, tripShape, legQuery, predictionQuery, scheduleWindow, rideBackMinutes, rowsFromDocs, reminderStep, reminderText, reminderPollMs,
   headsUpsDue, remHeadsUps, testPushText, TEST_PUSH_DELAY_MS, routeDistances, NEARBY_ME_DEGREES,
   checkRide, firstCancelled, mergeTrips, planRide, rideBody, rideBroken, ridePhase, transferOutlook, rideStops, rideStopsQuery, rideAlertStep, liveActivityState,
   leavePhase, leaveActivityState, leaveCancelledState, leaveCardStarts, leaveCardEarly, leaveStartText, LEAVE_CARD_EARLY_MIN, REMINDER_MISSING, askActivityState, ASK_MINUTES, LIVE_SOON_MS,
@@ -850,6 +850,12 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       return reply(res, found ? 204 : 404, undefined);
     }
 
+    // The ride as followed (its re-plans), for the app opened again after a while.
+    if (req.method === 'GET' && r) {
+      const ride = store.get(r[1]);
+      return ride?.kind === 'ride' ? reply(res, 200, { ride: rideBody(ride.ride) }) : reply(res, 404, { error: 'Not found' });
+    }
+
     const m = path.match(/^\/reminders\/([\w-]{1,64})$/);
     // The iOS app's tokens, each optional: `startToken` (iOS changed its push-to-start token) and
     // `activity: { token }` (the leave card's own token, from the app's native code after a
@@ -966,21 +972,21 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // the belled ride cancelled).
   async function shareLive(rec, t) {
     const { transit, walkAfter, walkBefore } = tripShape(rec.trip);
+    const st = withFollowed(rec.state, rec.trip);
     // The vehicles depend on the trip's legs only: asked for at once, beside the rows.
     const vehiclesP = Promise.all(transit.map(async l => { try { return vehiclePositions(await publicMbta('/vehicles', vehiclesQuery(l))); } catch { return []; } }));
     let docs;
     try {
-      docs = await widgetDocs(rec.trip, rec.slack, t);
+      docs = await widgetDocs(rec.trip, rec.slack, t, undefined, undefined, st);
     } catch (e) {
       log(`share: ${e.message}`); // the MBTA is down: the saved legs, moved on by the clock
       docs = { predictions: transit.map(() => null), scheduleDocs: transit.map(() => null), rows: [], toEnd: false };
     }
     // The belled ride cancelled: the share is over.
-    const st = rec.state;
     if (!st.ride && st.target && firstCancelled(st.target.legs, transit[0], mergeTrips(docs.predictions[0], docs.scheduleDocs[0]), t)) return { over: 'cancelled' };
-    let follow = shareFollow(rec.state, docs.rows, walkAfter, t, { walkBefore, slack: rec.slack });
+    let follow = shareFollow(st, docs.rows, walkAfter, t, { walkBefore, slack: rec.slack });
     if (follow.kind === 'ride') {
-      const r = await followRide(rec.trip, follow.ride, docs, t);
+      const { phase: _, ...r } = await followRide(rec.trip, follow.ride, docs, t);
       follow = { ...follow, ...r };
       // Over SHARE_AFTER_MIN after the arrival as tracked (the saved legs when the MBTA has nothing);
       // at that time for a ride that can't be finished (no "Arrived" to show).
@@ -1109,9 +1115,9 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // Each leg's predictions and today's schedules (the shared cache), and the trip's rows from
   // them (missed ones too), timed on the leg the page would pick from schedules. `toEnd`: the
   // rows are all of today's left (the window reaches the end of service, and `count` didn't cut them).
-  async function widgetDocs(trip, slack, t, count = WIDGET_ROWS + 1, get = publicMbta) {
+  async function widgetDocs(trip, slack, t, count = WIDGET_ROWS + 1, get = publicMbta, state = null) {
     const { transit } = tripShape(trip);
-    const w = scheduleWindow(t);
+    const w = scheduleWindow(t, rideBackMinutes(state, t));
     const [predictions, scheduleDocs] = await Promise.all([
       Promise.all(transit.map(l => get('/predictions', predictionQuery(l)))),
       Promise.all(transit.map(l => get('/schedules', { ...legQuery(l), ...winOf(w) }))),
@@ -1122,12 +1128,20 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     return { predictions, scheduleDocs, timing, rows, toEnd: w.coversEndOfService && rows.length < count };
   }
 
+  // The state with the ride as the server follows it (`rideId`: the app's own, as unguessable as the
+  // record's routes need): its re-plans, made as they happened. Without the record, the state as sent.
+  function withFollowed(state, trip) {
+    const rec = state?.ride && state.rideId ? store.get(state.rideId) : null;
+    return rec?.kind === 'ride' && rec.ride.boardedAt === state.ride.boardedAt && legsKey(rec.trip) === legsKey(trip) ? { ...state, ride: rec.ride } : state;
+  }
+
   // The followed state now (widgetFollow), a ride with its legs refreshed by trip id, a missed
   // connection re-planned, and the ridden vehicle's stops (as checkFollowed); null: leave times.
   // Returns { follow, docs } (the docs read, for the large size's stop names).
   async function widgetFollowing(trip, state, slack, t) {
     const { walkAfter } = tripShape(trip);
-    const docs = await widgetDocs(trip, slack, t);
+    state = withFollowed(state, trip);
+    const docs = await widgetDocs(trip, slack, t, undefined, undefined, state);
     let follow;
     const { transit } = tripShape(trip);
     const target = state && !state.ride ? state.target : null;
@@ -1139,7 +1153,8 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       follow = row ? { kind: 'walk', row, enRoute } : null;
     } else follow = widgetFollow(state, docs.rows, walkAfter, t);
     if (follow?.kind !== 'ride') return { follow, docs };
-    return { follow: { kind: 'ride', walkAfter, ...await followRide(trip, follow.ride, docs, t) }, docs };
+    const { phase, ...ride } = await followRide(trip, follow.ride, docs, t);
+    return { follow: phase.kind === 'done' ? null : { kind: 'ride', walkAfter, ...ride }, docs };
   }
 
   // A ride refreshed by trip id, a missed or cancelled connection re-planned, and the ridden vehicle's stops
@@ -1157,7 +1172,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         log(`widget stops: ${e.message}`); // the minutes fallback applies
       }
     }
-    return { ride, stops, stopsLeg: phase.leg, outlook };
+    return { ride, stops, stopsLeg: phase.leg, outlook, phase };
   }
 
   // The trip's next WIDGET_ROWS upcoming rows (missed ones left out); once today's service runs
@@ -1735,6 +1750,12 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     }
     const step = rideAlertStep(rec.alert, ride, phase, stops, outlook, t);
     if (step.done) {
+      // Shares of it go on for a while (SHARE_AFTER_MIN): with the ride as it was.
+      for (const sh of store.sharesForRide(rec.id)) {
+        if (sh.end || sh.state.ride?.boardedAt !== ride.boardedAt) continue;
+        sh.state = { ...sh.state, ride: rideBody(ride) };
+        store.shareUpdate(sh);
+      }
       await activityEnd(rec, ride, walkAfter, t);
       return drop(rec);
     }

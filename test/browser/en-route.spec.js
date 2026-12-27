@@ -798,3 +798,19 @@ test('with Keep screen on while riding off, a tracked ride does not hold the scr
   await tickTo(page, '07:12');
   expect(await page.evaluate(() => window.wakeHeld)).toBe(false);
 });
+
+test('a connection cancelled while the app was closed, its replacement gone too: riding the replacement', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  const url = page.url();
+  await page.goto('/manifest.json');
+  Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70036', '70022'], wholeCancelled: true });
+  await page.clock.setSystemTime(at('07:42'));
+  await page.goto(url);
+  await tick(page, 3000);
+  await expect(head(page)).toHaveText(riding('Orange'));
+  await expect(card(page)).toContainText('7:38am');
+  await expect(card(page)).not.toContainText(/cancelled|No connection/);
+});

@@ -468,20 +468,35 @@ test('an auto-bell armed from its bell with the page closed (native code): not o
   assert.equal(f.session?.reminderId ?? null, null);
 });
 
-test('app closed, a cancelled connection: the ride holds in the transfer past its departure', () => {
-  const ride = { legs: target().legs, boardedAt: at('07:08') };
-  const e = armed({ kind: 'stop', at: at('07:00'), atStop: at('07:04'), ride, alert: { id: 'ride1', sync: 'x' } });
+const offTrain = (doc, ...ids) => ({ ...doc, data: doc.data.map(r => (ids.includes(r.relationships.trip.data.id)
+  ? { ...r, attributes: { arrival_time: null, departure_time: null, schedule_relationship: 'CANCELLED' } } : r)) });
+const dropTrain = (doc, ...ids) => ({ ...doc, data: doc.data.filter(r => !ids.includes(r.relationships.trip.data.id)) });
+const riding2 = () => armed({ kind: 'stop', at: at('07:00'), atStop: at('07:04'), ride: { legs: target().legs, boardedAt: at('07:08') }, alert: { id: 'ride1', sync: 'x' } });
+
+test('app closed, a cancelled connection: re-planned in the session, and aboard the replacement once it left', () => {
+  const e = riding2();
   const [, orange] = docs('prediction');
-  const cancelled = { ...orange, data: orange.data.map(r => (r.relationships.trip.data.id === 'O732'
-    ? { ...r, attributes: { arrival_time: null, departure_time: null, schedule_relationship: 'CANCELLED' } } : r)) };
-  e.step({ type: 'doc', key: 'p1', doc: cancelled }, at('07:23'));
+  const ids = () => e.session.enRoute.ride.legs.map(l => l.tripId);
+  e.step({ type: 'doc', key: 'p1', doc: offTrain(orange, 'O732') }, at('07:23'));
+  assert.deepEqual([ids(), e.session.enRoute.ride.cancelled[1].trips], [['B708', 'O738'], ['O732']]);
+  // The MBTA drops the record, and the 7:38 once it left: the rider stays on it.
+  e.step({ type: 'doc', key: 'p1', doc: dropTrain(orange, 'O732') }, at('07:33'));
+  e.step({ type: 'doc', key: 'p1', doc: dropTrain(orange, 'O732', 'O738') }, at('07:40'));
+  assert.deepEqual([ids(), ridePhase(e.session.enRoute.ride, 10, at('07:40')).kind], [['B708', 'O738'], 'riding']);
+});
+
+test('app closed, no connection left: the ride holds in the transfer, "waiting" only as far as the last data', () => {
+  const e = riding2();
+  const [, orange] = docs('prediction');
+  const none = dropTrain(offTrain(orange, 'O732'), 'O738', 'O744');
+  const sched = dropTrain(docs('schedule')[1], 'O738', 'O744');
+  e.step({ type: 'doc', key: 's1', doc: sched }, at('07:23'));
+  for (const k of ['p0', 'p1']) e.step({ type: 'doc', key: k, doc: k === 'p1' ? none : docs('prediction')[0] }, at('07:23'));
   assert.equal(e.session.enRoute.ride.legs[1].cancelled, true);
-  // The MBTA drops the record: the schedule's copy of the trip isn't taken up again.
-  const without = { ...orange, data: orange.data.filter(r => !['O732', 'O738', 'O744'].includes(r.relationships.trip.data.id)) };
-  e.step({ type: 'doc', key: 'p1', doc: without }, at('07:33'));
+  assert.deepEqual(e.session.enRoute.ride.since, { leg: 1, at: at('07:23') });
   e.step({ type: 'tick' }, at('07:40'));
-  assert.equal(e.session.enRoute.ride.legs[1].cancelled, true);
   assert.equal(ridePhase(e.session.enRoute.ride, 10, at('07:40')).kind, 'transfer');
+  assert.equal(e.session.enRoute.ride.since.at, at('07:23')); // old docs move nothing
 });
 
 test('app closed, the belled ride cancelled: not boarded at its departure, the next ride targeted', () => {
@@ -553,4 +568,13 @@ test('app closed: a match for a train the times ruled out marks it picked and te
   assert.notEqual(boardingBase(e.session.enRoute), boardingBase(enRoute));
   e.step({ type: 'posted', id: 'ride1' }, at('07:29'));
   assert.match(e.session.enRoute.alert.sync, /^B708,O726\*\|/);
+});
+
+test('armed from a bell: an earlier arm\'s state isn\'t what the change is "from"', () => {
+  const e = armed({ kind: 'track', at: at('06:30'), pinned: true, bell: true, target: { ...target(), key: 'old' } });
+  const bell = { id: 'rem9', tripRef: 'home', tripName: homeToOffice.name, key: 'B708', leaveBy: at('07:02'), dep: at('07:08'), timingIdx: 0, legs: target().legs };
+  e.step({ type: 'bell', bell, defaults: { trips: [homeToOffice], subscription: { endpoint: 'apns:abc' }, slack: 1, alerts: true }, card: { id: 'card9', kind: 'leave' } }, at('06:50'));
+  for (const inside of [false, true]) e.step({ type: 'geofence', inside }, at('07:00'));
+  const [change] = states(e);
+  assert.equal(change.from, change.base);
 });

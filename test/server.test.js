@@ -11,6 +11,7 @@ import { createApp, declarativePush, apnsPush, apnsActivityPush, STAGING_SW } fr
 import { openStore } from '../server/store.mjs';
 import { nodeDeps, hash } from '../server/node-deps.mjs';
 import { legQuery, predictionQuery, tripShape, shapesQuery, mbtaCacheKey } from '../core.js';
+import { ridePhase } from '../core.js';
 
 const DAY = 24 * 3600_000;
 const at = hhmm => Date.parse(`2026-09-30T${hhmm}:00-04:00`);
@@ -2779,6 +2780,74 @@ test('the widget and a share of a ride with a cancelled connection, and with non
     s.world.clock = at('08:00');
     const over = await answer();
     assert.deepEqual([over.status, over.end.reason], ['ended', 'arrived']);
+  } finally { await s.close(); }
+});
+
+// Bus b1 7:10 → 7:25, trains o1 7:33, o2 7:39 → 7:56, home 8:06; the app closed since 7:12.
+const rideLegs = () => [{ tripId: 'b1', label: 'Bus 132', route: '132', dep: at('07:10'), arr: at('07:25') }, { tripId: 'o1', label: 'Orange', route: 'Orange', dep: at('07:33'), arr: at('07:50') }];
+const closedState = (extra = {}) => ({ trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs: rideLegs(), boardedAt: at('07:10') }, ...extra });
+const widgetBody = state => ({ trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state });
+
+test('app closed through a re-plan: the widget and a share go on with the first train that could be caught', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id } = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state: closedState() })).json();
+    s.world.skipped = O1_OFF;
+    const widget = async () => (await s.call('POST', '/api/widget', widgetBody(closedState()))).json();
+    const answer = async () => (await s.call('GET', `/api/shares/${id}`)).json();
+    for (const [time, kind] of [['07:20', 'riding'], ['07:35', 'transfer'], ['07:42', 'riding'], ['07:58', 'walking']]) {
+      s.world.clock = at(time);
+      const { follow } = await answer();
+      assert.deepEqual([follow.ride.legs[1].tripId, ridePhase(follow.ride, 10, at(time)).kind], ['o2', kind], time);
+      assert.equal((await widget()).entries.length > 0, true, time);
+    }
+    // Past the old ETA (8:00): still walking home from the 7:39, then arrived.
+    s.world.clock = at('08:03');
+    assert.equal((await answer()).status, 'live');
+    assert.match((await widget()).entries[0].head, /^(Walking|Arrive)/);
+    // The schedules asked for reach back to the boarding.
+    const min = s.world.requests.map(q => new URL(q.url)).filter(u => u.pathname === '/schedules').at(-1).searchParams.get('filter[min_time]');
+    assert.equal(min, '07:05');
+  } finally { await s.close(); }
+});
+
+test('the server\'s record of a followed ride: read by the app, the widget and a share (rideId); gone with the ride', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id: rideId } = await (await s.call('POST', '/api/rides', followed({ ride: { boardedAt: at('07:10'), legs: rideLegs() } }))).json();
+    await s.app.tick();
+    s.world.clock = at('07:13');
+    s.world.skipped = O1_OFF;
+    await s.app.tick();
+    const state = closedState({ rideId });
+    const share = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    // The MBTA drops both the record and, once it left, the 7:39: only the server's record knows.
+    s.world.skipped = null;
+    s.world.orange2 = null;
+    s.world.clock = at('07:42');
+    const answer = async () => (await s.call('GET', `/api/shares/${share.id}`)).json();
+    let got = await answer();
+    assert.equal(got.follow.ride.legs[1].tripId, 'o2');
+    assert.ok(!JSON.stringify(got).includes(rideId), 'the id stays private');
+    const view = await (await s.call('POST', '/api/widget', widgetBody(state))).json();
+    assert.equal(view.entries[0].arrive, 'arrive 8:06am');
+    const read = await s.call('GET', `/api/rides/${rideId}`);
+    assert.deepEqual([read.status, (await read.json()).ride.legs.map(l => l.tripId)], [200, ['b1', 'o2']]);
+    assert.equal((await s.call('GET', '/api/rides/nobody')).status, 404);
+    // Another ride's record (boarded at another time) isn't used.
+    const other = closedState({ rideId });
+    other.ride.boardedAt = at('07:11');
+    assert.notEqual((await (await s.call('POST', '/api/widget', widgetBody(other))).json()).entries[0].arrive, 'arrive 8:06am');
+    // Over: the record goes; the share ends as arrived with the ride it had.
+    s.world.clock = at('08:06');
+    await s.app.tick();
+    assert.equal(s.store.get(rideId), null);
+    got = await answer();
+    assert.equal(got.follow.ride.legs[1].tripId, 'o2');
   } finally { await s.close(); }
 });
 

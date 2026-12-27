@@ -108,3 +108,34 @@ test('deleting a ride\'s alerts in Pending notifications keeps them off until Tu
   await expect.poll(() => rideCalls(calls).map(c => `${c.method} ${c.path}`)).toEqual(['POST /rides', 'DELETE /rides/ride1', 'POST /rides']);
   await expect(card(page).getByRole('button', { name: 'Turn on stop alerts' })).toHaveCount(0);
 });
+
+test('opened again: the server is asked for its ride before anything is written over it', async ({ page }) => {
+  const calls = await ride(page, 'granted');
+  await expect.poll(() => rideCalls(calls).map(c => `${c.method} ${c.path}`)).toEqual(['POST /rides']);
+  const sent = rideCalls(calls)[0].body.ride;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.context().route(`${PUSH}/rides/*`, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    calls.push({ method: 'GET', path: new URL(route.request().url()).pathname });
+    await held;
+    // The server's ride: on the 7:38.
+    const bus = sent.legs[0];
+    const train = { ...sent.legs[1], tripId: 'OLin-0738', dep: Date.parse('2026-10-05T07:38:00-04:00'), arr: Date.parse('2026-10-05T07:53:00-04:00'), picked: true };
+    return route.fulfill({ json: { ride: { ...sent, legs: [bus, train] } }, headers: { 'access-control-allow-origin': '*' } });
+  });
+  // Something this page would send again (as after a change of notification settings).
+  await page.evaluate(() => {
+    const all = JSON.parse(localStorage.getItem('t-minus:en-route'));
+    for (const s of Object.values(all)) s.alert.sync = s.alert.sync.replace('|true|', '|false|');
+    localStorage.setItem('t-minus:en-route', JSON.stringify(all));
+  });
+  await page.reload();
+  await expect.poll(() => calls.some(c => c.method === 'GET')).toBe(true);
+  await tick(page, 2000);
+  expect(rideCalls(calls).map(c => c.method)).toEqual(['POST', 'GET']);
+  release();
+  await expect.poll(async () => { await tick(page, 1000); return rideCalls(calls).at(-1).method; }).toBe('PUT');
+  expect(rideCalls(calls).at(-1).body.ride.legs[1].tripId).toBe('OLin-0738');
+  await expect(card(page)).toContainText('7:38am');
+});

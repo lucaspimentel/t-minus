@@ -74,6 +74,7 @@ export function createMemoryStore() {
     },
     shareGet: id => (shares.has(id) ? copy(shares.get(id).body) : null),
     sharesFor: owner => [...shares.values()].filter(r => r.owner === owner).map(r => copy(r.body)),
+    sharesForRide: rideId => [...shares.values()].filter(r => r.body.state?.rideId === rideId).map(r => copy(r.body)),
     sharePrune: t => {
       let n = 0;
       for (const [id, r] of shares) if (r.expiresAt < t) { shares.delete(id); n++; }
