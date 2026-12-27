@@ -35,11 +35,6 @@ export function createMemoryStore() {
     all: () => byPoll(reminders.values()),
     count: () => reminders.size,
     forEndpoint: endpoint => byPoll([...reminders.values()].filter(r => r.endpoint === endpoint)),
-    deleteFor: endpoint => {
-      let n = 0;
-      for (const [id, r] of reminders) if (r.endpoint === endpoint) { reminders.delete(id); n++; }
-      return n;
-    },
     logPush: (endpoint, entry, since, max) => {
       pushLog.push({ id: nextId++, endpoint, at: entry.at, body: copy(entry) });
       pushLog = pushLog.filter(e => e.at >= since);

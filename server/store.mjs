@@ -75,7 +75,6 @@ export function openStore(dir) {
     all: db.prepare('SELECT body FROM reminders ORDER BY next_poll_at'),
     count: db.prepare('SELECT count(*) AS n FROM reminders'),
     forEndpoint: db.prepare('SELECT body FROM reminders WHERE endpoint = ? ORDER BY next_poll_at'),
-    deleteFor: db.prepare('DELETE FROM reminders WHERE endpoint = ?'),
     logAdd: db.prepare('INSERT INTO push_log (endpoint, at, body) VALUES (?, ?, ?)'),
     logPruneOld: db.prepare('DELETE FROM push_log WHERE at < ?'),
     logPruneFor: db.prepare('DELETE FROM push_log WHERE endpoint = ? AND id NOT IN (SELECT id FROM push_log WHERE endpoint = ? ORDER BY id DESC LIMIT ?)'),
@@ -123,7 +122,6 @@ export function openStore(dir) {
     all: () => parse(q.all.all()),
     count: () => q.count.get().n,
     forEndpoint: endpoint => parse(q.forEndpoint.all(endpoint)),
-    deleteFor: endpoint => Number(q.deleteFor.run(endpoint).changes),
     // The sent-push log (the debug screen's "Sent"): entries older than `since` go (all phones),
     // and each phone keeps its newest `max`.
     logPush: (endpoint, entry, since, max) => {

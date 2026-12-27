@@ -1252,7 +1252,7 @@ test('"Got off" detected while open, the server unreachable: the widget, a share
 });
 
 // The server's ride: on a later train.
-const onLater = ride => ({ ...ride, legs: ride.legs.map((l, i) => (i ? { ...l, tripId: 'OLin-0744', dep: l.dep + 12 * 60_000, arr: l.arr + 12 * 60_000, picked: true } : l)) });
+const onLater = (ride, tripId = 'OLin-0744', min = 12) => ({ ...ride, legs: ride.legs.map((l, i) => (i ? { ...l, tripId, dep: l.dep + min * 60_000, arr: l.arr + min * 60_000, picked: true } : l)) });
 async function serverRides(page, answer) {
   await page.context().route(`${PUSH}/rides/ride1`, async route => {
     if (route.request().method() !== 'GET') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } });
@@ -1266,7 +1266,7 @@ for (const later of [false, true]) {
   test(`a finished ride reopened: no bar and its Live Activity left alone until the data arrives${later ? ', then its card (re-planned)' : ', then it is over'}`, async ({ page }) => {
     const calls = await followedRide(page);
     const posted = ridePosts(calls).find(c => c.method === 'POST').body.ride;
-    const lateRide = { ...posted, legs: posted.legs.map((l, i) => (i ? { ...l, tripId: 'OLin-0802', dep: l.dep + 30 * 60_000, arr: l.arr + 30 * 60_000, picked: true } : l)) };
+    const lateRide = onLater(posted, 'OLin-0802', 30);
     let answer, reply;
     const answered = new Promise(resolve => { answer = resolve; });
     const replied = new Promise(resolve => { reply = resolve; });
@@ -1303,7 +1303,7 @@ for (const later of [false, true]) {
 test('a swiped-away card is offered again once the reopened ride turns out to be on', async ({ page }) => {
   const calls = await followedRide(page, { leave: true });
   const posted = ridePosts(calls).find(c => c.method === 'POST').body.ride;
-  const lateRide = { ...posted, legs: posted.legs.map((l, i) => (i ? { ...l, tripId: 'OLin-0802', dep: l.dep + 30 * 60_000, arr: l.arr + 30 * 60_000, picked: true } : l)) };
+  const lateRide = onLater(posted, 'OLin-0802', 30);
   let answer;
   const answered = new Promise(resolve => { answer = resolve; });
   await serverRides(page, async () => { await answered; return lateRide; });

@@ -1869,11 +1869,12 @@ export function predictionQuery(leg) {
 
 // Rows straight from each transit leg's predictions and schedules documents (either may be
 // missing): the notification server's view of a trip.
-export function rowsFromDocs(trip, predictionDocs, scheduleDocs, timingIdx, nowMs, slackMinutes, count = MAX_DEPARTURE_COUNT, enRoute = null, dropped = []) {
+export function rowsFromDocs(trip, predictionDocs, scheduleDocs, timingIdx, nowMs, slackMinutes, count = MAX_DEPARTURE_COUNT, enRoute = null, dropped = [], lastLive = null) {
   const { transit } = tripShape(trip);
   const maps = transit.map((l, i) => mergeTrips(predictionDocs?.[i], scheduleDocs?.[i]));
   // `dropped`: first vehicles known cancelled (droppedTrips), which the schedule would offer again.
-  const vehicles = withoutCancelled(tripVehicles(transit, maps, null, nowMs), [dropped], maps, transit);
+  // `lastLive`: the page's remembered live times (rememberLive).
+  const vehicles = withoutCancelled(tripVehicles(transit, maps, lastLive, nowMs), [dropped], maps, transit);
   return tripRows(trip, vehicles, timingIdx, nowMs, slackMinutes, count, enRoute);
 }
 
@@ -2105,22 +2106,22 @@ export const cancelledEntry = ({ target: { legs }, bell }) => ({ legs, firstDep:
 // Dropped CANCELLED_KEEP_MIN after its departure (past "Show previous rides"), when the trip's legs
 // changed, or once the vehicle is predicted live again.
 export const CANCELLED_KEEP_MIN = 30;
+const cancelledKept = (dep, nowMs) => nowMs < dep + CANCELLED_KEEP_MIN * MIN;
 export function keptCancelled(list, maps, transit, nowMs) {
-  return (Array.isArray(list) ? list : []).filter(e => e?.legs?.length === transit.length && nowMs < e.firstDep + CANCELLED_KEEP_MIN * MIN
+  return (Array.isArray(list) ? list : []).filter(e => e?.legs?.length === transit.length && cancelledKept(e.firstDep, nowMs)
     && !running(maps[0]?.get(e.legs[0].tripId), transit[0]));
 }
 // The cancelled rides kept, as the server and the native code get them: [{ tripId, dep }] (`dropped`).
 // Trip ids repeat every day, so each counts only until CANCELLED_KEEP_MIN after its departure.
 const MAX_DROPPED = 20;
-const droppedNow = (d, nowMs) => nowMs < d.dep + CANCELLED_KEEP_MIN * MIN;
-export const droppedList = (entries, nowMs) => (entries ?? []).map(e => ({ tripId: e.legs[0].tripId, dep: e.firstDep })).filter(d => droppedNow(d, nowMs)).slice(-MAX_DROPPED);
-export const droppedTrips = (dropped, nowMs) => (dropped ?? []).filter(d => droppedNow(d, nowMs)).map(d => d.tripId);
+export const droppedList = (entries, nowMs) => (entries ?? []).map(e => ({ tripId: e.legs[0].tripId, dep: e.firstDep })).filter(d => cancelledKept(d.dep, nowMs)).slice(-MAX_DROPPED);
+export const droppedTrips = (dropped, nowMs) => (dropped ?? []).filter(d => cancelledKept(d.dep, nowMs)).map(d => d.tripId);
 export const validDropped = list => Array.isArray(list) && list.length <= MAX_DROPPED
   && list.every(d => typeof d?.tripId === 'string' && d.tripId && d.tripId.length <= 200 && Number.isFinite(d.dep));
 export const cancelledRowShown = (entry, nowMs) => !!entry.belled && nowMs < entry.firstDep + MISSED_MINUTES * MIN;
 // After that, "Your 7:12am bus was cancelled" instead, unless the row was seen or the notice
 // closed (`seen`), until the entry goes. Never both.
-export const cancelledNoticeShown = (entry, nowMs) => !!entry.belled && !entry.seen && !cancelledRowShown(entry, nowMs) && nowMs < entry.firstDep + CANCELLED_KEEP_MIN * MIN;
+export const cancelledNoticeShown = (entry, nowMs) => !!entry.belled && !entry.seen && !cancelledRowShown(entry, nowMs) && cancelledKept(entry.firstDep, nowMs);
 export const cancelledNoticeText = (entry, nowMs) => `Your ${formatTime(entry.firstDep, nowMs)} ${vehicleNoun(entry.legs[0])} was cancelled`;
 // The en-route state once its ride is cancelled: the bell off; "Leaving now" / "At the stop" goes
 // on to the next ride (a fresh half hour), plain tracking ends.
@@ -4822,7 +4823,7 @@ export function nativeBoardingStep(input) {
   }
   if (!s) return JSON.stringify({ session: null, wants: boardingWants(null, nowMs), actions });
   // Trip ids repeat the next day: forgotten as the page forgets them.
-  if (s.dropped?.length) s = { ...s, dropped: s.dropped.filter(d => droppedNow(d, nowMs)) };
+  if (s.dropped?.length) s = { ...s, dropped: s.dropped.filter(d => cancelledKept(d.dep, nowMs)) };
   const commit = (next, toast, sig, what, extra = {}) => {
     const prev = s.enRoute;
     const pending = { undoId: `${nowMs}:${what}`, tripRef: s.tripRef, tripName: s.trip.name, toast, at: nowMs, state: next, base: boardingBase(prev), from: s.pending?.from ?? s.armed ?? boardingBase(prev), undo: prev, sig, ...(s.pending?.cancelled && { cancelled: s.pending.cancelled }), ...extra };

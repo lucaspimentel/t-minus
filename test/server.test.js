@@ -2912,7 +2912,7 @@ test('a cancelled belled ride, seen by the app first: one push; a repeated DELET
     const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
     await s.app.tick();
     assert.equal((await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`)).status, 204);
-    assert.equal(s.store.get(id).cancelled, true);
+    assert.ok(s.store.get(id).cancelled);
     await s.app.tick();
     await s.app.tick();
     assert.equal(cancels(s).length, 1);
@@ -2949,19 +2949,26 @@ test('the first bus cancelled, not the timing train: the bell still goes off', a
   } finally { await s.close(); }
 });
 
+// A belled ride with its card, cancelled at 6:57; `status`: APNs refuses activity pushes with it.
+async function cancelledCard(status = null) {
+  const s = await setup();
+  withNext(s.world);
+  s.world.clock = at('06:55');
+  const { id } = await (await s.call('POST', '/api/reminders', leaveReminder())).json();
+  await s.app.tick();
+  await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } });
+  s.world.skipped = B1_OFF;
+  s.world.activityStatus = status;
+  s.activity.length = 0;
+  s.world.clock = at('06:57');
+  const next = async () => { s.world.clock = s.store.get(id).nextPollAt; await s.app.tick(); };
+  return { s, id, next };
+}
+
 test('a cancelled belled ride with a leave card: an alert on the card, ended; a notification only if that fails', async () => {
   for (const failing of [false, true]) {
-    const s = await setup();
+    const { s } = await cancelledCard(failing ? 500 : null);
     try {
-      withNext(s.world);
-      s.world.clock = at('06:55');
-      const { id } = await (await s.call('POST', '/api/reminders', leaveReminder())).json();
-      await s.app.tick();
-      await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } });
-      s.world.skipped = B1_OFF;
-      if (failing) s.world.activityStatus = 500;
-      s.activity.length = 0;
-      s.world.clock = at('06:57');
       await s.app.tick();
       assert.equal(cancels(s).length, failing ? 1 : 0);
       if (!failing) {
@@ -2975,22 +2982,6 @@ test('a cancelled belled ride with a leave card: an alert on the card, ended; a 
     } finally { await s.close(); }
   }
 });
-
-// A belled ride with its card, cancelled at 6:57 while APNs refuses activity pushes (`status`).
-async function cancelledCard(status, { update = true } = {}) {
-  const s = await setup();
-  withNext(s.world);
-  s.world.clock = at('06:55');
-  const { id } = await (await s.call('POST', '/api/reminders', leaveReminder())).json();
-  await s.app.tick();
-  await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } });
-  s.world.skipped = B1_OFF;
-  if (update) s.world.activityStatus = status;
-  s.activity.length = 0;
-  s.world.clock = at('06:57');
-  const next = async () => { s.world.clock = s.store.get(id).nextPollAt; await s.app.tick(); };
-  return { s, id, next };
-}
 
 test('a cancelled ride\'s card APNs refused: ended once it answers again, one notification, and out of the way meanwhile', async () => {
   const { s, id, next } = await cancelledCard(503);
@@ -3074,6 +3065,22 @@ test('a card started moments before the cancellation is ended once its token com
   } finally { await s.close(); }
 });
 
+test('a ride gone from the data for three polls, its card started without a token: told, and ended once it comes', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('06:55');
+    const { id } = await (await s.call('POST', '/api/reminders', leaveReminder())).json();
+    await s.app.tick();
+    s.activity.length = 0;
+    s.world.cancelled = true;
+    for (let i = 0; i < 3; i++) { s.world.clock = s.store.get(id).nextPollAt; await s.app.tick(); }
+    assert.deepEqual([cancels(s).length, s.activity.length], [1, 0]);
+    await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } });
+    await s.app.tick();
+    assert.deepEqual([s.activity.map(a => a.event), cancels(s).length, s.store.get(id)], [['end'], 1, null]);
+  } finally { await s.close(); }
+});
+
 test('Delete and Clear in Pending notifications: a cancelled ride\'s card is still ended', async () => {
   for (const clear of [false, true]) {
     const { s, id, next } = await cancelledCard(503);
@@ -3109,7 +3116,7 @@ test('a cancelled ride\'s card still to be ended doesn\'t stand in the way of be
 });
 
 test('the card says "Ride cancelled" but its end fails: tried again, no notification', async () => {
-  const { s, id, next } = await cancelledCard(503, { update: false });
+  const { s, id, next } = await cancelledCard();
   try {
     const push = s.activity.push;
     s.activity.push = (...a) => { s.world.activityStatus = 503; return push.apply(s.activity, a); }; // after the update
@@ -3344,7 +3351,7 @@ test('a reminder marked cancelled is kept while the MBTA fails, until its depart
     s.world.failing = true;
     s.world.clock = at('06:45');
     await s.app.tick();
-    assert.equal(s.store.get(id)?.cancelled, true);
+    assert.ok(s.store.get(id)?.cancelled);
     assert.equal(cancels(s).length, 0);
     s.world.failing = false;
     s.world.clock = at('06:46');
@@ -3374,7 +3381,7 @@ test('/bells leaves out an auto-bell reminder marked cancelled', async () => {
     const bells = async () => (await (await s.call('POST', '/api/bells', { subscription: subscription() })).json()).bells.map(b => b.id);
     assert.deepEqual(await bells(), [rem.id]);
     await s.call('DELETE', `/api/reminders/${rem.id}?reason=cancelled`);
-    assert.equal(s.store.get(rem.id).cancelled, true);
+    assert.ok(s.store.get(rem.id).cancelled);
     assert.deepEqual(await bells(), []);
   } finally { await s.close(); }
 });

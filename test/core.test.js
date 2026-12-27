@@ -1993,6 +1993,11 @@ test('rowsFromDocs: rows from raw predictions and schedules', () => {
   assert.equal(row.key, 'o1');
   assert.equal(row.leaveBy, at('07:04')); // 7:10 bus - 5 min walk - 1 min slack
   assert.deepEqual(row.legs.map(l => l.source), ['scheduled', 'live']);
+  // `lastLive`: the bus's remembered live times over its schedule; `dropped`: no such bus.
+  const lastLive = [new Map([['b1', { dep: at('07:12'), arr: at('07:26') }]]), new Map()];
+  const rows = (...more) => rowsFromDocs(homeToOffice, [null, orange], [bus, null], 1, at('07:00'), 1, 4, null, ...more);
+  assert.equal(rows([], lastLive)[0].firstDep, at('07:12'));
+  assert.deepEqual(rows(['b1'], lastLive), []);
 });
 
 test('reminderStep: heads-ups at 10 and 5 min, then leave; times follow the row', () => {

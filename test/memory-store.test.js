@@ -21,7 +21,7 @@ function run(store) {
   out.push(store.get('c').n); // a copy
   out.push(store.update({ ...c, nextPollAt: 5 }), store.update({ ...c, nextPollAt: 6 }), store.get('c').rev); // the stale one loses
   out.push(store.update(rem('gone', 'e1', 1))); // never inserts
-  out.push(store.forEndpoint('e2'), store.get('gone'), store.delete('b'), store.delete('b'), store.deleteFor('e1'), store.all().map(r => r.id));
+  out.push(store.forEndpoint('e2'), store.get('gone'), store.delete('b'), store.delete('b'), store.all().map(r => r.id));
   for (let i = 0; i < 5; i++) store.logPush('e1', { at: 100 + i, i }, 0, 3);
   store.logPush('e2', { at: 200, i: 9 }, 102, 3);
   out.push(store.logFor('e1', 0), store.logFor('e2', 0));
