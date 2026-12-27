@@ -263,6 +263,8 @@ test('a cancelled belled ride: the bell goes off, the row stays muted, one DELET
   await firstRow(page).click();
   await bell(firstRow(page)).click();
   await expect(firstRow(page).locator('.track-btn.on')).toHaveText('Tracking');
+  // The server's way to know a cancellation before its first look (timed by another leg too).
+  expect(calls.find(c => c.method === 'POST' && c.path === '/reminders').body.firstTrip).toBe('132in-0708');
   const bus = scenario.trips.find(t => t.id === '132in-0708');
   Object.assign(bus, { live: true, cancelled: ['25996', '5991'] });
   await tickTo(page, '06:53');

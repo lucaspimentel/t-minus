@@ -390,6 +390,8 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     const n = tripShape(b.trip).transit.length;
     if (!Number.isInteger(b.timingIdx) || b.timingIdx < 0 || b.timingIdx >= n) return 'timingIdx is invalid';
     if (typeof b.key !== 'string' || !b.key || b.key.length > 200) return 'key is invalid';
+    // The first vehicle's trip (`key` is the timing vehicle's): its cancellation before the first check.
+    if (b.firstTrip != null && !(typeof b.firstTrip === 'string' && b.firstTrip && b.firstTrip.length <= 200)) return 'firstTrip is invalid';
     // `dep`: the ride's departure; past the leave-by (a late bell) the reminder is accepted until it.
     if (b.dep != null && !(Number.isFinite(b.dep) && b.dep > t && b.dep - t <= MAX_AHEAD)) return 'dep must be in the next 12 hours';
     if (!Number.isFinite(b.leaveBy) || b.leaveBy - t > MAX_AHEAD || (b.leaveBy <= t && b.dep == null)) return 'leaveBy must be in the next 12 hours';
@@ -671,6 +673,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         id: globalThis.crypto.randomUUID(), subscription: body.subscription, trip: body.trip, tripName: body.tripName ?? body.trip.name,
         stopSlackMinutes: body.stopSlackMinutes ?? 1, timingIdx: body.timingIdx, key: body.key,
         leaveBy: body.leaveBy, headsUps: headsUpsDue(body.leaveBy, t), missing: 0, nextPollAt: t, createdAt: t,
+        ...(body.firstTrip && { first: { tripId: body.firstTrip, ...(body.dep != null && { dep: body.dep }) } }),
         ...(body.startToken && { startToken: body.startToken }), ...(body.leaveBy <= t && { late: true }), ...(body.stopsAt && { stopsAt: body.stopsAt }),
         ...(body.requestId && { requestId: body.requestId }),
       };
@@ -1393,13 +1396,14 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     try { docs = await fetchDocs(rem, t, rem.leaveBy); } catch (e) {
       log(`${rem.id}: ${e.message}`);
       // Cancelled and its departure past: nothing left to tell.
-      if (rem.cancelled && t >= (rem.seen?.firstDep ?? rem.auto?.dep ?? rem.card?.firstDep ?? Infinity)) return drop(rem);
+      if (rem.cancelled && t >= (rem.seen?.firstDep ?? rem.auto?.dep ?? rem.card?.firstDep ?? rem.first?.dep ?? Infinity)) return drop(rem);
       rem.nextPollAt = t + RETRY_MS;
       return false;
     }
     rem.lastCheckAt = t;
     // Cancelled (the MBTA's record, or the app saw it): before anything else reads the ride.
-    const legs = rem.seen?.legs ?? rem.auto?.legs ?? (rem.timingIdx === 0 ? [{ tripId: rem.key, dep: Infinity }] : null);
+    const legs = rem.seen?.legs ?? rem.auto?.legs
+      ?? (rem.first ? [{ tripId: rem.first.tripId, dep: rem.first.dep ?? Infinity }] : rem.timingIdx === 0 ? [{ tripId: rem.key, dep: Infinity }] : null);
     const { transit } = tripShape(rem.trip);
     if (rem.cancelled || (legs && firstCancelled(legs, transit[0], mergeTrips(docs.predictions?.[0], docs.schedules?.[0]), t))) return cancelledNow(rem, docs, legs, t);
     const found = withTripAlerts(rowsFromDocs(rem.trip, docs.predictions, docs.schedules, rem.timingIdx, t, rem.stopSlackMinutes).find(r => r.key === rem.key) ?? null, tripAlerts(docs.predictions, t));

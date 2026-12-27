@@ -1040,3 +1040,24 @@ test('the native session carries the cancelled first buses, so the closed app ne
   await tickTo(page, '06:58');
   await expect.poll(async () => (await boardingCalls(page, 'arm')).at(-1)?.session?.dropped).toEqual([{ tripId: '132in-0708', dep: at('07:08') }]);
 });
+
+test('the app\'s own walk card shows "Ride cancelled" and is ended 2 min later, a reload in between', async ({ page }) => {
+  await fakeServer(page);
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, leave: true });
+  const scenario = commute();
+  await openApp(page, { time: '06:50', scenario });
+  await notifyMe(page);
+  await tickTo(page, '06:55');
+  await page.locator('#enroute').getByRole('button', { name: 'Leaving now' }).click();
+  await expect.poll(async () => (await activityCalls(page))[0]?.call).toBe('start');
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+  // To the poll that sees it.
+  for (let n = 0; n < 24 && (await activityCalls(page)).at(-1)?.state?.title !== 'Ride cancelled'; n++) await tick(page, 5000);
+  expect((await activityCalls(page)).at(-1)).toMatchObject({ call: 'update', id: 'act1', state: { title: 'Ride cancelled' } });
+  const seen = await page.evaluate(() => Date.now());
+  await page.reload(); // as a page the system closed: no timer survives
+  await tick(page, 60_000);
+  expect((await activityCalls(page)).some(c => c.call === 'end')).toBe(false);
+  await tick(page, seen + 125_000 - await page.evaluate(() => Date.now()));
+  await expect.poll(async () => (await activityCalls(page)).some(c => c.call === 'end' && c.id === 'act1')).toBe(true);
+});

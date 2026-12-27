@@ -2997,3 +2997,54 @@ test('a CANCELLED connection first seen 4 min after its departure: re-planned by
     assert.equal(s.store.get(id).ride.legs[1].tripId, 'o2');
   } finally { await s.close(); }
 });
+
+test('the first bus already cancelled at the first check, timed by the train: known by `firstTrip`', async () => {
+  for (const [extra, count] of [[{ firstTrip: 'b1', dep: at('07:10') }, 1], [{}, 0]]) {
+    const s = await setup();
+    try {
+      withNext(s.world);
+      s.world.clock = at('06:40');
+      s.world.skipped = B1_OFF;
+      assert.equal((await s.call('POST', '/api/reminders', reminder(extra))).status, 201);
+      await s.app.tick();
+      assert.equal(cancels(s).length, count, JSON.stringify(extra));
+    } finally { await s.close(); }
+  }
+  const s = await setup();
+  try {
+    for (const firstTrip of ['', 'x'.repeat(201), 7]) {
+      const res = await s.call('POST', '/api/reminders', reminder({ firstTrip }));
+      assert.deepEqual([res.status, (await res.json()).error], [400, 'firstTrip is invalid']);
+    }
+  } finally { await s.close(); }
+});
+
+test('a reminder marked cancelled is kept while the MBTA fails, until its departure', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:40');
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    await s.app.tick();
+    assert.equal((await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`)).status, 204);
+    s.world.failing = true;
+    s.world.clock = at('06:45');
+    await s.app.tick();
+    assert.equal(s.store.get(id)?.cancelled, true);
+    assert.equal(cancels(s).length, 0);
+    s.world.failing = false;
+    s.world.clock = at('06:46');
+    await s.app.tick();
+    assert.equal(cancels(s).length, 1);
+    assert.equal(s.store.get(id), null);
+    // Still failing at the departure: dropped quietly.
+    const again = await (await s.call('POST', '/api/reminders', reminder({ requestId: 'again' }))).json();
+    await s.app.tick();
+    await s.call('DELETE', `/api/reminders/${again.id}?reason=cancelled`);
+    s.world.failing = true;
+    s.world.clock = at('07:11');
+    await s.app.tick();
+    assert.equal(s.store.get(again.id), null);
+    assert.equal(cancels(s).length, 1);
+  } finally { await s.close(); }
+});

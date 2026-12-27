@@ -1769,6 +1769,8 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     must be ahead and within 12 h. `POST /reminders` takes an optional `requestId`, one per bell
     attempt: the app's Retry sends it again, and a `requestId` this phone already has returns that
     reminder's `{ id, headsUps }` with 200 instead of a second reminder (also at the 5-reminder cap).
+    An optional `firstTrip` (the first vehicle's trip id) lets a cancellation already there at the
+    first check be told apart even when another leg times the row.
   - **Polling:** each reminder polls `/predictions` (and `/schedules`, cached 15 min) for its
     legs with the same `legQuery` as the page. It rebuilds rows (`rowsFromDocs`) and finds its
     key.
@@ -2354,7 +2356,9 @@ widgets; APNs instead of Web Push). Plan for the later phases (leave-time Live A
 - **Build:** TestFlight build 15. Only the phone tests push-to-start and the background token
   send.
 - **Cancelled (2026-12-26):** "Ride cancelled" on the card with the next ride's line, ended 2 min
-  later. A walk card the app started itself shows it and is ended by the app.
+  later. A walk card the app started itself shows it and is ended by the app: it is stored
+  (`t-minus:cancelled-cards`, `{ id, cancelledAt }`) and ended on the first render or launch 2 min
+  on, so a suspended or closed page doesn't leave it; it doesn't stand in the way of a new card.
 
 ### Swiped-away cards (2026-11-03)
 
