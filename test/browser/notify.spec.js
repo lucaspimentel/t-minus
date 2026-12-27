@@ -319,3 +319,97 @@ test('a cancelled ride that comes back is a normal row again, without its bell',
   await expect(firstRow(page)).toContainText('7:02am'); // the 7:08's leave-by
   await expect(page.locator('.bell, .row.tracked')).toHaveCount(0);
 });
+
+// The app closed through the whole cancellation; the MBTA dropped its record, so only the schedule's
+// copy of the bus is left. The server knows (GET /reminders/:id).
+async function reopened(page, time, { answer, hang = false } = {}) {
+  const calls = await fakeServer(page);
+  await page.context().route(`${PUSH}/reminders/*`, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    calls.push({ method: 'GET', path: new URL(route.request().url()).pathname, search: '' });
+    if (hang) return; // never answers
+    if (!answer) return route.abort();
+    return route.fulfill({ json: answer, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.addInitScript(pushStub(), { supported: true, server: PUSH });
+  await openApp(page, { time: '06:50' });
+  await firstRow(page).click();
+  await bell(firstRow(page)).click();
+  await expect(firstRow(page).locator('.track-btn.on')).toHaveText('Tracking');
+  await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('t-minus:reminders') ?? '{}')).length)).toBe(1);
+  const url = page.url();
+  await page.goto('/manifest.json');
+  await page.clock.setSystemTime(at(time));
+  await page.goto(url);
+  return calls;
+}
+const notice = page => page.locator('.cancel-notice');
+const question = page => page.locator('#enroute').getByText('Did you get on');
+
+test('a belled bus cancelled while the app was closed: the server is asked, and a notice shows instead of the question', async ({ page }) => {
+  const calls = await reopened(page, '07:15', { answer: { cancelled: true } });
+  await tick(page, 2000);
+  await expect(notice(page).locator('span')).toHaveText('Your 7:08am bus was cancelled');
+  await expect(question(page)).toHaveCount(0);
+  await expect(page.locator('.row.cancelled, .row.ride, .bell')).toHaveCount(0);
+  expect(calls.filter(c => c.method === 'GET' && c.path === '/reminders/r1')).toHaveLength(1);
+  // Closed: gone, also after a reload.
+  await notice(page).getByRole('button', { name: 'Dismiss' }).click();
+  await expect(notice(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.row').first()).toBeVisible();
+  await expect(notice(page)).toHaveCount(0);
+});
+
+test('the notice goes by itself 30 min after the departure', async ({ page }) => {
+  await reopened(page, '07:36', { answer: { cancelled: true } });
+  await tick(page, 2000);
+  await expect(notice(page)).toHaveCount(1);
+  await tickTo(page, '07:38:30');
+  await expect(notice(page)).toHaveCount(0);
+});
+
+test('reopened within 5 min of the departure: the muted row, then nothing', async ({ page }) => {
+  await reopened(page, '07:10', { answer: { cancelled: true } });
+  await tick(page, 2000);
+  await expect(page.locator('.row.cancelled .big')).toHaveText('Cancelled · 7:08am');
+  await expect(notice(page)).toHaveCount(0);
+  await tickTo(page, '07:14');
+  await expect(page.locator('.row.cancelled')).toHaveCount(0);
+  await expect(notice(page)).toHaveCount(0);
+});
+
+for (const [what, opts] of [['says it was not cancelled', { answer: { cancelled: false } }], ['is unreachable', {}], ['does not answer', { hang: true }]]) {
+  test(`reopened after the departure, the server ${what}: the question`, async ({ page }) => {
+    await reopened(page, '07:10', opts);
+    if (opts.hang) { await tick(page, 1000); await expect(question(page)).toHaveCount(0); await page.waitForTimeout(3200); }
+    await tick(page, 2000);
+    await expect(question(page)).toHaveCount(1);
+    await expect(notice(page)).toHaveCount(0);
+  });
+}
+
+test('a belled trip that wasn\'t the one shown at launch: the server is asked when it is', async ({ page }) => {
+  const calls = await fakeServer(page);
+  await page.context().route(`${PUSH}/reminders/*`, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    calls.push({ method: 'GET', path: new URL(route.request().url()).pathname, search: '' });
+    return route.fulfill({ json: { cancelled: true }, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.addInitScript(pushStub(), { supported: true, server: PUSH });
+  await openApp(page, { time: '06:50' });
+  await firstRow(page).click();
+  await bell(firstRow(page)).click();
+  await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('t-minus:reminders') ?? '{}')).length)).toBe(1);
+  await page.locator('#toggle select').selectOption('1');
+  const url = page.url();
+  await page.goto('/manifest.json');
+  await page.clock.setSystemTime(at('07:15'));
+  await page.goto(url);
+  await tick(page, 2000);
+  expect(calls.filter(c => c.method === 'GET' && c.path === '/reminders/r1')).toHaveLength(0);
+  await page.locator('#toggle select').selectOption('0');
+  await tick(page, 2000);
+  await expect(page.locator('.cancel-notice span')).toHaveText('Your 7:08am bus was cancelled');
+  await expect(page.locator('#enroute').getByText('Did you get on')).toHaveCount(0);
+});

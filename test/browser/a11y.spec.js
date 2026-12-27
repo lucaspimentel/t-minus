@@ -395,3 +395,17 @@ for (const scheme of ['light', 'dark']) {
     expect(await page.evaluate(() => document.activeElement?.dataset.focus)).toBe('bar:Leaving now');
   });
 }
+
+const seedCancelled = ([dep, eta]) => {
+  const leg = (tripId, route, d, a) => ({ tripId, route, label: route === '132' ? 'Bus 132' : route, dep: d, arr: a });
+  localStorage.setItem('t-minus:cancelled', JSON.stringify({ home: [{ key: 'gone', legs: [leg('132in-gone', '132', dep, dep + 840000), leg('x', 'Orange', dep + 1440000, eta - 600000)], firstDep: dep, eta, timingIdx: 0, belled: true }] }));
+};
+for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on the cancelled notice (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.addInitScript(seedCancelled, [at('06:45'), at('07:30')]);
+    await openApp(page, { time: '06:55' });
+    await expect(page.locator('.cancel-notice')).toHaveCount(1);
+    expect(await violations(page)).toEqual([]);
+  });
+}

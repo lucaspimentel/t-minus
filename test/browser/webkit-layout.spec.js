@@ -247,6 +247,16 @@ test('main list: a cancelled belled ride', async ({ page }) => {
   await check(page, 'main list: cancelled row');
 });
 
+test('main list: the cancelled notice', async ({ page }) => {
+  await page.addInitScript(([dep, eta]) => {
+    const leg = (tripId, label, d, a) => ({ tripId, route: label, label, dep: d, arr: a });
+    localStorage.setItem('t-minus:cancelled', JSON.stringify({ home: [{ key: 'gone', legs: [leg('gone', 'Bus 132', dep, dep + 840000), leg('x', 'Orange', dep + 1440000, eta - 600000)], firstDep: dep, eta, timingIdx: 0, belled: true }] }));
+  }, [at('06:45'), at('07:30')]);
+  await openApp(page, { time: '06:55' });
+  await expect(page.locator('.cancel-notice')).toHaveCount(1);
+  await check(page, 'main list: cancelled notice');
+});
+
 test('ride card: a skipped drop-off with a long stop name', async ({ page }) => {
   const scenario = commute();
   await openApp(page, { time: '07:00', scenario });

@@ -45,6 +45,10 @@ function run(store) {
   out.push(store.shareGet('gone'), store.sharesFor('o1').map(x => x.id).sort(), store.shareCount(0), store.shareCount(150), store.sharePrune(150), store.shareCount(0), store.shareGet('s3'));
   store.shareAdd(sh('s4', 'o1', 900, { state: { rideId: 'r1' } }));
   out.push(store.sharesForRide('r1').map(x => x.id), store.sharesForRide('r2'));
+  store.cancelledAdd('a', 100);
+  store.cancelledAdd('a', 100);
+  store.cancelledAdd('b', 200);
+  out.push(store.cancelledGet('a', 99), store.cancelledGet('a', 100), store.cancelledGet('zz', 0), store.cancelledPrune(100), store.cancelledGet('a', 0), store.cancelledGet('b', 150));
   store.cachePut('k1', { text: 'a', lastModified: 'L', at: 1 });
   store.cachePut('k2', { text: 'b', at: 2 });
   store.cacheTouch('k1', 3);

@@ -3133,3 +3133,42 @@ test('/bells leaves out an auto-bell reminder marked cancelled', async () => {
     assert.deepEqual(await bells(), []);
   } finally { await s.close(); }
 });
+
+test('a cancelled belled ride is remembered by its id until the end of the service day', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:40');
+    const known = async id => (await (await s.call('GET', `/api/reminders/${id}`)).json()).cancelled;
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    await s.app.tick();
+    assert.equal(await known(id), false);
+    s.world.skipped = B1_OFF;
+    s.world.clock = at('06:42');
+    await s.app.tick();
+    assert.equal(s.store.get(id), null);
+    assert.equal(await known(id), true);
+    assert.equal(await known('other'), false);
+    // Told by the app.
+    s.world.skipped = null;
+    const two = await (await s.call('POST', '/api/reminders', reminder({ requestId: 'two' }))).json();
+    await s.call('DELETE', `/api/reminders/${two.id}?reason=cancelled`);
+    assert.equal(await known(two.id), true);
+    // The bell turned off by hand: nothing to remember.
+    const three = await (await s.call('POST', '/api/reminders', reminder({ requestId: 'three' }))).json();
+    await s.call('DELETE', `/api/reminders/${three.id}`);
+    assert.equal(await known(three.id), false);
+    // The widget and a share of that bell, the record of the bus gone from the MBTA: leave times, over.
+    s.world.clock = at('07:12');
+    const target = { key: 'o1', legs: rideLegs() };
+    const state = { trip: 'home', kind: 'track', at: at('06:40'), atStop: null, pinned: true, target, bellId: id };
+    const heads = async st => (await (await s.call('POST', '/api/widget', widgetBody(st))).json()).entries.map(e => e.head).join();
+    assert.match(await heads({ ...state, bellId: 'other' }), /Did you get on/);
+    assert.doesNotMatch(await heads(state), /Did you get on/);
+    const share = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    assert.equal((await (await s.call('GET', `/api/shares/${share.id}`)).json()).end.reason, 'cancelled');
+    s.world.clock = at('03:00') + 24 * 3600_000;
+    await s.app.tick();
+    assert.equal(await known(id), false);
+  } finally { await s.close(); }
+});

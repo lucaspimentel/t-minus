@@ -193,6 +193,8 @@
   .row.prev + .row:not(.prev) { margin-top: 22px; } /* previous rides apart from the rest */
   .prev .big { color: var(--muted); font-size: 20px; }
   /* Text buttons (2026-11-26): "Show map", "Show previous rides", "Show more rides". */
+  .cancel-notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 14px; color: var(--muted); font-size: 15px; }
+  .cancel-notice button { flex: none; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 17px; cursor: pointer; }
   .list-btn {
     display: block; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 10px;
     background: none; color: var(--text); font: inherit; font-size: 15px; cursor: pointer;

@@ -386,6 +386,12 @@ its leg strip (no badge, bell or "I got on"; not a button), until 5 min after it
 (`cancelledRowShown`). It sits outside the rows that are targeted, counted or keep the screen on.
 A cancelled ride that wasn't belled drops out as before.
 
+A rider who didn't see that row gets a notice instead (2026-12-27), "Your 7:12am bus was
+cancelled" ("train" for a train), muted, above the list, with a ✕ to dismiss it: from 5 until 30
+min after the departure (`cancelledNoticeShown`), never with the row. None once the row was drawn
+on a visible page, also before the departure (the entry's `seen`), or after ✕ (`closed`); the
+same cancellation recorded again keeps both. After 30 min there is just the list.
+
 ### En route ("Leaving now" / "At the stop")
 
 For leaving earlier or later than leave-by. A bar under the header always offers
@@ -581,10 +587,18 @@ tap, for browsers that want a gesture). Nothing happens where the API is missing
   waits for the first answer before boarding anything, and it keeps the ride
   (`t-minus:cancelled`, `keptCancelled`, 30 min past the departure) so the schedule's copy of the
   trip isn't offered again once the MBTA drops the record.
-  Known limits: if the app is closed through the whole cancellation and the MBTA has dropped the
-  record by the time it opens, it can still ask "Did you get on?"; a belled trip that isn't the
-  shown one isn't polled by the app, so only the server notices (opened after the record is gone,
-  the app can still ask); a cancellation first seen just after an assumed boarding doesn't undo it
+  **The server is asked first (2026-12-27):** the server remembers a cancelled belled ride by its
+  reminder's id until the end of the service day. At launch, on return after 60 s or more, and
+  when the shown trip changes, a belled ride past its departure is checked (`catchUp`,
+  `GET /reminders/:id`, at most 3 s) before anything boards it or asks about it (the native
+  boarding action waits too, and the walk card isn't ended meanwhile). Cancelled: no question,
+  never boarded; the muted row or the notice shows. Not cancelled, unknown or unreachable: as
+  before. The widget and a share get the same answer by the state's `bellId`.
+  Known limits: the question remains only when the server is unreachable or didn't know (it was
+  down throughout, or lost its database); a bus that merely disappears from the MBTA's data (the
+  server's "Ride cancelled" after 3 missing polls) isn't remembered, since it may have run; a
+  belled trip that isn't the shown one isn't polled by the app, so only the server notices while
+  it isn't shown; a cancellation first seen just after an assumed boarding doesn't undo it
   ("Missed it" is offered for 2 min).
 - **The ridden vehicle skips the drop-off (2026-12-26):** an explicit `SKIPPED` record at the
   drop-off of the vehicle being ridden sets the leg's `skipped` (`CANCELLED` doesn't), newly only
@@ -1800,6 +1814,8 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     `POST /test-push`, `POST /rides`, `PUT /rides/:id`, `DELETE /rides/:id` (stop alerts and Live Activities),
     `GET /rides/:id` (`{ ride }`, the followed ride as re-planned; 404 for an unknown id; the
     unguessable id authorizes it, as for `PUT` and `DELETE`; no MBTA request),
+    `GET /reminders/:id` (`{ cancelled }`: was this belled ride cancelled, known until the end of
+    the service day; an unknown id answers false, so it reveals nothing; no MBTA request),
     `POST /pending` and `POST /pending/clear` (setup's "Pending notifications": this phone's
     entries without the subscription keys, each with `nextPush`, and its push log; POST so the
     push endpoint stays out of URLs), `POST /log` and `POST /log/read` (the iOS app's
@@ -1879,6 +1895,10 @@ service on Railway (`server/`), which also serves the app (see Hosting).
   while the tick waited on the MBTA stays deleted. Each reminder carries a `rev` in its JSON, and an
   update writes only over the revision it read: a change the app made while the tick waited on the
   MBTA is kept, the row stays due, and the next tick checks it from the new state. The old `reminders.json` was not imported.
+  Cancelled belled rides are in `cancelled_bells` (2026-12-27): a reminder id and its expiry (3
+  a.m. after the service day, `serviceDayEnd`), nothing else about the ride; written when the
+  server sees an explicit `CANCELLED` or `SKIPPED` (`cancelledNow`) or the app or native code says
+  so (`DELETE …?reason=cancelled`), pruned by the tick.
   Every push sent (reminders, stop alerts, tests; failures with their status) is logged in
   `push_log` (endpoint, time, kind, ref, trip name, title, body, ok, error): kept 24 h, the
   newest 50 per phone. Each check also stores `lastCheckAt` on its entry.
@@ -2709,6 +2729,8 @@ The iOS app shows its permissions at the end of setup's Settings card, below a d
   overflow and the fallback; 2026-11-17 the badges, Next / Last ride today, Updated, their
   overflow, and old answers without them).
 - A cancelled belled ride (2026-12-26): the widget shows leave times again; walking, the next ride.
+  The state's `bellId` (the reminder's id, with a bell and no ride) lets the server answer so also
+  once the MBTA has dropped the record (2026-12-27).
 - A skipped drop-off (2026-12-26): the followed ride's entries show "Not stopping at …" in red, no
   countdown, until the old ETA.
 
@@ -2926,7 +2948,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   page assumes boarding at the departure meanwhile); share tokens appear in request paths (traces); no
   Open Graph image.
 - A share of a belled ride that is cancelled ends: "This ride was cancelled" (2026-12-26), by the
-  app (`DELETE …?reason=cancelled`) or by the server's own look.
+  app (`DELETE …?reason=cancelled`) or by the server's own look, also from its memory of the
+  cancellation (the state's `bellId`, 2026-12-27).
 - A skipped drop-off (2026-12-26): the page's headline and link preview say "Not stopping at …"
   (red, no phase line), and the link ends at the old ETA.
 

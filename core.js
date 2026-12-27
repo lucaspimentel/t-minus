@@ -2104,6 +2104,10 @@ export function keptCancelled(list, maps, transit, nowMs) {
     && !running(maps[0]?.get(e.legs[0].tripId), transit[0]));
 }
 export const cancelledRowShown = (entry, nowMs) => !!entry.belled && nowMs < entry.firstDep + MISSED_MINUTES * MIN;
+// After that, "Your 7:12am bus was cancelled" instead, unless the row was seen (`seen`) or the notice
+// closed (`closed`), until the entry goes. Never both.
+export const cancelledNoticeShown = (entry, nowMs) => !!entry.belled && !entry.seen && !entry.closed && !cancelledRowShown(entry, nowMs) && nowMs < entry.firstDep + CANCELLED_KEEP_MIN * MIN;
+export const cancelledNoticeText = (entry, nowMs) => `Your ${formatTime(entry.firstDep, nowMs)} ${vehicleNoun(entry.legs[0])} was cancelled`;
 // The en-route state once its ride is cancelled: the bell off; "Leaving now" / "At the stop" goes
 // on to the next ride (a fresh half hour), plain tracking ends.
 export function cancelTarget(state, nowMs) {
@@ -3619,6 +3623,7 @@ export function followState(ref, s) {
   if (s.asking) out.asking = { dep: s.asking.dep };
   if (s.ride) out.ride = rideBody({ ...s.ride, legs: widgetLegs(s.ride.legs) });
   if (rideTold(s)) out.rideId = s.alert.id;
+  if (s.bell && !s.ride && s.bellId) out.bellId = s.bellId;
   return out;
 }
 // The app's ride as the server followed it (GET /rides/:id): its legs and notes, or the app's own
@@ -3639,7 +3644,7 @@ export function widgetStateError(st, trips) {
   if (st.asking != null && !(st.target && Number.isFinite(st.asking.dep))) return 'state.asking is invalid';
   if (st.ride != null && !(legsOk(st.ride.legs) && Number.isFinite(st.ride.boardedAt) && !rideNotesError(st.ride, n))) return 'state.ride is invalid';
   if (!st.ride && !st.target) return 'state is invalid';
-  if (st.rideId != null && !/^[\w-]{1,64}$/.test(st.rideId)) return 'state.rideId is invalid';
+  for (const k of ['rideId', 'bellId']) if (st[k] != null && !/^[\w-]{1,64}$/.test(st[k])) return `state.${k} is invalid`;
   return null;
 }
 // The request's error message, or null.
@@ -4228,6 +4233,8 @@ export function bostonMs(date, minutes) {
   }
   return t;
 }
+// 03:00 after `nowMs`: the end of its service day.
+export const serviceDayEnd = nowMs => bostonMs(addDays(serviceDate(nowMs).date, 1), SERVICE_DAY_START);
 const weekdayOf = date => new Date(`${date}T12:00:00Z`).getUTCDay();
 
 // The lookup's time: AUTO_BELL_LOOKUP_MIN before the target, but not before 03:00 for a target
@@ -4719,7 +4726,7 @@ function closedAppActions(s, prev, next, nowMs) {
   // (widgetState); null (leave times) when the ride ended or the state has no ride or target (the
   // server refuses those). Only when it changed: each write reloads the widget, from iOS's budget.
   const followed = st => {
-    const w = widgetState({ [s.tripRef]: st }, [s.trip]);
+    const w = widgetState({ [s.tripRef]: st && { ...st, bellId: s.reminderId } }, [s.trip]);
     return w?.ride || w?.target ? w : null;
   };
   const widget = followed(next);

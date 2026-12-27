@@ -11,6 +11,7 @@ export function createMemoryStore() {
   let appLog = []; // { id, device, at, body }
   let autoBells = new Map(); // id → { endpoint, nextAt, body }
   let shares = new Map(); // id → { owner, expiresAt, body }
+  let cancelledBells = new Map(); // reminder id → expiresAt
   let nextId = 1;
   const cache = new Map();
   // Insertion order breaks ties, as SQLite's rowid order does.
@@ -81,6 +82,13 @@ export function createMemoryStore() {
       return n;
     },
     shareCount: after => [...shares.values()].filter(r => r.expiresAt > after).length,
+    cancelledAdd: (id, expiresAt) => { cancelledBells.set(id, expiresAt); },
+    cancelledGet: (id, t) => cancelledBells.get(id) > t,
+    cancelledPrune: t => {
+      let n = 0;
+      for (const [id, at] of cancelledBells) if (at <= t) { cancelledBells.delete(id); n++; }
+      return n;
+    },
     cacheGet: key => (cache.has(key) ? { ...cache.get(key) } : null),
     cachePut: (key, e) => { cache.set(key, { text: e.text, lastModified: e.lastModified ?? null, at: e.at }); },
     cacheTouch: (key, at) => { if (cache.has(key)) cache.get(key).at = at; },
@@ -97,7 +105,7 @@ export function createMemoryStore() {
       return n;
     },
     close: () => {},
-    dump: () => copy({ reminders: [...reminders.entries()], pushLog, appLog, autoBells: [...autoBells.entries()], shares: [...shares.entries()], nextId }),
+    dump: () => copy({ reminders: [...reminders.entries()], pushLog, appLog, autoBells: [...autoBells.entries()], shares: [...shares.entries()], cancelledBells: [...cancelledBells.entries()], nextId }),
     load: d => {
       if (!d) return;
       const x = copy(d);
@@ -106,6 +114,7 @@ export function createMemoryStore() {
       appLog = x.appLog;
       autoBells = new Map(x.autoBells);
       shares = new Map(x.shares ?? []);
+      cancelledBells = new Map(x.cancelledBells ?? []);
       nextId = x.nextId;
     },
   };

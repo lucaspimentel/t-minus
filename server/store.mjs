@@ -58,6 +58,11 @@ export function openStore(dir) {
     );
     CREATE INDEX IF NOT EXISTS shares_owner ON shares (owner);
     CREATE INDEX IF NOT EXISTS shares_expires ON shares (expires_at);
+    CREATE TABLE IF NOT EXISTS cancelled_bells (
+      id TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS cancelled_bells_expires ON cancelled_bells (expires_at);
   `);
   const q = {
     add: db.prepare('INSERT INTO reminders (id, endpoint, next_poll_at, body) VALUES (?, ?, ?, ?)'),
@@ -93,6 +98,9 @@ export function openStore(dir) {
     sharesForRide: db.prepare("SELECT body FROM shares WHERE json_extract(body, '$.state.rideId') = ?"),
     sharePrune: db.prepare('DELETE FROM shares WHERE expires_at < ?'),
     shareCount: db.prepare('SELECT count(*) AS n FROM shares WHERE expires_at > ?'),
+    cancelledAdd: db.prepare('INSERT OR REPLACE INTO cancelled_bells (id, expires_at) VALUES (?, ?)'),
+    cancelledGet: db.prepare('SELECT 1 FROM cancelled_bells WHERE id = ? AND expires_at > ?'),
+    cancelledPrune: db.prepare('DELETE FROM cancelled_bells WHERE expires_at <= ?'),
     cacheGet: db.prepare('SELECT body, last_modified, fetched_at FROM mbta_cache WHERE key = ?'),
     cachePut: db.prepare('INSERT OR REPLACE INTO mbta_cache (key, body, last_modified, fetched_at) VALUES (?, ?, ?, ?)'),
     cacheTouch: db.prepare('UPDATE mbta_cache SET fetched_at = ? WHERE key = ?'),
@@ -155,6 +163,10 @@ export function openStore(dir) {
     sharesForRide: rideId => parse(q.sharesForRide.all(rideId)),
     sharePrune: t => Number(q.sharePrune.run(t).changes),
     shareCount: after => q.shareCount.get(after).n,
+    // Belled rides known cancelled, by reminder id, until `expiresAt` (the end of the service day).
+    cancelledAdd: (id, expiresAt) => { q.cancelledAdd.run(id, expiresAt); },
+    cancelledGet: (id, t) => q.cancelledGet.get(id, t) != null,
+    cancelledPrune: t => Number(q.cancelledPrune.run(t).changes),
     // { text, lastModified, at } or null.
     cacheGet: key => {
       const r = q.cacheGet.get(key);

@@ -1061,3 +1061,33 @@ test('the app\'s own walk card shows "Ride cancelled" and is ended 2 min later, 
   await tick(page, seen + 125_000 - await page.evaluate(() => Date.now()));
   await expect.poll(async () => (await activityCalls(page)).some(c => c.call === 'end' && c.id === 'act1')).toBe(true);
 });
+
+test('reopened after the departure: the walk card isn\'t ended while the server is asked about the bus', async ({ page }) => {
+  await fakeServer(page);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let asked = false;
+  await page.context().route(`${PUSH}/reminders/r1`, async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    asked = true;
+    await held;
+    return route.fulfill({ json: { cancelled: false }, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, leave: true });
+  await openApp(page, { time: '06:50' });
+  await notifyMe(page);
+  await page.addInitScript(() => { window.fakeActivities = [{ id: 'leave1', reminderId: 'r1', tripName: 'Home to office' }]; });
+  await page.evaluate(() => { window.fakeActivities = [{ id: 'leave1', reminderId: 'r1', tripName: 'Home to office' }]; });
+  await tickTo(page, '07:05');
+  await page.locator('#enroute').getByRole('button', { name: 'Leaving now' }).click(); // at the stop ~7:10
+  await expect.poll(async () => (await leaveCalls(page))[0]?.state?.phase).toBe('walk');
+  const url = page.url();
+  await page.goto('/manifest.json');
+  await page.clock.setSystemTime(at('07:09'));
+  await page.goto(url);
+  await expect.poll(() => asked).toBe(true);
+  await tick(page, 2000);
+  expect((await leaveCalls(page)).some(c => c.call === 'end')).toBe(false);
+  release();
+  await expect.poll(async () => { await tick(page, 500); return (await leaveCalls(page)).at(-1)?.state?.phase; }).toBe('ask');
+});

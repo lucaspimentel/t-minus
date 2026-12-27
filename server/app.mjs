@@ -3,7 +3,7 @@
 // the simulator runs it in the page (DESIGN.md "Simulator"); main.mjs wires in web-push, the store, the clock and the Node
 // helpers (server/node-deps.mjs: hashing, gzip, file reads).
 import {
-  validateConfig, TRIP_ID_RE, legsKey, tripShape, legQuery, predictionQuery, scheduleWindow, rideBackMinutes, rowsFromDocs, reminderStep, reminderText, reminderPollMs,
+  validateConfig, TRIP_ID_RE, legsKey, tripShape, legQuery, predictionQuery, scheduleWindow, rideBackMinutes, serviceDayEnd, rowsFromDocs, reminderStep, reminderText, reminderPollMs,
   headsUpsDue, remHeadsUps, testPushText, TEST_PUSH_DELAY_MS, routeDistances, NEARBY_ME_DEGREES,
   checkRide, firstCancelled, mergeTrips, planRide, rideBody, rideBroken, ridePhase, transferOutlook, rideStops, rideStopsQuery, rideAlertStep, liveActivityState,
   leavePhase, leaveActivityState, leaveCancelledState, leaveCardStarts, leaveCardEarly, leaveStartText, LEAVE_CARD_EARLY_MIN, REMINDER_MISSING, askActivityState, ASK_MINUTES, LIVE_SOON_MS,
@@ -857,6 +857,8 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     }
 
     const m = path.match(/^\/reminders\/([\w-]{1,64})$/);
+    // Was this belled ride cancelled? Known until the end of the service day, by the reminder's id.
+    if (req.method === 'GET' && m) return reply(res, 200, { cancelled: store.cancelledGet(m[1], t) });
     // The iOS app's tokens, each optional: `startToken` (iOS changed its push-to-start token) and
     // `activity: { token }` (the leave card's own token, from the app's native code after a
     // server start; it also proves the card exists). `trip` and `tripName`: setup saved the trip
@@ -919,6 +921,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         rem.cancelled = true;
         rem.nextPollAt = t;
         store.update(rem);
+        store.cancelledAdd(rem.id, serviceDayEnd(t));
         return reply(res, 204, undefined);
       }
       if (rem && rem.kind !== 'ride' && url.searchParams.get('reason') !== 'started') endCardNow(rem, t);
@@ -973,6 +976,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   async function shareLive(rec, t) {
     const { transit, walkAfter, walkBefore } = tripShape(rec.trip);
     const st = withFollowed(rec.state, rec.trip);
+    if (bellCancelled(st)) return { over: 'cancelled' };
     // The vehicles depend on the trip's legs only: asked for at once, beside the rows.
     const vehiclesP = Promise.all(transit.map(async l => { try { return vehiclePositions(await publicMbta('/vehicles', vehiclesQuery(l))); } catch { return []; } }));
     let docs;
@@ -1134,6 +1138,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     const rec = state?.ride && state.rideId ? store.get(state.rideId) : null;
     return rec?.kind === 'ride' && rec.ride.boardedAt === state.ride.boardedAt && legsKey(rec.trip) === legsKey(trip) ? { ...state, ride: rec.ride } : state;
   }
+  const bellCancelled = state => !!(state && !state.ride && state.bellId && store.cancelledGet(state.bellId, now()));
 
   // The followed state now (widgetFollow), a ride with its legs refreshed by trip id, a missed
   // connection re-planned, and the ridden vehicle's stops (as checkFollowed); null: leave times.
@@ -1143,6 +1148,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     state = withFollowed(state, trip);
     const docs = await widgetDocs(trip, slack, t, undefined, undefined, state);
     let follow;
+    if (bellCancelled(state)) return { follow: null, docs };
     const { transit } = tripShape(trip);
     const target = state && !state.ride ? state.target : null;
     if (target && firstCancelled(target.legs, transit[0], mergeTrips(docs.predictions[0], docs.scheduleDocs[0]), t)) {
@@ -1547,6 +1553,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
   // The ride a reminder is for was cancelled. Before its departure the rider is told, with the next
   // ride; at or after it the card ends quietly and nothing asks "Did you get on?".
   async function cancelledNow(rem, docs, legs, t) {
+    store.cancelledAdd(rem.id, serviceDayEnd(t));
     const dep = legs?.[0]?.dep;
     if (rem.asked || (Number.isFinite(dep) && t >= dep)) {
       if (rem.card?.token) await cardPush(rem, { event: 'end', state: rem.card.last ?? leaveCancelledState(null), dismissAt: t }, t);
@@ -1868,6 +1875,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       await sendTests(now());
       pruneCopies(now());
       store.sharePrune(now());
+      store.cancelledPrune(now());
       pruneShareMemo(now());
       limited.prune(now());
       proxyLimited.prune(now());

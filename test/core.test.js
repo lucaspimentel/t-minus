@@ -4240,17 +4240,31 @@ test('no connection while still riding: no arrival on any surface; the badge gon
   assert.equal(stuckRide(back.ride, back.phase, back.outlook), null);
 });
 
-import { missLeg, stuckRide, rideTold, adoptRide, stateSig, rideBackMinutes } from '../core.js';
+import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, adoptRide, stateSig, rideBackMinutes, serviceDayEnd } from '../core.js';
 
-test('followState: the server\'s ride id, only while the server follows this very ride', () => {
+test('the cancelled notice: 5 to 30 min after the departure, unless the row was seen or it was closed; never with the row', () => {
+  const entry = { belled: true, firstDep: at('07:12'), legs: [{ label: 'Bus 132' }] };
+  for (const [t, row, notice] of [['07:00', true, false], ['07:16', true, false], ['07:17', false, true], ['07:41', false, true], ['07:42', false, false]]) {
+    assert.deepEqual([cancelledRowShown(entry, at(t)), cancelledNoticeShown(entry, at(t))], [row, notice], t);
+  }
+  for (const extra of [{ seen: true }, { closed: true }, { belled: false }]) assert.equal(cancelledNoticeShown({ ...entry, ...extra }, at('07:20')), false);
+  assert.equal(cancelledNoticeText(entry, at('07:20')), 'Your 7:12am bus was cancelled');
+  assert.equal(cancelledNoticeText({ ...entry, legs: [{ label: 'Orange' }] }, at('07:20')), 'Your 7:12am train was cancelled');
+});
+
+test('followState: the server\'s ride and bell ids, only while they are this ride\'s and this bell\'s', () => {
   const ride = CX.ride();
   const s = { kind: 'track', at: 1, ride, alert: { id: 'ride-1', sync: 'b1,o1|true|null|0' } };
   assert.equal(followState('home', s).rideId, 'ride-1');
   assert.equal(rideTold({ ...s, ride: CX.ride('o2') }), false); // the server doesn't know the switch yet
   assert.equal('rideId' in followState('home', { ...s, ride: CX.ride('o2') }), false);
+  const target = { key: 'o1', legs: ride.legs };
+  const bell = { kind: 'track', at: 1, pinned: true, bell: true, target, bellId: 'rem-1' };
+  assert.equal(followState('home', bell).bellId, 'rem-1');
+  assert.equal('bellId' in followState('home', { ...bell, bell: false, kind: 'stop', atStop: 1 }), false);
   const trip = { ...homeToOffice, id: 'home' };
-  assert.equal(widgetStateError(followState('home', s), [trip]), null);
-  assert.equal(widgetStateError({ ...followState('home', s), rideId: 'a b' }, [trip]), 'state.rideId is invalid');
+  assert.equal(widgetStateError(followState('home', bell), [trip]), null);
+  assert.equal(widgetStateError({ ...followState('home', bell), bellId: 'a b' }, [trip]), 'state.bellId is invalid');
   assert.equal(stateSig({ ride: { since: { leg: 1, at: 1 }, k: 1 } }), stateSig({ ride: { since: { leg: 1, at: 2 }, k: 1 } }));
 });
 
@@ -4264,11 +4278,13 @@ test('adoptRide: the server\'s plan of the same ride, without its alerts', () =>
   assert.equal(adoptRide(mine, null), mine);
 });
 
-test('rideBackMinutes: from the boarding, at most 3 h', () => {
+test('rideBackMinutes and serviceDayEnd', () => {
   assert.equal(rideBackMinutes(null, at('07:45')), 5);
   assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('07:45')), 38);
   assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('07:20'), 30), 30);
   assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('12:00')), 180);
+  assert.equal(serviceDayEnd(at('07:00')), at('03:00') + 24 * 3600_000);
+  assert.equal(serviceDayEnd(at('02:59')), at('03:00'));
 });
 
 test('planRide: past the old ETA, a cancelled connection is re-planned for an hour, a finished ride never', () => {

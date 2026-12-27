@@ -1,7 +1,8 @@
 # Push server (leave-time reminders and stop alerts)
 
 A small Node service that serves the app (an allowlist of its files from the repo root) and
-its API under `/api/`. It takes reminders (`POST /api/reminders`), polls the MBTA for each ride,
+its API under `/api/`. It takes reminders (`POST /api/reminders`; `GET /api/reminders/:id`: was
+that belled ride cancelled), polls the MBTA for each ride,
 and pushes the heads-up, "Leave now", or "Ride cancelled". Setup's "Pending notifications" lists a phone's reminders and
 followed rides with their next push and its last 24 h of sent pushes (`POST /api/pending`,
 `POST /api/pending/clear`, with the push subscription in the body). It also follows tracked rides for stop
