@@ -5,7 +5,7 @@ import {
   validateConfig, TRIP_ID_RE, newTripId, withTripIds, withoutTripIds, tripIndex, reminderKeyOf, reminderRef, tripReminders, staleServerEntries, legsKey, sameLegsAs, setupSavePlan, tripShape, scheduleWindow, mergeTrips, legVehicles, averageHeadway, pickTimingLeg,
   tripRows, rememberLive, withRemembered, liveKey, storeLive, loadLive, nextPush, rowState, targetRow, timelineSteps, stopNames, startEnRoute, tripStarted, pinTarget, isSubwayRoute, predictionsFirst, tripVehicles, subwayHeadway, legTime, sourceText, unpinTarget, advanceEnRoute, answerBoarding, askAnswerMatches, migrateEnRoute, askActivityState, boardingQuestion, enRouteActive, enRouteStatus, trackLegs, ridePhase, canUndoBoarding, legBoardedAt, replanFrom, rideHeadline, rideStops, getOffText, shownStops, transferOutlook, outlookText, otherVehicles, connectionChoices, vehicleNoun, previousRides, switchLeg, rideAlertStep, rideAlertText, liveActivityState, islandLabel, checkRide, pickTrip, inWindow, countdownState, pollIntervalMs, dataAgeText, retryDelayMs, rateLimitDelayMs, pullOffset, PULL_MAX, pageVersion, isNewerPage, scrubApiKey, rumInitOptions, isStagingHost, stagingPlugins, STAGING_BLOCKED,
   filterAlerts, expandStops, childToParentMap, commuteEntities, formatCountdown, countdownLabel, statusProblem, vehicleNote, rowAriaLabel, formatDistance, routeDistances, byDistance, trimStopsDoc, isStale,
-  nextServiceWindow, fillRows, formatTime, departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, stopQueries, checkStops, stopsKey, tripLabel,
+  nextServiceWindow, rollServiceDay, fillRows, formatTime, departureCount, stopSlackMinutes, wakeMinutes, wakeRiding, keepAwake, keepAwakeRiding, stopQueries, checkStops, stopsKey, tripLabel,
   tripToForm, formToTrip, locateLegs, distanceMeters, pickByLocation, routeLabel, routeEnds, searchRoutes, searchStops, stopsAfter, boardGroups, dropOffGroups, alightGroups, stopPairs, normalStopName, commonLabel, railConnections, servesInOrder, legRoutes, vehicleLabel, onVehicle,
   railNetwork, networkStation, railStopsFrom, searchStations, reachableFrom, legBetween, trimRoutes, planRoutes, planToForm, transitNetwork, planTrips, pointEnds, timedOptions, optionSteps, transferText, shownMinutes, rideMinutes, widgetNextRide, optionKey, nextWeekday, optionToForm, defaultTransferMinutes,
   boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, RIDE_BOARDING_REFETCH_FOR_MS,
@@ -14,6 +14,7 @@ import {
   MBTA_PROXY_PATHS, CACHE_CLASSES, proxyRequestError, mbtaCacheKey, NEARBY_ME_DEGREES, shapesQuery, rideStopsQuery, tripStopsQuery, tripStopCount, tripStopShares, withStopShares, legAtError, stopSharesError, stopCountTrip, stopCountText, rideLine,
   legQuery, predictionQuery, rowsFromDocs, reminderStep, reminderText, reminderPollMs, headsUpsDue, HEADS_UP_MINS, remHeadsUps, UPDATE_MIN, testPushText,
   lineLabel, toward, vehicleArrow, withoutArrived, stopConnections, groupConnections, rowConnections,
+  planRide, rideBroken, withoutCancelled, knownCancelled, rideBody, widgetStateError,
   shownTrip, widgetRequest, widgetRequestError, scheduleTimingLeg, widgetView, widgetTimeline, widgetTimelineMarks, WIDGET_HORIZON_MIN, widgetState, widgetFollow,
   enRouteByClock, tripUnderWay, tripsUnderWay, leftoverTrips, LEFTOVER_MIN, replaceTripText, keptPushDeletes, addPushDelete, pushDeletePath, PUSH_DELETE_KEEP_MS, PUSH_DELETE_MAX,
   toMinute, leavePhase, leaveActivityState, modeEmoji, tripMarker, leaveCancelledState, walkActivityState, leaveCardStarts, LEAVE_CARD_MIN, LEAVE_CARD_EARLY_MIN, LEAVE_CARD_MAX_MIN, leaveCardEarly, leaveStartText, firstVehicleLine,
@@ -366,6 +367,19 @@ test('setupSavePlan: kept, changed, continued as the one-off, dropped', () => {
     { keep: [], changed: [], toOneOff: null, drop: ['home'], oneOff: 'drop' });
 });
 
+test('rollServiceDay: at 03:00 the prefetched next day becomes today', () => {
+  const t = iso => Date.parse(iso);
+  const schedules = { date: '2026-10-02', docs: ['today'] };
+  const nextDay = { date: '2026-10-03', docs: ['tomorrow'] };
+  const at3 = t('2026-10-03T03:00:00-04:00');
+  assert.equal(rollServiceDay({ schedules, nextDay }, t('2026-10-03T02:59:00-04:00')), null);
+  assert.deepEqual(rollServiceDay({ schedules, nextDay }, at3), { schedules: nextDay, nextDay: null });
+  assert.equal(rollServiceDay({ schedules: nextDay, nextDay: null }, at3), null);
+  assert.equal(rollServiceDay({ schedules, nextDay: { date: '2026-10-02' } }, at3), null);
+  assert.equal(rollServiceDay({ schedules, nextDay: null }, at3), null);
+  assert.equal(rollServiceDay({ schedules: null, nextDay }, at3), null);
+});
+
 test('pickTrip: windows, overlap order, override expiry, last used', () => {
   assert.equal(pickTrip(at('08:00'), EXAMPLE, null, null), 0);
   assert.equal(pickTrip(at('13:00'), EXAMPLE, null, null), 1);
@@ -387,6 +401,28 @@ test('pickTrip: windows, overlap order, override expiry, last used', () => {
   const override = { id: 't2', setAt: at('07:00') };
   assert.equal(pickTrip(at('08:59'), cfg, override, null), 2);
   assert.equal(pickTrip(at('09:00'), cfg, override, null), 1);
+});
+
+test('pickTrip: a pick across the DST changes', () => {
+  // Trip 0 holds by hand until the other trip's window (from `from`) starts.
+  const cfg = from => ({ trips: [{ id: 't0', name: 't0', legs: [] }, { id: 't1', name: 't1', legs: [], window: { from, to: '18:00' } }] });
+  const t = iso => Date.parse(iso);
+  const endsAt = (from, setAt, end) => {
+    const c = cfg(from);
+    const override = { id: 't0', setAt: t(setAt) };
+    assert.equal(pickTrip(t(end) - 1, c, override, 't1'), 0, `held until ${end}`);
+    assert.equal(pickTrip(t(end), c, override, 't1'), 1, `ended at ${end}`); // the window, or else the last used
+  };
+  // Spring forward, 2026-03-08: 2:00 EST is 3:00 EDT.
+  endsAt('03:30', '2026-03-08T01:30:00-05:00', '2026-03-08T03:30:00-04:00');
+  endsAt('02:30', '2026-03-08T01:30:00-05:00', '2026-03-08T03:00:00-04:00');
+  // Fall back, 2026-11-01: 1:00-1:59 happens twice.
+  endsAt('01:30', '2026-11-01T00:30:00-04:00', '2026-11-01T01:30:00-04:00');
+  endsAt('01:30', '2026-11-01T01:40:00-04:00', '2026-11-01T01:30:00-05:00');
+  endsAt('03:30', '2026-11-01T00:30:00-04:00', '2026-11-01T03:30:00-05:00');
+  // An ordinary day; a pick exactly at the start holds until the next day's.
+  endsAt('09:00', '2026-10-02T07:00:00-04:00', '2026-10-02T09:00:00-04:00');
+  endsAt('09:00', '2026-10-02T09:00:00-04:00', '2026-10-03T09:00:00-04:00');
 });
 
 // ---------- trips ----------
@@ -1957,6 +1993,11 @@ test('rowsFromDocs: rows from raw predictions and schedules', () => {
   assert.equal(row.key, 'o1');
   assert.equal(row.leaveBy, at('07:04')); // 7:10 bus - 5 min walk - 1 min slack
   assert.deepEqual(row.legs.map(l => l.source), ['scheduled', 'live']);
+  // `lastLive`: the bus's remembered live times over its schedule; `dropped`: no such bus.
+  const lastLive = [new Map([['b1', { dep: at('07:12'), arr: at('07:26') }]]), new Map()];
+  const rows = (...more) => rowsFromDocs(homeToOffice, [null, orange], [bus, null], 1, at('07:00'), 1, 4, null, ...more);
+  assert.equal(rows([], lastLive)[0].firstDep, at('07:12'));
+  assert.deepEqual(rows(['b1'], lastLive), []);
 });
 
 test('reminderStep: heads-ups at 10 and 5 min, then leave; times follow the row', () => {
@@ -2612,6 +2653,16 @@ test('walkActivityState: on the way, at the stop, late', () => {
   assert.equal(late.late, true); // red
 });
 
+test('walkActivityState: seconds late or to spare', () => {
+  const row = { ...leaveRow(), leaveBy: null, enRoute: true };
+  const walk = seconds => walkActivityState(row, { kind: 'leaving', at: at('07:40'), atStop: row.firstDep + seconds * 1000 }, at('07:40'));
+  const of = s => [s.sub.split(' · ')[1], s.warn, s.late];
+  assert.deepEqual(of(walk(-40)), ['0 min to spare', false, false]);
+  assert.deepEqual(of(walk(0)), ['0 min to spare', false, false]);
+  assert.deepEqual(of(walk(20)), ['1 min late', true, true]);
+  assert.deepEqual(of(walk(61)), ['2 min late', true, true]);
+});
+
 test('leaveCardStarts: at once when set within 8 h; set further ahead, at the 10-min heads-up', () => {
   const H = 60 * 60_000;
   const rem = { startToken: 'ab'.repeat(32), leaveBy: at('07:39'), headsUps: [10, 5], createdAt: at('05:00') };
@@ -2772,6 +2823,26 @@ test('widgetRequest / widgetRequestError: the trips and the choice\'s inputs', (
   assert.equal(widgetRequestError({ ...b, trips: EXAMPLE.trips }), 'trips is invalid'); // without ids
   assert.equal(widgetRequest(cfg, null, null, 1).lastUsed, null);
   assert.equal(widgetRequestError(null), 'trips is invalid');
+  // `dropped`: only the saved trips' non-empty lists.
+  const d = [{ tripId: 'b1', dep: 5 }];
+  const sent = widgetRequest(cfg, null, null, null, null, { home: d, office: [], gone: d });
+  assert.deepEqual(sent.dropped, { home: d });
+  assert.equal(widgetRequestError(sent), null);
+  for (const dropped of ['x', [], { home: 'x' }, { home: [{ tripId: '', dep: 5 }] }, { home: [{ tripId: 'b1' }] }]) {
+    assert.equal(widgetRequestError({ ...b, dropped }), 'dropped is invalid', JSON.stringify(dropped));
+  }
+});
+
+test('droppedList, droppedTrips: the cancelled first vehicles, until 30 min after their departure', () => {
+  const entry = { legs: [{ tripId: 'b1' }, { tripId: 'o1' }], firstDep: at('07:10'), belled: true };
+  const list = droppedList([entry], at('07:39'));
+  assert.deepEqual(list, [{ tripId: 'b1', dep: at('07:10') }]);
+  assert.deepEqual(droppedList([entry], at('07:40')), []);
+  assert.deepEqual(droppedTrips(list, at('07:39')), ['b1']);
+  assert.deepEqual(droppedTrips(list, at('07:40')), []); // trip ids repeat every day
+  assert.deepEqual([droppedTrips(null, 0), droppedList(null, 0)], [[], []]);
+  assert.equal(droppedList(Array(30).fill(entry), at('07:00')).length, 20);
+  assert.equal(validDropped(Array(21).fill(list[0])), false);
 });
 
 test('widgetState: the one state the widget follows, ride first; only what the server needs', () => {
@@ -2817,10 +2888,10 @@ test('widgetFollow: ride, the question, walking, the bell; each until its end', 
   assert.equal(widgetFollow({ ...walk, atStop: at('07:49') }, [], 10, at('07:50')), null);
   assert.equal(widgetFollow({ ...walk, atStop: at('07:49'), pinned: true }, [], 10, at('07:50')).kind, 'ask');
   assert.equal(widgetFollow({ ...walk, target: { ...target, legs: row.legs.map(l => ({ ...l, dep: l.dep + 3600_000, arr: l.arr + 3600_000 })) } }, [], 10, at('08:01')), null); // 30 min after the tap
-  // A ride: until 5 min after the arrival.
+  // A ride: planned first (planRide), which says whether it is over.
   const ride = { legs: row.legs, boardedAt: at('07:48') };
   assert.deepEqual(widgetFollow({ ...walk, ride }, [], 10, at('08:29')), { kind: 'ride', ride });
-  assert.equal(widgetFollow({ ...walk, ride }, [], 10, at('08:30')), null);
+  assert.deepEqual(widgetFollow({ ...walk, ride }, [], 10, at('08:30')), { kind: 'ride', ride });
   assert.equal(widgetFollow(null, [], 10, at('08:00')), null);
 });
 
@@ -3469,6 +3540,8 @@ test('shareView: the headline, the phase lines, colors, the note, the timeline, 
   assert.deepEqual([v.phase, v.color], ['Walking to Main St @ South St for Bus 132 at 7:48am', 'green']);
   assert.equal(v.steps[0].kind, 'leg'); // en route: no first walk
   assert.equal(shareView(shareAnswer({ kind: 'walk', row, enRoute: { ...walkSt, atStop: at('07:50') } }), at('07:40')).color, 'red');
+  // 20 s late is late.
+  assert.equal(shareView(shareAnswer({ kind: 'walk', row, enRoute: { ...walkSt, atStop: row.firstDep + 20_000 } }), at('07:40')).color, 'red');
   assert.equal(shareView({ ...walk, names: [] }, at('07:40')).phase, 'Walking for Bus 132 at 7:48am');
   // Riding, not confirmed; with stops left, and with minutes only.
   const ride = { legs: row.legs, boardedAt: at('07:48') };
@@ -3610,4 +3683,694 @@ test('widgetState with nowMs: states over by the clock come last', () => {
   assert.equal(widgetState({ home: live, office: bell }, oneTrips, at('08:55')).trip, 'home');
   assert.equal(widgetState({ home: done }, oneTrips, at('08:55')).trip, 'home'); // nothing dropped
   assert.equal(widgetState({ home: done, office: bell }, oneTrips).trip, 'home'); // as before without nowMs
+});
+
+// ---------- cancelled connections ----------
+
+// Home to office: bus 132 (b1, 7:12 → 7:26), then the Orange Line (transfer 5): o1 7:31, o2 7:36, o3 8:00.
+const CX = (() => {
+  const { transit } = tripShape(homeToOffice);
+  const bus = { b1: ['07:12', '07:26'] };
+  const trains = { o1: ['07:31', '07:46'], o2: ['07:36', '07:51'], o3: ['08:00', '08:15'] };
+  const out = (t, kind) => ({ kind: 'CANCELLED', stops: [transit[1].stop, transit[1].alight], ...kind });
+  const stop = id => ({ type: 'stop', id, attributes: { name: id === transit[1].alight ? 'State' : 'Stop' } });
+  // `live`: train ids predicted; `off`: { [id]: the cancelled stops (0 board, 1 alight) }; `rel`: what those
+  // records say; `sched`: ids in the schedules.
+  const maps = ({ live = ['o1', 'o2', 'o3'], off = {}, rel = 'SKIPPED', sched = [], times = {} } = {}) => {
+    const recs = (type, id, i, [dep, arr], cancel = []) => [transit[i].stop, transit[i].alight].map((s, k) => (cancel.includes(k)
+      ? rec(type, id, s, null, null, { schedule_relationship: rel })
+      : rec(type, id, s, k ? arr : dep, k ? arr : dep)));
+    const all = { ...trains, ...times };
+    const train = mergeTrips(
+      doc(live.flatMap(id => recs('prediction', id, 1, all[id], off[id])), [stop(transit[1].stop), stop(transit[1].alight)]),
+      doc(sched.flatMap(id => recs('schedule', id, 1, trains[id]))));
+    return [mergeTrips(doc(recs('prediction', 'b1', 0, bus.b1)), null), train];
+  };
+  const leg = (tripId, [dep, arr], label, route) => ({ route, label, color: null, tripId, dep: at(dep), arr: at(arr), source: 'live' });
+  const ride = (train = 'o1', extra = {}) => ({ boardedAt: at('07:12'), legs: [leg('b1', bus.b1, 'Bus 132', '132'), { ...leg(train, trains[train], 'Orange', 'Orange'), ...extra }] });
+  const plan = (r, m, t) => planRide(r, homeToOffice, m, null, at(t));
+  return { transit, maps, ride, plan, out, leg };
+})();
+const legIds = r => r.legs.map(l => l.tripId);
+
+test('trackLegs: a cancelled connection is flagged until a live prediction returns', () => {
+  const { transit, maps, ride } = CX;
+  const track = (r, m, t = '07:20') => trackLegs(r.legs, transit, m, null, at(t))[1];
+  // Either stop, before boarding.
+  assert.equal(track(ride(), maps({ off: { o1: [0, 1] } })).cancelled, true);
+  assert.equal(track(ride(), maps({ off: { o1: [0] } })).cancelled, true);
+  assert.equal(track(ride(), maps({ off: { o1: [1] } })).cancelled, true);
+  assert.equal(track(ride(), maps({ off: { o1: [1] } })).skipped, undefined); // not boarded yet: cancelled, not skipped
+  // Just after its departure the boarding stop still counts; later the assumed boarding stands.
+  assert.equal(track(ride(), maps({ off: { o1: [0] } }), '07:32').cancelled, true);
+  assert.equal('cancelled' in track(ride(), maps({ off: { o1: [0] } }), '07:34'), false);
+  // A prediction that merely disappears never sets it, nor clears it; nor does a schedule.
+  assert.equal('cancelled' in track(ride(), maps({ live: [], sched: ['o1'] })), false);
+  const flagged = ride('o1', { cancelled: true });
+  assert.equal(track(flagged, maps({ live: [] })).cancelled, true);
+  assert.equal(track(flagged, maps({ live: [], sched: ['o1'] })).cancelled, true);
+  assert.equal('cancelled' in track(flagged, maps()), false); // live again
+});
+
+test('transferOutlook: a cancelled connection is re-planned, picked or not', () => {
+  const { maps, ride, plan } = CX;
+  for (const extra of [{}, { picked: true }]) {
+    const p = plan(ride('o1', extra), maps({ off: { o1: [0, 1] } }), '07:20');
+    assert.deepEqual(legIds(p.ride), ['b1', 'o2']);
+    assert.deepEqual([p.outlook.missedDep, p.outlook.dropped], [null, { 1: { dep: at('07:31'), label: 'Orange Line', tripId: 'o1' } }]);
+    assert.deepEqual(p.ride.cancelled, { 1: { dep: at('07:31'), label: 'Orange Line', trips: ['o1'] } });
+    assert.equal('cancelled' in p.ride.legs[1], false);
+    assert.equal('picked' in p.ride.legs[1], false);
+    assert.equal(p.ride.missed, undefined);
+  }
+  // The search starts now when the arrival + transfer is past.
+  const late = plan(ride('o1'), maps({ off: { o1: [0] } }), '07:32');
+  assert.deepEqual([legIds(late.ride), late.phase.kind], [['b1', 'o2'], 'transfer']);
+});
+
+test('planRide: a restored original switches back only when 2+ min sooner and not picked; the note goes', () => {
+  const { maps, ride, plan } = CX;
+  const gone = plan(ride(), maps({ off: { o1: [0, 1] } }), '07:20').ride;
+  const back = plan(gone, maps(), '07:21');
+  assert.deepEqual([legIds(back.ride), back.ride.cancelled], [['b1', 'o1'], undefined]);
+  // Under 2 min sooner: the replacement stays.
+  const near = plan(gone, maps({ times: { o1: ['07:35', '07:50'] } }), '07:21');
+  assert.deepEqual([legIds(near.ride), near.ride.cancelled], [['b1', 'o2'], undefined]);
+  // A picked replacement stays.
+  const picked = { ...gone, legs: gone.legs.map((l, i) => (i ? { ...l, picked: true } : l)) };
+  const kept = plan(picked, maps(), '07:21');
+  assert.deepEqual([legIds(kept.ride), kept.ride.cancelled], [['b1', 'o2'], undefined]);
+});
+
+test('planRide: the record dropped, the schedule\'s copy of the cancelled trip isn\'t offered', () => {
+  const { maps, ride, plan, transit } = CX;
+  const gone = plan(ride(), maps({ off: { o1: [0, 1] } }), '07:20').ride;
+  const p = plan(gone, maps({ live: ['o2', 'o3'], sched: ['o1'] }), '07:21');
+  assert.deepEqual(p.vehicles[1].map(v => v.tripId), ['o2', 'o3']);
+  assert.deepEqual(legIds(p.ride), ['b1', 'o2']);
+  // A live record brings it back.
+  const vs = withoutCancelled([[], [{ tripId: 'o1' }]], knownCancelled(gone), maps(), transit);
+  assert.deepEqual(vs[1], [{ tripId: 'o1' }]);
+});
+
+test('planRide: a third vehicle cancelled changes the ETA at once; its note waits until it is next', () => {
+  const trip = { id: 't', name: 't', legs: [...homeToOffice.legs.slice(0, -1), { kind: 'transfer', minutes: 2 }, { kind: 'transit', route: '87', stop: 'x', alight: 'y' }, { kind: 'walk', minutes: 1 }] };
+  const { transit } = tripShape(trip);
+  const third = (off) => mergeTrips(doc([['c1', '07:50', '07:55'], ['c2', '08:00', '08:05']].flatMap(([id, d, a]) => [
+    ...(off.includes(id) ? [rec('prediction', id, 'x', null, null, { schedule_relationship: 'CANCELLED' })] : [rec('prediction', id, 'x', d, d)]),
+    rec('prediction', id, 'y', a, a)])), null);
+  const two = CX.maps();
+  const base = CX.ride();
+  const ride = { ...base, legs: [...base.legs, CX.leg('c1', ['07:50', '07:55'], '87', '87')] };
+  const p = planRide(ride, trip, [...two, third(['c1'])], null, at('07:20'));
+  assert.equal(transit.length, 3);
+  assert.deepEqual([legIds(p.ride), p.phase.eta], [['b1', 'o1', 'c2'], at('08:06')]);
+  assert.equal(p.ride.cancelled[2].dep, at('07:50'));
+  assert.equal(outlookText(p.outlook, p.ride, at('07:20')).late, false); // the next connection is fine
+  assert.deepEqual(rideAlertStep({}, p.ride, p.phase, null, p.outlook, at('07:20')).sends, []);
+  // Riding the second: now it is next.
+  const q = planRide(p.ride, trip, [...two, third(['c1'])], null, at('07:35'));
+  assert.match(outlookText(q.outlook, q.ride, at('07:35')).text, /\(cancelled 7:50am\)$/);
+  assert.deepEqual(rideAlertStep({}, q.ride, q.phase, null, q.outlook, at('07:35')).sends.map(s => s.kind), ['cancelled']);
+});
+
+test('ridePhase: no connection holds in the transfer until the old ETA, then done (cancelled or missed)', () => {
+  const { maps, ride, plan } = CX;
+  const cancelled = plan(ride(), maps({ live: ['o1'], off: { o1: [0, 1] } }), '07:20').ride;
+  // Missed with no later train: the bus runs past o1's departure.
+  const missed = { boardedAt: at('07:12'), legs: [{ ...ride().legs[0], arr: at('07:33') }, ride().legs[1]] };
+  for (const r of [cancelled, missed]) {
+    const eta = at('07:56');
+    const at_ = t => ridePhase(r, 10, at(t));
+    assert.equal(at_('07:20').kind, 'riding');
+    assert.deepEqual(['07:34', '07:47', '07:55', '07:56', '08:30'].map(t => [at_(t).kind, at_(t).leg]),
+      [['transfer', 1], ['transfer', 1], ['transfer', 1], ['done', 2], ['done', 2]]);
+    assert.equal(at_('07:34').eta, eta);
+    assert.deepEqual(rideBroken(r), { kind: 'noConnection', leg: 1 });
+  }
+  // A pick that leaves before the arrival is the rider's word.
+  assert.equal(rideBroken({ ...missed, legs: [missed.legs[0], { ...missed.legs[1], picked: true }] }), null);
+  // A vehicle appearing re-plans.
+  const p = plan(cancelled, maps({ live: ['o3'] }), '07:40');
+  assert.deepEqual([legIds(p.ride), rideBroken(p.ride), p.phase.kind], [['b1', 'o3'], null, 'transfer']);
+});
+
+test('a cancelled connection\'s words: the outlook, the cards, the headline, the share page, the widget', () => {
+  const { maps, ride, plan } = CX;
+  const off = maps({ off: { o1: [0, 1] } });
+  const p = plan(ride(), off, '07:20');
+  const riding = plan(p.ride, off, '07:21');
+  assert.deepEqual(outlookText(riding.outlook, riding.ride, at('07:21')), { text: 'Then Orange Line at 7:36am (cancelled 7:31am)', warn: true, late: true });
+  const card = liveActivityState(riding.ride, riding.phase, null, riding.outlook, 10, at('07:21'));
+  assert.deepEqual([card.late, card.nextLate, card.nextWarn, card.thenState, card.thenText], [true, false, true, 'missed', 'at 7:36am']);
+  const t = plan(p.ride, off, '07:28');
+  assert.deepEqual(outlookText(t.outlook, t.ride, at('07:28'), { transfer: true }).text, 'Orange Line (cancelled 7:31am)');
+  const held = liveActivityState(t.ride, t.phase, null, t.outlook, 10, at('07:28'));
+  assert.deepEqual([held.note, held.title, held.late], ['Cancelled 7:31am', 'Cancelled 7:31am · next 7:36am', true]);
+  // No backup.
+  const none = plan(ride(), maps({ live: ['o1'], off: { o1: [0, 1] } }), '07:28');
+  assert.equal(rideHeadline(none.phase, none.ride, at('07:28'), null, none.outlook), 'No connection after 7:31am');
+  const lost = liveActivityState(none.ride, none.phase, null, none.outlook, 10, at('07:28'));
+  assert.deepEqual([lost.head, lost.late, lost.countTo], ['No connection after 7:31am', true, 0]);
+  const follow = { kind: 'ride', ride: none.ride, outlook: none.outlook };
+  const view = t2 => shareView({ v: 1, at: at('07:28'), name: 'Lucas', status: 'live', trip: shareTrip({ ...homeToOffice, id: 'home' }), follow, walkAfter: 10, names: [], counts: [] }, at(t2));
+  assert.deepEqual([view('07:28').headline, view('07:28').color, view('07:28').phase], ['No connection after 7:31am', 'red', '']);
+  const past = view('07:57');
+  assert.deepEqual([past.headline, past.color, past.ogTitle, past.ogDescription], ['No connection after 7:31am', 'red', 'Lucas shared a ride', 'No connection after 7:31am']);
+  const widget = widgetView('Home', [], at('07:28'), { kind: 'ride', ride: none.ride, walkAfter: 10, outlook: none.outlook });
+  assert.deepEqual([widget.entries[0].head, widget.entries[0].late], ['No connection after 7:31am', true]);
+  assert.equal(widget.end, at('07:56') / 1000); // not 5 min past: no "Arrived"
+  assert.ok(widget.entries.every(e => !/Arrive|Walking/.test(e.head)));
+});
+
+test('rideAlertStep: a cancelled connection pushes once', () => {
+  const { maps, ride, plan } = CX;
+  let r = ride();
+  let alert = {};
+  const poll = (m, t) => {
+    const p = plan(r, m, t);
+    r = p.ride;
+    const step = rideAlertStep(alert, p.ride, p.phase, null, p.outlook, at(t));
+    alert = step.alert;
+    return step.sends.map(s => [s.kind, s.update ?? false, rideAlertText(s, { ride: p.ride, before: p.before, outlook: p.outlook, walkAfter: 10, nowMs: at(t) })]);
+  };
+  const off = maps({ off: { o1: [0, 1] } });
+  const [[kind, , text]] = poll(off, '07:15');
+  assert.deepEqual([kind, text], ['cancelled', { title: '7:31am Orange Line cancelled', body: 'Next: Orange 7:36am · arrive 8:01am' }]);
+  assert.deepEqual(poll(off, '07:16'), []);
+  // The replacement moves: an update of the same push.
+  const moved = poll(maps({ off: { o1: [0, 1] }, times: { o2: ['07:39', '07:54'] } }), '07:17');
+  assert.deepEqual(moved.map(x => [x[0], x[1], x[2].title]), [['cancelled', true, '7:31am Orange Line cancelled']]);
+  assert.match(moved[0][2].body, /^Next: Orange 7:39am \(was 7:36am\)/);
+  // Restored: nothing; cancelled again: told again.
+  assert.deepEqual(poll(maps(), '07:18'), []);
+  assert.equal(alert.cancelledTrip, undefined);
+  assert.deepEqual(poll(off, '07:19').map(x => x[0]), ['cancelled']);
+  // Already re-planned by the app (the notes and the new leg in the ride): once.
+  r = plan(ride(), off, '07:20').ride;
+  alert = {};
+  assert.deepEqual(poll(off, '07:20').map(x => x[0]), ['cancelled']);
+  assert.deepEqual(poll(off, '07:21'), []);
+});
+
+test('a ride\'s notes: validated, carried, and optional', () => {
+  const { maps, ride, plan } = CX;
+  const noted = plan(ride(), maps({ off: { o1: [0, 1] } }), '07:20').ride;
+  const trip = { ...homeToOffice, id: 'home' };
+  assert.equal(checkRide(trip, noted, at('07:20')), null);
+  assert.equal(checkRide(trip, ride(), at('07:20')), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(noted.cancelled)), noted.cancelled);
+  const bad = extra => checkRide(trip, { ...noted, ...extra }, at('07:20'));
+  assert.equal(bad({ cancelled: [] }), 'ride.cancelled is invalid');
+  assert.equal(bad({ cancelled: { 0: { trips: [] } } }), 'ride.cancelled is invalid');
+  assert.equal(bad({ cancelled: { 1: { trips: Array(11).fill('x') } } }), 'ride.cancelled is invalid');
+  assert.equal(bad({ cancelled: { 1: { trips: [], label: 'x'.repeat(101) } } }), 'ride.cancelled is invalid');
+  assert.equal(bad({ missed: { leg: 2, dep: 1 } }), 'ride.missed is invalid');
+  assert.equal(bad({ legs: [noted.legs[0], { ...noted.legs[1], cancelled: 1 }] }), 'ride leg cancelled is invalid');
+  assert.equal(bad({ legs: [noted.legs[0], { ...noted.legs[1], skipped: 'x'.repeat(101) }] }), 'ride leg skipped is invalid');
+  const state = followState('home', { kind: 'track', at: 1, ride: noted });
+  assert.deepEqual([state.ride.cancelled, rideBody(noted).cancelled], [noted.cancelled, noted.cancelled]);
+  assert.equal('cancelled' in rideBody(ride()), false);
+  assert.equal(widgetStateError(state, [trip]), null);
+  assert.equal(widgetStateError({ ...state, ride: { ...state.ride, cancelled: 3 } }, [trip]), 'state.ride is invalid');
+  // Another vehicle picked: the note's time goes, the trips stay.
+  const picked = switchLeg(noted, 1, veh('o3', '08:00', '08:15'), [[], []], [5]);
+  assert.deepEqual(picked.cancelled, { 1: { trips: ['o1'] } });
+  // Aboard it: the words go, the trips stay (kept out if this one is cancelled too).
+  const aboard = plan(noted, maps({ off: { o1: [0, 1] } }), '07:40');
+  assert.deepEqual([aboard.phase.kind, aboard.ride.cancelled, aboard.ride.missed], ['riding', { 1: { trips: ['o1'] } }, undefined]);
+});
+
+// ---------- a cancelled belled ride (first vehicle) ----------
+
+import { firstCancelled, keptCancelled, cancelledRowShown, cancelTarget } from '../core.js';
+
+test('firstCancelled: the boarding stop any time, the drop-off only before the departure', () => {
+  const at = t => Date.parse(`2026-09-30T${t}:00-04:00`);
+  const leg = { stop: 'a', alight: 'b' };
+  const legs = [{ tripId: 'T', dep: at('07:10') }];
+  const map = (board, alight) => new Map([['T', new Map([['a', board], ['b', alight]])]]);
+  const ok = { dep: at('07:10'), source: 'live' };
+  const off = { cancelled: true };
+  assert.equal(firstCancelled(legs, leg, map(off, ok), at('07:00')), true);
+  assert.equal(firstCancelled(legs, leg, map(off, ok), at('07:20')), true);
+  assert.equal(firstCancelled(legs, leg, map(ok, off), at('07:09')), true);
+  assert.equal(firstCancelled(legs, leg, map(ok, off), at('07:10')), false);
+  assert.equal(firstCancelled(legs, leg, map(ok, ok), at('07:00')), false);
+  assert.equal(firstCancelled([{ tripId: 'other', dep: at('07:10') }], leg, map(off, off), at('07:00')), false);
+  assert.equal(firstCancelled(legs, leg, new Map(), at('07:00')), false);
+  assert.equal(firstCancelled(undefined, leg, map(off, off), at('07:00')), false);
+});
+
+test('keptCancelled drops old entries, changed trips and vehicles running again', () => {
+  const at = t => Date.parse(`2026-09-30T${t}:00-04:00`);
+  const transit = [{ stop: 'a', alight: 'b' }];
+  const entry = (trip, dep, extra = {}) => ({ key: trip, legs: [{ tripId: trip }], firstDep: at(dep), belled: true, ...extra });
+  const live = new Map([['T2', new Map([['a', { source: 'live', dep: at('07:20') }]])], ['T3', new Map([['a', { source: 'scheduled', dep: at('07:20') }]])]]);
+  const kept = keptCancelled([entry('T1', '07:00'), entry('T2', '07:00'), entry('T3', '07:00'), entry('T4', '06:00'), { ...entry('T5', '07:00'), legs: [{ tripId: 'T5' }, {}] }], [live], transit, at('07:10'));
+  assert.deepEqual(kept.map(e => e.key), ['T1', 'T3']);
+  assert.deepEqual(keptCancelled(null, [], transit, at('07:10')), []);
+  assert.equal(cancelledRowShown(entry('T1', '07:00'), at('07:04')), true);
+  assert.equal(cancelledRowShown(entry('T1', '07:00'), at('07:05')), false);
+  assert.equal(cancelledRowShown(entry('T1', '07:00', { belled: false }), at('07:01')), false);
+});
+
+test('cancelTarget: the bell goes off; a walk goes on, plain tracking ends', () => {
+  const target = { key: 'k', legs: [] };
+  const walking = { kind: 'leaving', at: 1, atStop: 5, pinned: true, bell: true, target };
+  assert.deepEqual(cancelTarget(walking, 9), { kind: 'leaving', at: 9, atStop: 5 });
+  assert.deepEqual(cancelTarget({ ...walking, kind: 'stop', asking: { dep: 3 } }, 9), { kind: 'stop', at: 9, atStop: 5 });
+  assert.equal(cancelTarget({ kind: 'track', at: 1, pinned: true, bell: true, target }, 9), null);
+});
+
+test('reminderText cancelled: the next ride, by its leave-by or its departure', () => {
+  const at = t => Date.parse(`2026-09-30T${t}:00-04:00`);
+  const row = { leaveBy: at('07:19'), firstDep: at('07:36'), eta: at('08:00'), legs: [{ route: '132', label: 'Bus 132', headsign: 'Malden', dep: at('07:36') }] };
+  assert.deepEqual(reminderText('cancelled', 'Home', row, at('07:00')), { title: 'Ride cancelled · Home', body: 'Next: Bus 132 toward Malden · leave by 7:19am' });
+  assert.equal(reminderText('cancelled', 'Home', row, at('07:20')).body, 'Next: Bus 132 toward Malden at 7:36am');
+  assert.equal(reminderText('cancelled', 'Home', { ...row, leaveBy: null }, at('07:00')).body, 'Next: Bus 132 toward Malden at 7:36am');
+  assert.equal(reminderText('cancelled', 'Home', null, at('07:00')).body, 'Open the app for the next one.');
+});
+
+test('cancelled: the card line, the DELETE and the share words', () => {
+  assert.equal(leaveCancelledState(null, 'Next: x').next, 'Next: x');
+  assert.equal(leaveCancelledState(null).note, 'Open the app for the next one.');
+  assert.equal(pushDeletePath({ kind: 'reminders', id: 'a', cancelled: true }), '/reminders/a?reason=cancelled');
+  assert.equal(shareEndText({ reason: 'cancelled' }, 0), 'This ride was cancelled');
+  assert.equal(nextPush({ kind: 'reminder', cancelled: true }, 0), null);
+});
+
+test('trackLegs: a whole trip CANCELLED cancels an assumed boarding whenever it is seen, never a known one', () => {
+  const { transit, maps, ride, plan } = CX;
+  const whole = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  const track = (r, t) => trackLegs(r.legs, transit, whole, null, at(t))[1];
+  // First looked at 5 min after the departure (the app was closed): re-planned, not "Not stopping at".
+  const late = track(ride(), '07:35');
+  assert.deepEqual([late.cancelled, late.skipped], [true, undefined]);
+  const p = plan(ride(), whole, '07:35');
+  assert.deepEqual([legIds(p.ride), p.phase.kind, p.ride.cancelled[1].trips, rideBroken(p.ride)], [['b1', 'o2'], 'transfer', ['o1'], null]);
+  // The same records as SKIPPED are the ridden train missing the drop-off.
+  const skip = trackLegs(ride().legs, transit, maps({ off: { o1: [0, 1] } }), null, at('07:36'))[1];
+  assert.deepEqual([skip.cancelled, skip.skipped], [undefined, 'State']);
+  // Known to be aboard (picked and left, or got off it): neither cancelled nor skipped.
+  for (const extra of [{ picked: true }, { off: at('07:40') }]) {
+    for (const t of ['07:32', '07:36']) {
+      const kept = track(ride('o1', extra), t);
+      assert.deepEqual([kept.cancelled, kept.skipped], [undefined, undefined], JSON.stringify([extra, t]));
+    }
+  }
+  // Picked, but not left yet: cancelled all the same.
+  assert.equal(track(ride('o1', { picked: true }), '07:20').cancelled, true);
+  // The first leg of a ride is boarded: a CANCELLED record changes nothing.
+  const bus = mergeTrips(doc(['a', 'b'].map((_, k) => rec('prediction', 'b1', [transit[0].stop, transit[0].alight][k], null, null, { schedule_relationship: 'CANCELLED' }))), null);
+  const first = trackLegs(ride().legs, transit, [bus, maps()[1]], null, at('07:20'))[0];
+  assert.deepEqual([first.cancelled, first.skipped], [undefined, undefined]);
+});
+
+test('trackLegs: a skipped record first seen after the leg arrived doesn\'t take the ride back', () => {
+  const { transit, maps, ride } = CX;
+  const skip = maps({ off: { o1: [1] } });
+  const track = (r, t) => trackLegs(r.legs, transit, skip, null, at(t))[1];
+  assert.equal(track(ride(), '07:47').skipped, 'State'); // o1 arrives 7:46: under 2 min after
+  assert.equal(track(ride(), '07:48').skipped, undefined);
+  assert.equal(ridePhase({ ...ride(), legs: trackLegs(ride().legs, transit, skip, null, at('07:50')) }, 10, at('07:50')).kind, 'walking');
+  // Already flagged: held.
+  assert.equal(track(ride('o1', { skipped: 'State' }), '07:50').skipped, 'State');
+});
+
+test('trackLegs: a CANCELLED record first seen after the leg was seen to end doesn\'t take the ride back', () => {
+  const { maps, ride, plan } = CX;
+  const whole = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  // Walking since 7:46, seen by a look at 7:47 (`rode`): the late record changes nothing.
+  const seen = plan(ride(), maps(), '07:47').ride;
+  assert.equal(seen.legs[1].rode, true);
+  const p = plan(seen, whole, '07:50');
+  assert.deepEqual([legIds(p.ride), p.ride.legs[1].cancelled, p.phase.kind], [['b1', 'o1'], undefined, 'walking']);
+  // Not by a look with old data, nor one without any live time.
+  assert.equal('rode' in planRide(ride(), homeToOffice, maps(), null, at('07:47'), { fresh: false }).ride.legs[1], false);
+  assert.equal('rode' in plan(ride(), maps({ live: [], sched: ['o1'] }), '07:47').ride.legs[1], false);
+  // A ride nobody looked at meanwhile: the first train that could be caught, never a transfer again.
+  for (const t of ['07:47', '07:50']) {
+    const q = plan(ride(), whole, t);
+    assert.deepEqual([legIds(q.ride), q.phase.kind, q.phase.leg], [['b1', 'o2'], 'riding', 1], t);
+  }
+  assert.equal(plan(ride(), whole, '07:52').phase.kind, 'walking');
+});
+
+const STALE = ['07:20', '07:29', '07:35', '07:39', '07:45', '07:50'];
+test('planRide: after a cancelled connection the rider is on the first train that could be caught, however late the look', () => {
+  const { maps, ride, plan } = CX;
+  const whole = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  let kept = ride();
+  for (const t of STALE) {
+    const stale = plan(ride(), whole, t);
+    kept = plan(kept, whole, t).ride;
+    assert.deepEqual([legIds(stale.ride), legIds(kept)], [['b1', 'o2'], ['b1', 'o2']], t);
+    assert.equal(stale.phase.kind, t < '07:26' ? 'riding' : t < '07:36' ? 'transfer' : 'riding', t);
+    // Aboard the replacement: no connection line about it.
+    if (t >= '07:36') assert.deepEqual([stale.phase.leg, stale.outlook], [1, null], t);
+  }
+});
+
+test('planRide: after a missed connection the same', () => {
+  const { maps, ride, plan } = CX;
+  // The bus arrives 7:28, after the 7:27 train left; from 7:33 on foot: the 7:36.
+  const missed = () => { const r = ride('o1'); return { ...r, legs: [{ ...r.legs[0], tripId: 'gone', arr: at('07:28') }, { ...r.legs[1], dep: at('07:27'), arr: at('07:42') }] }; };
+  const m = maps({ times: { o1: ['07:27', '07:42'] } });
+  for (const t of ['07:29', '07:35', '07:39', '07:45', '07:50']) assert.deepEqual(legIds(plan(missed(), m, t).ride), ['gone', 'o2'], t);
+});
+
+test('planRide: a connection listed after "No connection" counts from when it appeared', () => {
+  const { maps, ride, plan } = CX;
+  const off = { o1: [0, 1] };
+  const none = maps({ live: ['o1'], off, rel: 'CANCELLED' });
+  let r = plan(ride(), none, '07:33').ride;
+  assert.deepEqual(r.since, { leg: 1, at: at('07:33') });
+  r = plan(r, none, '07:38').ride;
+  assert.equal(r.since.at, at('07:38'));
+  // Old data moves nothing.
+  assert.equal(planRide(r, homeToOffice, none, null, at('07:45'), { fresh: false }).ride.since.at, at('07:38'));
+  // The 7:36, listed only now: it had left already.
+  const late = plan(r, maps({ live: ['o1', 'o2'], off, rel: 'CANCELLED' }), '07:39');
+  assert.deepEqual([late.outlook.none, late.phase.kind], [true, 'transfer']);
+  // The 8:00: waited for, then assumed boarded, also by a look long after it left.
+  const o3 = maps({ live: ['o1', 'o3'], off, rel: 'CANCELLED' });
+  assert.deepEqual([legIds(plan(r, o3, '07:40').ride), plan(r, o3, '07:40').phase.kind], [['b1', 'o3'], 'transfer']);
+  assert.deepEqual([legIds(plan(r, o3, '08:05').ride), plan(r, o3, '08:05').phase.kind], [['b1', 'o3'], 'riding']);
+});
+
+test('planRide: the assumed train cancelled too: re-planned again, neither offered back', () => {
+  const { maps, ride, plan } = CX;
+  const one = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  const two = maps({ off: { o1: [0, 1], o2: [0, 1] }, rel: 'CANCELLED' });
+  const aboard = plan(ride(), one, '07:37').ride;
+  const p = plan(aboard, two, '07:39');
+  assert.deepEqual([legIds(p.ride), p.phase.kind, p.ride.cancelled[1].trips], [['b1', 'o3'], 'transfer', ['o1', 'o2']]);
+  // The records dropped: the schedule's copies stay out.
+  assert.deepEqual(legIds(plan(p.ride, maps({ live: ['o3'], sched: ['o1', 'o2'] }), '07:40').ride), ['b1', 'o3']);
+});
+
+test('"Missed it" and a pick while waiting: a later re-plan never puts the rider on an earlier train', () => {
+  const { maps, ride, plan } = CX;
+  const m = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  const vs = plan(ride(), m, '07:37').vehicles;
+  const missed = missLeg({ kind: 'track', ride: plan(ride(), m, '07:37').ride }, 1, vs, [5], at('07:37')).state.ride;
+  const picked = switchLeg(plan(ride(), m, '07:35').ride, 1, vs[1].find(v => v.tripId === 'o3'), vs, [5], at('07:37'));
+  for (const r of [missed, picked]) {
+    assert.deepEqual([legIds(r), r.since], [['b1', 'o3'], { leg: 1, at: at('07:37') }]);
+    const p = plan(r, maps({ off: { o1: [0, 1], o3: [0, 1] }, rel: 'CANCELLED' }), '07:45');
+    assert.deepEqual([p.outlook.none, p.phase.kind], [true, 'transfer']);
+  }
+});
+
+test('planRide: of two cancelled trips, restoring one keeps the other out', () => {
+  const { maps, ride, plan } = CX;
+  const off = ids => ({ off: Object.fromEntries(ids.map(id => [id, [0, 1]])), rel: 'CANCELLED' });
+  let r = plan(ride(), maps(off(['o1'])), '07:20').ride;
+  r = plan(r, maps(off(['o1', 'o2'])), '07:21').ride;
+  assert.deepEqual([legIds(r), r.cancelled[1].trips], [['b1', 'o3'], ['o1', 'o2']]);
+  // The first one's record dropped, the second back: onto the second; the first stays out.
+  const b = plan(r, maps({ live: ['o2', 'o3'], sched: ['o1'] }), '07:22');
+  assert.deepEqual([legIds(b.ride), b.ride.cancelled], [['b1', 'o2'], { 1: { trips: ['o1'] } }]);
+  assert.equal(outlookText(b.outlook, b.ride, at('07:22')).late, false);
+  assert.deepEqual(legIds(plan(b.ride, maps({ live: ['o2', 'o3'], sched: ['o1'] }), '07:23').ride), ['b1', 'o2']);
+  // The first one restored, the second still cancelled: back on the first, no stale note.
+  const a = plan(r, maps(off(['o2'])), '07:22');
+  assert.deepEqual([legIds(a.ride), a.ride.cancelled], [['b1', 'o1'], { 1: { trips: ['o2'] } }]);
+  assert.doesNotMatch(outlookText(a.outlook, a.ride, at('07:22')).text, /cancelled/);
+  const next = plan(a.ride, maps(off(['o2'])), '07:23');
+  assert.doesNotMatch(outlookText(next.outlook, next.ride, at('07:23')).text, /cancelled/);
+});
+
+test('mergeTrips: a live time wins over a skipped record at the same station, in either order', () => {
+  const parents = [stopInc('p1', 'place-x'), stopInc('p2', 'place-x')];
+  const skipped = rec('prediction', 't1', 'p1', null, null, { schedule_relationship: 'SKIPPED' });
+  const moved = rec('prediction', 't1', 'p2', '07:30', '07:30');
+  for (const data of [[skipped, moved], [moved, skipped]]) {
+    const stops = mergeTrips(doc(data, parents), doc([rec('schedule', 't1', 'p1', '07:28', '07:28')], parents)).get('t1');
+    assert.deepEqual([stops.get('place-x').cancelled, stops.get('place-x').dep], [undefined, at('07:30')], data[0].relationships.stop.data.id);
+    assert.equal(stops.get('p1').cancelled, true); // that platform
+  }
+  // Skipped only: the station is skipped, schedule or not.
+  assert.equal(mergeTrips(doc([skipped], parents), doc([rec('schedule', 't1', 'p1', '07:28', '07:28')], parents)).get('t1').get('place-x').cancelled, true);
+});
+
+// ---------- the ridden vehicle skips the drop-off ----------
+
+import { skippedText, skippedRide } from '../core.js';
+
+test('a skipped drop-off: flagged while ridden, held past the arrival, over at the ETA', () => {
+  const { transit, maps, ride, plan } = CX;
+  const skip = maps({ off: { o1: [1] } });
+  const flagged = trackLegs(ride().legs, transit, skip, null, at('07:33'))[1];
+  assert.equal(flagged.skipped, 'State');
+  assert.equal(flagged.cancelled, undefined);
+  // Gone from the feed: kept. Predicted again: cleared.
+  assert.equal(trackLegs([flagged, flagged], transit, maps({ live: [] }), null, at('07:34'))[1].skipped, 'State');
+  assert.equal(trackLegs([ride().legs[0], flagged], transit, maps(), null, at('07:34'))[1].skipped, undefined);
+  // Before its departure it's a cancelled connection instead.
+  const early = trackLegs(ride().legs, transit, skip, null, at('07:20'))[1];
+  assert.deepEqual([early.cancelled, early.skipped], [true, undefined]);
+  const r = plan(ride(), skip, '07:33');
+  assert.equal(r.outlook, null);
+  assert.deepEqual(rideBroken(r.ride), { kind: 'skipped', leg: 1 });
+  const eta = r.phase.eta;
+  for (const t of ['07:45', '07:47']) assert.deepEqual([ridePhase(r.ride, 10, at(t)).kind, ridePhase(r.ride, 10, at(t)).leg], ['riding', 1], t);
+  assert.equal(ridePhase(r.ride, 10, eta).kind, 'done');
+  assert.equal(skippedRide({ ...r.ride.legs[1], off: at('07:40') }), false);
+  assert.equal(ridePhase({ ...r.ride, legs: [r.ride.legs[0], { ...r.ride.legs[1], off: at('07:40') }] }, 10, at('07:42')).kind, 'walking');
+  assert.equal(skippedText({ skipped: true }), 'Not stopping at your stop');
+});
+
+test('a skipped drop-off on every surface: words, red, no countdown or arrival', () => {
+  const { maps, ride, plan } = CX;
+  const r = plan(ride(), maps({ off: { o1: [1] } }), '07:33');
+  const phase = r.phase;
+  assert.equal(rideHeadline(phase, r.ride, at('07:33')), 'Not stopping at State');
+  const state = liveActivityState(r.ride, phase, null, r.outlook, 10, at('07:33'));
+  assert.deepEqual([state.phase, state.head, state.title, state.islandText, state.warn, state.late, state.countTo, state.until, state.soon, state.right, state.thenText, state.next], ['skipped', 'Not stopping at State', 'Not stopping at State', 'Skipped', true, true, 0, 0, false, '', '', '']);
+  assert.ok(state.long);
+  const widget = widgetView('Home', [], at('07:33'), { kind: 'ride', ride: r.ride, walkAfter: 10, outlook: r.outlook });
+  assert.deepEqual([widget.entries[0].head, widget.entries[0].late, widget.entries[0].arrive], ['Not stopping at State', true, '']);
+  assert.equal(widget.end, Math.round(phase.eta / 1000));
+  const view = shareView({ status: 'live', name: 'Lucas', at: at('07:33'), trip: homeToOffice, walkAfter: 10, follow: { kind: 'ride', ride: r.ride, walkAfter: 10, outlook: null }, names: [], counts: [] }, at('07:34'));
+  assert.deepEqual([view.headline, view.color, view.phase, view.ogDescription], ['Not stopping at State', 'red', '', 'Not stopping at State']);
+});
+
+test('a skipped drop-off pushes once, without the get-off alerts, and the normal ride returns', () => {
+  const { maps, ride, plan } = CX;
+  const r = plan(ride(), maps({ off: { o1: [1] } }), '07:33');
+  let alert = { sent: {} };
+  const step = (ride, t) => {
+    const out = rideAlertStep(alert, ride, ridePhase(ride, 10, at(t)), null, null, at(t));
+    alert = out.alert;
+    return out.sends.map(s => s.kind);
+  };
+  assert.deepEqual(step(r.ride, '07:33'), ['skipped']);
+  assert.deepEqual(step(r.ride, '07:45'), []);
+  assert.deepEqual(rideAlertText({ kind: 'skipped', leg: 1 }, { ride: r.ride, outlook: null, stopName: null, walkAfter: 10, nowMs: at('07:33') }),
+    { title: 'Not stopping at State', body: 'Orange Line skips your stop' });
+  // Restored: the usual alerts; skipped again: no second push.
+  const normal = plan(r.ride, maps(), '07:34');
+  assert.equal(normal.ride.legs[1].skipped, undefined);
+  assert.deepEqual(step(normal.ride, '07:45'), ['getOff']);
+  assert.deepEqual(step(r.ride, '07:45'), []);
+});
+
+test('a stuck ride\'s timeline keeps no time that no longer holds, on the large widget and the share page', () => {
+  const { maps, ride, plan } = CX;
+  const names = [['place-ogmnl', 'Oak Grove']];
+  const show = (r, t) => {
+    const follow = { kind: 'ride', ride: r.ride, walkAfter: 10, outlook: r.outlook };
+    const large = widgetView('Home', [], at(t), follow, { trip: homeToOffice, slack: 1, names: new Map(names), counts: [] });
+    const share = shareView({ status: 'live', name: 'Lucas', at: at(t), trip: homeToOffice, walkAfter: 10, follow, names, counts: [] }, at(t));
+    const rows = large.timeline;
+    const walks = steps => steps.filter(s => s.kind === 'walk').map(s => s.text);
+    const legs = share.steps.filter(s => s.kind === 'leg');
+    return {
+      stops: rows.filter(x => x.kind === 'stop').map(x => x.time),
+      rides: rows.filter(x => x.kind === 'ride').map(x => / min$/.test(x.text)),
+      end: rows.at(-1).time, walks: walks(rows), shareWalks: walks(share.steps),
+      shareTimes: legs.flatMap(s => [s.leg.dep, s.leg.arr]).map(x => x != null), shareEnd: share.steps.at(-1).time, footer: share.footer,
+    };
+  };
+  const skipped = show(plan(ride(), maps({ off: { o1: [1] } }), '07:33'), '07:33');
+  assert.deepEqual(skipped.stops, ['7:12am', '7:26am', '7:31am', '']);
+  assert.deepEqual([skipped.rides, skipped.end, skipped.shareEnd], [[true, false], '', null]);
+  assert.deepEqual(skipped.shareTimes, [true, true, true, false]);
+  assert.equal(skipped.footer, 'Updated 7:33am');
+  const none = { off: { o1: [0, 1], o2: [0, 1], o3: [0, 1] } };
+  const held = show(plan(ride(), maps(none), '07:27'), '07:27');
+  assert.deepEqual(held.stops, ['7:12am', '7:26am', '', '']);
+  assert.deepEqual([held.rides, held.end, held.shareEnd], [[true, false], '', null]);
+  assert.deepEqual(held.shareTimes, [true, true, false, false]);
+  const transfer = held.walks.find(w => !/^Walk 10/.test(w));
+  assert.doesNotMatch(transfer, /early|short/);
+  assert.ok(held.shareWalks.includes(transfer));
+  assert.equal(held.footer, 'Updated 7:27am');
+  // Still riding with no connection ahead: the same, the ridden bus's times kept.
+  const ahead = show(plan(ride(), maps(none), '07:20'), '07:20');
+  assert.deepEqual([ahead.stops, ahead.rides, ahead.end, ahead.shareEnd, ahead.shareTimes, ahead.footer],
+    [['7:12am', '7:26am', '', ''], [true, false], '', null, [true, true, false, false], 'Updated 7:20am']);
+});
+
+test('transferOutlook: a cancelled or missed connection is re-planned from when it was needed, also after that', () => {
+  const { maps, ride, plan } = CX;
+  // 7:37, needed 7:31: o2 (7:36) has left, with the rider.
+  assert.deepEqual(legIds(plan(ride('o1', { cancelled: true }), maps(), '07:37').ride), ['b1', 'o1']); // restored: it stays
+  assert.deepEqual(legIds(plan(ride('o1', { cancelled: true }), maps({ live: ['o2', 'o3'] }), '07:37').ride), ['b1', 'o2']);
+  assert.deepEqual(legIds(plan(ride('o1'), maps(), '07:37').ride), ['b1', 'o1']); // riding it
+  assert.deepEqual(legIds(plan(ride('o1'), maps({ live: ['o2', 'o3'], times: { o2: ['07:36', '07:51'] } }), '07:30').ride), ['b1', 'o1']);
+});
+
+test('rideAlertStep: losing the replacement again is announced again', () => {
+  const { maps, ride, plan } = CX;
+  const none = maps({ off: { o1: [0, 1], o2: [0, 1], o3: [0, 1] } });
+  let alert = { sent: {} };
+  let r = ride();
+  const step = (m, t) => {
+    const p = plan(r, m, t);
+    r = p.ride;
+    const out = rideAlertStep(alert, p.ride, p.phase, null, p.outlook, at(t));
+    alert = out.alert;
+    return out.sends.map(s => s.kind).filter(k => k !== 'getOff');
+  };
+  assert.deepEqual(step(none, '07:20'), ['none']);
+  assert.deepEqual(step(none, '07:21'), []);
+  assert.deepEqual(step(maps({ off: { o1: [0, 1] } }), '07:22'), ['cancelled']);
+  assert.deepEqual(step(none, '07:23'), ['none']);
+});
+
+test('no connection while still riding: no arrival on any surface; the badge gone; back once one appears', () => {
+  const { maps, ride, plan } = CX;
+  const none = maps({ off: { o1: [0, 1], o2: [0, 1], o3: [0, 1] } });
+  const r = ride('o1', { every: '6', source: 'scheduled' });
+  const p = plan(r, none, '07:20');
+  assert.deepEqual([p.phase.kind, p.outlook.none, stuckRide(p.ride, p.phase, p.outlook)], ['riding', true, { kind: 'noConnection', leg: 1 }]);
+  const card = liveActivityState(p.ride, p.phase, null, p.outlook, 10, at('07:20'));
+  assert.deepEqual([card.phase, card.right, card.thenText, card.nextLate, card.next, card.countTo], ['riding', '', 'No connection after 7:31am', true, 'No connection after 7:31am', at('07:26') / 1000]);
+  const follow = { kind: 'ride', ride: p.ride, walkAfter: 10, outlook: p.outlook };
+  const names = new Map();
+  const large = widgetView('Home', [], at('07:20'), follow, { trip: homeToOffice, slack: 1, names, counts: [] });
+  assert.deepEqual([large.entries[0].arrive, large.entries[0].thenText, large.entries[0].thenLate], ['', 'No connection after 7:31am', true]);
+  assert.deepEqual(large.timeline.filter(x => x.kind === 'ride').map(x => x.source), ['live', undefined]);
+  const share = shareView({ status: 'live', name: 'Lucas', at: at('07:20'), trip: homeToOffice, walkAfter: 10, follow, names: [], counts: [] }, at('07:20'));
+  assert.deepEqual([share.headline, share.color, share.phase, share.ridePhase.kind, share.ridePhase.leg, share.ogDescription],
+    ['No connection after 7:31am', 'red', '', 'riding', 0, 'No connection after 7:31am']);
+  const leg = timelineSteps({ legs: p.ride.legs, eta: p.phase.eta, enRoute: true, stuck: { kind: 'noConnection', leg: 1 } }, homeToOffice, 0, at('07:20')).filter(s => s.kind === 'leg')[1];
+  assert.deepEqual([leg.leg.source, leg.leg.every, leg.approx, leg.leg.label], [null, null, false, 'Orange']);
+  // One appears: the times are back.
+  const back = plan(p.ride, maps({ off: { o1: [0, 1] } }), '07:21');
+  assert.match(liveActivityState(back.ride, back.phase, null, back.outlook, 10, at('07:21')).right, /^arrive /);
+  assert.equal(stuckRide(back.ride, back.phase, back.outlook), null);
+});
+
+import { missLeg, stuckRide, cancelledNoticeShown, cancelledNoticeText, rideTold, syncLegs, adoptRide, stateSig, rideBackMinutes, serviceDayEnd, cancelledEntry, droppedList, droppedTrips, validDropped } from '../core.js';
+
+test('the cancelled notice: 5 to 30 min after the departure, unless the row was seen or it was closed; never with the row', () => {
+  const entry = { belled: true, firstDep: at('07:12'), legs: [{ label: 'Bus 132' }] };
+  for (const [t, row, notice] of [['07:00', true, false], ['07:16', true, false], ['07:17', false, true], ['07:41', false, true], ['07:42', false, false]]) {
+    assert.deepEqual([cancelledRowShown(entry, at(t)), cancelledNoticeShown(entry, at(t))], [row, notice], t);
+  }
+  for (const extra of [{ seen: true }, { belled: false }]) assert.equal(cancelledNoticeShown({ ...entry, ...extra }, at('07:20')), false);
+  assert.equal(cancelledNoticeText(entry, at('07:20')), 'Your 7:12am bus was cancelled');
+  assert.equal(cancelledNoticeText({ ...entry, legs: [{ label: 'Orange' }] }, at('07:20')), 'Your 7:12am train was cancelled');
+});
+
+test('followState: the server\'s ride and bell ids, only while they are this ride\'s and this bell\'s', () => {
+  const ride = CX.ride();
+  const s = { kind: 'track', at: 1, ride, alert: { id: 'ride-1', sync: 'b1,o1|true|null|0' } };
+  assert.equal(followState('home', s).rideId, 'ride-1');
+  assert.equal(rideTold({ ...s, ride: CX.ride('o2') }), false); // the server doesn't know the switch yet
+  assert.equal('rideId' in followState('home', { ...s, ride: CX.ride('o2') }), false);
+  const target = { key: 'o1', legs: ride.legs };
+  const bell = { kind: 'track', at: 1, pinned: true, bell: true, target, bellId: 'rem-1' };
+  assert.equal(followState('home', bell).bellId, 'rem-1');
+  assert.equal('bellId' in followState('home', { ...bell, bell: false, kind: 'stop', atStop: 1 }), false);
+  const trip = { ...homeToOffice, id: 'home' };
+  assert.equal(widgetStateError(followState('home', bell), [trip]), null);
+  assert.equal(widgetStateError({ ...followState('home', bell), bellId: 'a b' }, [trip]), 'state.bellId is invalid');
+  assert.equal(stateSig({ ride: { since: { leg: 1, at: 1 }, k: 1 } }), stateSig({ ride: { since: { leg: 1, at: 2 }, k: 1 } }));
+});
+
+test('adoptRide: the server\'s plan of the same ride, without its alerts', () => {
+  const mine = CX.ride();
+  const theirs = { ...CX.ride('o2'), cancelled: { 1: { trips: ['o1'] } } };
+  theirs.legs[1].alerts = ['x'];
+  const got = adoptRide(mine, theirs);
+  assert.deepEqual([legIds(got), got.cancelled, 'alerts' in got.legs[1]], [['b1', 'o2'], theirs.cancelled, false]);
+  assert.equal(adoptRide(mine, { ...theirs, boardedAt: 1 }), mine);
+  assert.equal(adoptRide(mine, null), mine);
+});
+
+test('cancelledEntry and knownCancelled', () => {
+  const legs = [{ tripId: 'b1', dep: at('07:12') }, { tripId: 'o1' }];
+  assert.deepEqual(cancelledEntry({ target: { key: 'k', legs }, bell: true }), { legs, firstDep: at('07:12'), belled: true });
+  assert.equal(cancelledEntry({ target: { key: 'k', legs } }).belled, false);
+  assert.deepEqual(knownCancelled(null, ['b0']), [['b0']]);
+  assert.deepEqual(knownCancelled({ legs: [{ tripId: 'b1' }, { tripId: 'o2', cancelled: true }], cancelled: { 1: { trips: ['o1'] } } }, ['b0']), [['b0'], ['o1', 'o2']]);
+});
+
+test('rideBackMinutes and serviceDayEnd', () => {
+  assert.equal(rideBackMinutes(null, at('07:45')), 5);
+  assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('07:45')), 38);
+  assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('07:20'), 30), 30);
+  assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') } }, at('12:00')), 180);
+  // By whole minutes, whatever the seconds: every look in a minute asks for the same schedules.
+  for (const s of [0, 20, 40, 59]) assert.equal(rideBackMinutes({ ride: { boardedAt: at('07:12') + 37_000 } }, at('07:45') + s * 1000), 38);
+  assert.equal(serviceDayEnd(at('07:00')), at('03:00') + 24 * 3600_000);
+  assert.equal(serviceDayEnd(at('02:59')), at('03:00'));
+});
+
+test('planRide: past the old ETA, a cancelled connection is re-planned for an hour, a finished ride never', () => {
+  const { maps, ride, plan } = CX;
+  const whole = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  // The old ETA is 7:56; aboard the 7:36 until 7:51, home 8:01.
+  assert.deepEqual([legIds(plan(ride(), whole, '08:02').ride), plan(ride(), whole, '08:02').phase.kind], [['b1', 'o2'], 'arrived']);
+  const old = plan(ride(), maps({ off: { o1: [0, 1] }, rel: 'CANCELLED', times: { o3: ['09:10', '09:25'] } , live: ['o3'] }), '09:00');
+  assert.deepEqual([old.phase.kind, old.outlook], ['done', null]);
+  assert.equal(plan(ride(), maps(), '08:10').phase.kind, 'done');
+});
+
+test('planRide: a rider seen waiting is never put on a train that left before that look', () => {
+  const { maps, ride, plan } = CX;
+  const m = maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' });
+  const first = plan(ride(), m, '07:27');
+  // The 8:00 picked at 7:27; the looks at 7:37 and 7:40 (the 7:36 gone) see them still waiting.
+  let r = switchLeg(first.ride, 1, first.vehicles[1].find(v => v.tripId === 'o3'), first.vehicles, [5], at('07:27'));
+  for (const t of ['07:37', '07:40']) r = plan(r, m, t).ride;
+  assert.deepEqual(r.since, { leg: 1, at: at('07:40') });
+  // The 8:00 cancelled: nothing left that they could have caught, not the 7:36.
+  const p = plan(r, maps({ off: { o1: [0, 1], o3: [0, 1] }, rel: 'CANCELLED' }), '07:45');
+  assert.deepEqual([p.outlook.none, p.phase.kind], [true, 'transfer']);
+});
+
+test('"Missed it" within the departure\'s minute: a later look never moves "waiting since" back to it', () => {
+  const { maps, ride, plan } = CX;
+  const tap = at('07:31') + 30_000; // the 7:31 left 30 s ago
+  const look = (r, m, t) => planRide(r, homeToOffice, m, null, t);
+  const m = maps();
+  const missed = missLeg({ kind: 'track', ride: ride() }, 1, plan(ride(), m, '07:31').vehicles, [5], tap).state.ride;
+  const seen = look(missed, m, tap).ride;
+  assert.deepEqual([legIds(seen), seen.since], [['b1', 'o2'], { leg: 1, at: tap }]);
+  // The 7:36 cancelled: on to the 8:00, not back to the train that was missed.
+  const next = look(seen, maps({ off: { o2: [0, 1] }, rel: 'CANCELLED' }), at('07:34'));
+  assert.deepEqual(legIds(next.ride), ['b1', 'o3']);
+});
+
+test('planRide: looks under 2 min apart count as one: a train first listed after it left isn\'t assumed', () => {
+  const { maps, ride } = CX;
+  const r = { ...ride(), since: { leg: 1, at: at('07:35') } };
+  const p = planRide(r, homeToOffice, maps({ off: { o1: [0, 1] }, rel: 'CANCELLED' }), null, at('07:36') + 30_000);
+  assert.deepEqual([legIds(p.ride), p.phase.kind], [['b1', 'o3'], 'transfer']);
+});
+
+test('"Got off" is something the server must hear of: not told until sent', () => {
+  const ride = CX.ride();
+  const s = { kind: 'track', at: 1, ride, alert: { id: 'ride-1', sync: 'b1,o1|true|null|0' } };
+  const off = { ...s, ride: { ...ride, legs: ride.legs.map((l, i) => (i ? l : { ...l, off: at('07:25') })) } };
+  assert.equal(rideTold(off), false);
+  assert.equal('rideId' in followState('home', off), false);
+  assert.equal(rideTold({ ...off, alert: { id: 'ride-1', sync: `${syncLegs(off.ride)}|true|null|0` } }), true);
+  assert.equal(syncLegs(ride), 'b1,o1'); // without it, as before: rides already sent aren't sent again
 });

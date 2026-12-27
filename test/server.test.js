@@ -9,8 +9,10 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { createApp, declarativePush, apnsPush, apnsActivityPush, STAGING_SW } from '../server/app.mjs';
 import { openStore } from '../server/store.mjs';
+import { createMemoryStore } from '../server/memory-store.mjs';
 import { nodeDeps, hash } from '../server/node-deps.mjs';
 import { legQuery, predictionQuery, tripShape, shapesQuery, mbtaCacheKey } from '../core.js';
+import { ridePhase } from '../core.js';
 
 const DAY = 24 * 3600_000;
 const at = hhmm => Date.parse(`2026-09-30T${hhmm}:00-04:00`);
@@ -24,7 +26,7 @@ const rec = (type, tripId, stop, t) => ({
 });
 
 // Bus b1 7:10 (`bus` can change) → 7:25 (schedules); Orange o1 7:33 → 7:50 (predictions; `orange` can change).
-async function setup({ staticRoot = null } = {}) {
+async function setup({ staticRoot = null, memory = false } = {}) {
   const world = { clock: at('07:00'), bus: '07:10', orange: '07:33', orange2: null, rideStops: {}, cancelled: false, failing: false, calls: [] };
   const mbtaFetch = async (url, opts) => {
     const u = new URL(url);
@@ -101,6 +103,18 @@ async function setup({ staticRoot = null } = {}) {
         included: [...crStops, { type: 'trip', id: 'T1', attributes: { headsign: 'Haverhill', name: '2317' } }],
       }) };
     }
+    // Explicit records: world.skipped = [[trip id, stop id, 'CANCELLED' | 'SKIPPED'], ...].
+    if (u.pathname === '/predictions' && world.skipped) {
+      data = data.map(r => {
+        const hit = world.skipped.find(([trip, stop]) => trip === r.relationships.trip.data.id && stop === r.relationships.stop.data.id);
+        return hit ? { ...r, attributes: { arrival_time: null, departure_time: null, schedule_relationship: hit[2] } } : r;
+      });
+      // Ones for trips without predictions (the bus: b…).
+      for (const [trip, stop, rel] of world.skipped) {
+        if ((trip.startsWith('b') ? '132' : 'Orange') !== route || data.some(r => r.relationships.trip.data.id === trip && r.relationships.stop.data.id === stop)) continue;
+        data.push({ type: 'prediction', attributes: { arrival_time: null, departure_time: null, schedule_relationship: rel }, relationships: { trip: { data: { id: trip } }, stop: { data: { id: stop } } } });
+      }
+    }
     // The bus's schedules carry its headsign (an included trip); Orange's predictions don't.
     const included = route === '132' && u.pathname === '/schedules' ? [{ type: 'trip', id: 'b1', attributes: { headsign: 'Malden' } }] : [];
     return { ok: true, status: 200, headers: { get: k => (k === 'last-modified' ? world.lastModified ?? null : null) }, json: async () => ({ data, included }) };
@@ -129,7 +143,7 @@ async function setup({ staticRoot = null } = {}) {
     sent.push({ kind, title, body, tag, ...(renotify !== undefined && { renotify }) });
   };
   const dir = await mkdtemp(join(tmpdir(), 'leave-by-'));
-  const store = openStore(dir);
+  const store = memory ? createMemoryStore() : openStore(dir);
   const servers = [];
   // Another app on the same store and MBTA (a restart, or other options), and a way to call it.
   const serve = async (opts = {}) => {
@@ -555,7 +569,7 @@ test('POST /reminders with a requestId: a retry returns the first reminder', asy
     const retry = await post(1, 'a1');
     assert.equal(retry.status, 200);
     assert.deepEqual(await retry.json(), { id, headsUps });
-    assert.equal(s.store.countFor(subscription(1).endpoint), 1);
+    assert.equal(s.store.forEndpoint(subscription(1).endpoint).length, 1);
     const other = await post(1, 'a2');
     assert.equal(other.status, 201);
     assert.notEqual((await other.json()).id, id);
@@ -912,6 +926,10 @@ test('a followed ride: heads-up, get off, a missed connection, get off again, th
     assert.deepEqual(s.sent.at(-1), { kind: 'getOff', title: 'Next stop: get off', body: 'Arrive ~8:06am', tag: `ride:${id}:1`, renotify: true });
     s.world.clock = at('07:57');
     await s.app.tick();
+    // On the last walk: kept until 5 min past the ETA, nothing more sent.
+    assert.equal(s.store.get(id).keptUntil, at('08:11'));
+    s.world.clock = at('08:11');
+    await s.app.tick();
     assert.equal(s.store.get(id), null);
     assert.equal(s.sent.length, 6);
   } finally { await s.close(); }
@@ -994,6 +1012,9 @@ test('a followed ride with a Live Activity: updates on change only, urgent for g
     await s.app.tick();
     const end = s.activity.at(-1);
     assert.deepEqual([end.event, end.state.title, end.dismissAt], ['end', 'Arrived ~8:00am', at('08:05') / 1000]);
+    assert.equal(s.store.get(id).keptUntil, at('08:05'));
+    s.world.clock = at('08:05');
+    await s.app.tick();
     assert.equal(s.store.get(id), null);
   } finally { await s.close(); }
 });
@@ -2655,3 +2676,907 @@ test('shares: /r/<id> serves the page with this ride\'s preview, escaped, noinde
   } finally { await s.close(); }
 });
 const secretOf = made => made.secret;
+
+// ---------- cancelled connections ----------
+
+const O1_OFF = [['o1', 'place-ogmnl', 'CANCELLED'], ['o1', 'place-state', 'CANCELLED']];
+const plan = s => s.sent.filter(p => ['cancelled', 'missed', 'none'].includes(p.kind));
+
+test('a followed ride, a cancelled connection: one push, the ride re-planned and its card keeps saying so', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id } = await (await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }))).json();
+    await s.app.tick();
+    s.world.clock = at('07:13');
+    s.world.skipped = O1_OFF;
+    await s.app.tick();
+    assert.deepEqual(plan(s), [{ kind: 'cancelled', title: '7:33am Orange Line cancelled', body: 'Next: Orange 7:39am · arrive 8:06am', tag: `ride:${id}:plan`, renotify: true }]);
+    const rec = s.store.get(id);
+    assert.deepEqual([rec.ride.legs[1].tripId, rec.ride.cancelled[1].trips], ['o2', ['o1']]);
+    assert.equal(s.activity.at(-1).state.thenState, 'missed');
+    // Later polls: no second push, the card unchanged; the record dropped by the MBTA.
+    for (const time of ['07:14', '07:15']) { s.world.clock = at(time); await s.app.tick(); }
+    assert.equal(plan(s).length, 1);
+    assert.match(s.store.get(id).activity.last.next, /\(cancelled 7:33am\)$/);
+  } finally { await s.close(); }
+});
+
+test('a followed ride, the app re-plans first: still one push; a re-post pushes nothing', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id } = await (await s.call('POST', '/api/rides', followed())).json();
+    await s.app.tick();
+    s.world.skipped = O1_OFF;
+    const legs = [followed().ride.legs[0], { tripId: 'o2', label: 'Orange', dep: at('07:39'), arr: at('07:56') }];
+    const noted = { boardedAt: at('07:10'), legs, cancelled: { 1: { dep: at('07:33'), label: 'Orange', trips: ['o1'] } } };
+    assert.equal((await s.call('PUT', `/api/rides/${id}`, { ride: noted })).status, 204);
+    s.world.clock = at('07:13');
+    await s.app.tick();
+    assert.equal(plan(s).length, 1);
+    // An older page's PUT without the notes keeps them for the same trips.
+    assert.equal((await s.call('PUT', `/api/rides/${id}`, { ride: { boardedAt: at('07:10'), legs } })).status, 204);
+    assert.deepEqual(s.store.get(id).ride.cancelled, noted.cancelled);
+    // A new record posted with the note: nothing to announce.
+    await s.call('DELETE', `/api/rides/${id}`);
+    await s.call('POST', '/api/rides', followed({ ride: noted }));
+    s.world.clock = at('07:14');
+    await s.app.tick();
+    assert.equal(plan(s).length, 1);
+  } finally { await s.close(); }
+});
+
+for (const [what, set] of [['cancelled', w => { w.skipped = O1_OFF; }], ['missed', w => { w.orange = '07:20'; w.orangeArr = '07:37'; }]]) {
+  test(`a followed ride, a ${what} connection with no backup: one "No connection" push, held, ended at the ETA without "Arrived"`, async () => {
+    const s = await setup();
+    try {
+      s.world.clock = at('07:12');
+      const { id } = await (await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }))).json();
+      await s.app.tick();
+      s.world.clock = at('07:13');
+      set(s.world);
+      await s.app.tick();
+      assert.deepEqual(plan(s).map(p => p.kind), ['none']);
+      const rec = s.store.get(id);
+      const eta = rec.ride.legs[1].arr + 10 * 60_000;
+      for (const time of [at('07:28'), at('07:40'), eta - 30_000]) { s.world.clock = time; await s.app.tick(); }
+      assert.ok(s.store.get(id), 'held until the old ETA');
+      assert.equal(s.store.get(id).activity.last.head.startsWith('No connection after'), true);
+      // Shown to the widget and a share while held.
+      s.world.clock = eta;
+      await s.app.tick();
+      assert.equal(s.store.get(id), null);
+      assert.equal(plan(s).length, 1);
+      const end = s.activity.at(-1);
+      assert.equal(end.event, 'end');
+      assert.match(end.state.head, /^No connection after/);
+      assert.equal(end.dismissAt, eta / 1000);
+      assert.ok(s.activity.every(a => !/Arrived|Walking/.test(a.state.title)));
+    } finally { await s.close(); }
+  });
+}
+
+test('the widget and a share of a ride with a cancelled connection, and with none left', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const legs = [{ tripId: 'b1', label: 'Bus 132', route: '132', dep: at('07:10'), arr: at('07:25') }, { tripId: 'o1', label: 'Orange', route: 'Orange', dep: at('07:33'), arr: at('07:50') }];
+    const state = { trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs, boardedAt: at('07:10') } };
+    const widget = async () => (await s.call('POST', '/api/widget', { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state })).json();
+    const shared = await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state });
+    assert.equal(shared.status, 201);
+    const { id, secret } = await shared.json();
+    s.world.skipped = O1_OFF;
+    let view = await widget();
+    assert.deepEqual([view.entries[0].thenState, view.entries[0].thenText], ['missed', 'at 7:39am']);
+    const answer = async () => (await s.call('GET', `/api/shares/${id}`)).json();
+    assert.equal((await answer()).follow.ride.legs[1].tripId, 'o2');
+    s.world.clock = at('07:20');
+    s.world.orange2 = null;
+    // The app, having seen it, sends the leg flagged: kept after the departure.
+    legs[1].cancelled = true;
+    assert.equal((await s.call('PUT', `/api/shares/${id}`, { state }, null, { authorization: `Bearer ${secret}` })).status, 204);
+    view = await widget();
+    assert.equal(view.entries[0].thenText, 'No connection after 7:30am');
+    assert.ok(view.entries.every(e => !/Arrive|Walking/.test(e.head)));
+    assert.equal(view.end, at('08:00') / 1000);
+    assert.equal((await answer()).follow.outlook.none, true);
+    s.world.clock = at('08:00');
+    const over = await answer();
+    assert.deepEqual([over.status, over.end.reason], ['ended', 'arrived']);
+  } finally { await s.close(); }
+});
+
+// Bus b1 7:10 → 7:25, trains o1 7:33, o2 7:39 → 7:56, home 8:06; the app closed since 7:12.
+const rideLegs = () => [{ tripId: 'b1', label: 'Bus 132', route: '132', dep: at('07:10'), arr: at('07:25') }, { tripId: 'o1', label: 'Orange', route: 'Orange', dep: at('07:33'), arr: at('07:50') }];
+const closedState = (extra = {}) => ({ trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs: rideLegs(), boardedAt: at('07:10') }, ...extra });
+const widgetBody = state => ({ trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state });
+
+test('app closed through a re-plan: the widget and a share go on with the first train that could be caught', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id } = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state: closedState() })).json();
+    s.world.skipped = O1_OFF;
+    const widget = async () => (await s.call('POST', '/api/widget', widgetBody(closedState()))).json();
+    const answer = async () => (await s.call('GET', `/api/shares/${id}`)).json();
+    for (const [time, kind] of [['07:20', 'riding'], ['07:35', 'transfer'], ['07:42', 'riding'], ['07:58', 'walking']]) {
+      s.world.clock = at(time);
+      const { follow } = await answer();
+      assert.deepEqual([follow.ride.legs[1].tripId, ridePhase(follow.ride, 10, at(time)).kind], ['o2', kind], time);
+      assert.equal((await widget()).entries.length > 0, true, time);
+    }
+    // Past the old ETA (8:00): still walking home from the 7:39, then arrived.
+    s.world.clock = at('08:03');
+    assert.equal((await answer()).status, 'live');
+    assert.match((await widget()).entries[0].head, /^(Walking|Arrive)/);
+    // The schedules asked for reach back to the boarding.
+    const min = s.world.requests.map(q => new URL(q.url)).filter(u => u.pathname === '/schedules').at(-1).searchParams.get('filter[min_time]');
+    assert.equal(min, '07:05');
+  } finally { await s.close(); }
+});
+
+test('the server\'s record of a followed ride: read by the app, the widget and a share (rideId); gone with the ride', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id: rideId } = await (await s.call('POST', '/api/rides', followed({ ride: { boardedAt: at('07:10'), legs: rideLegs() } }))).json();
+    await s.app.tick();
+    s.world.clock = at('07:13');
+    s.world.skipped = O1_OFF;
+    await s.app.tick();
+    const state = closedState({ rideId });
+    const share = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    // The MBTA drops both the record and, once it left, the 7:39: only the server's record knows.
+    s.world.skipped = null;
+    s.world.orange2 = null;
+    s.world.clock = at('07:42');
+    const answer = async () => (await s.call('GET', `/api/shares/${share.id}`)).json();
+    let got = await answer();
+    assert.equal(got.follow.ride.legs[1].tripId, 'o2');
+    assert.ok(!JSON.stringify(got).includes(rideId), 'the id stays private');
+    const view = await (await s.call('POST', '/api/widget', widgetBody(state))).json();
+    assert.equal(view.entries[0].arrive, 'arrive 8:06am');
+    const read = await s.call('GET', `/api/rides/${rideId}`);
+    assert.deepEqual([read.status, (await read.json()).ride.legs.map(l => l.tripId)], [200, ['b1', 'o2']]);
+    assert.equal((await s.call('GET', '/api/rides/nobody')).status, 404);
+    // Another ride's record (boarded at another time) isn't used.
+    const other = closedState({ rideId });
+    other.ride.boardedAt = at('07:11');
+    assert.notEqual((await (await s.call('POST', '/api/widget', widgetBody(other))).json()).entries[0].arrive, 'arrive 8:06am');
+    // Over (kept until 5 min past the ETA): the record goes; the share goes on with the ride it had.
+    s.world.clock = at('08:06');
+    await s.app.tick();
+    assert.ok(s.store.get(rideId));
+    s.world.clock = at('08:11');
+    await s.app.tick();
+    assert.equal(s.store.get(rideId), null);
+    got = await answer();
+    assert.equal(got.follow.ride.legs[1].tripId, 'o2');
+  } finally { await s.close(); }
+});
+
+// ---------- a cancelled belled ride (first vehicle) ----------
+
+const B1_OFF = [['b1', '25996', 'CANCELLED'], ['b1', '5991', 'CANCELLED']];
+// A second bus (7:20 → 7:35) and its train, for the next ride.
+const withNext = w => { w.bus2 = ['07:20', '07:35']; w.orange2 = '07:45'; };
+const cancels = s => s.sent.filter(p => p.title.startsWith('Ride cancelled'));
+
+test('a cancelled belled ride, before its leave-by: one push at the first poll, with the next ride', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:40');
+    await s.call('POST', '/api/reminders', reminder());
+    await s.app.tick();
+    s.world.skipped = B1_OFF;
+    s.world.clock = at('06:42');
+    await s.app.tick();
+    assert.deepEqual(cancels(s).map(p => [p.title, p.body]), [['Ride cancelled · Home to office', 'Next: 132 · leave by 7:14am']]);
+    assert.equal(s.store.all().length, 0);
+  } finally { await s.close(); }
+});
+
+test('a cancelled belled ride, past "Leave now": told until the departure, quiet after it', async () => {
+  for (const [time, count] of [['07:08', 1], ['07:11', 0]]) {
+    const s = await setup();
+    try {
+      withNext(s.world);
+      s.world.clock = at('07:00');
+      await s.call('POST', '/api/reminders', reminder());
+      await s.app.tick();
+      s.world.clock = at('07:05');
+      await s.app.tick();
+      s.world.skipped = B1_OFF;
+      s.world.clock = at(time);
+      await s.app.tick();
+      assert.equal(cancels(s).length, count, time);
+      assert.ok(!s.sent.some(p => p.kind === 'board'), time);
+      assert.equal(s.store.all().length, 0);
+    } finally { await s.close(); }
+  }
+});
+
+test('a cancelled belled ride, seen by the app first: one push; a repeated DELETE finds nothing', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:40');
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    await s.app.tick();
+    assert.equal((await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`)).status, 204);
+    assert.ok(s.store.get(id).cancelled);
+    await s.app.tick();
+    await s.app.tick();
+    assert.equal(cancels(s).length, 1);
+    assert.equal((await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`)).status, 404);
+  } finally { await s.close(); }
+});
+
+test('a cancelled first ride at its very first check, and with no next ride', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('06:40');
+    s.world.skipped = B1_OFF;
+    await s.call('POST', '/api/reminders', reminder({ timingIdx: 0, key: 'b1' }));
+    await s.app.tick();
+    assert.deepEqual(cancels(s).map(p => p.body), ['Open the app for the next one.']);
+    assert.equal(s.store.all().length, 0);
+  } finally { await s.close(); }
+});
+
+test('the first bus cancelled, not the timing train: the bell still goes off', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.bus2 = ['07:05', '07:20'];
+    s.world.clock = at('06:40');
+    await s.call('POST', '/api/reminders', reminder());
+    await s.app.tick();
+    assert.equal(s.store.all()[0].seen.legs[0].tripId, 'b1');
+    s.world.skipped = B1_OFF; // the row survives with the earlier bus
+    s.world.clock = at('06:42');
+    await s.app.tick();
+    assert.equal(cancels(s).length, 1);
+    assert.equal(s.store.all().length, 0);
+  } finally { await s.close(); }
+});
+
+// A belled ride with its card, cancelled at 6:57; `status`: APNs refuses activity pushes with it.
+async function cancelledCard(status = null) {
+  const s = await setup();
+  withNext(s.world);
+  s.world.clock = at('06:55');
+  const { id } = await (await s.call('POST', '/api/reminders', leaveReminder())).json();
+  await s.app.tick();
+  await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } });
+  s.world.skipped = B1_OFF;
+  s.world.activityStatus = status;
+  s.activity.length = 0;
+  s.world.clock = at('06:57');
+  const next = async () => { s.world.clock = s.store.get(id).nextPollAt; await s.app.tick(); };
+  return { s, id, next };
+}
+
+test('a cancelled belled ride with a leave card: an alert on the card, ended; a notification only if that fails', async () => {
+  for (const failing of [false, true]) {
+    const { s } = await cancelledCard(failing ? 500 : null);
+    try {
+      await s.app.tick();
+      assert.equal(cancels(s).length, failing ? 1 : 0);
+      if (!failing) {
+        assert.deepEqual(s.activity.map(a => [a.event, a.alert ?? null, a.state.next]), [
+          ['update', 'Ride cancelled · Home to office', 'Next: 132 · leave by 7:14am'],
+          ['end', null, 'Next: 132 · leave by 7:14am'],
+        ]);
+        assert.equal(s.activity[1].dismissAt, at('06:59') / 1000);
+      }
+      if (!failing) assert.equal(s.store.all().length, 0);
+    } finally { await s.close(); }
+  }
+});
+
+test('a cancelled ride\'s card APNs refused: ended once it answers again, one notification, and out of the way meanwhile', async () => {
+  const { s, id, next } = await cancelledCard(503);
+  try {
+    await s.app.tick();
+    assert.equal(cancels(s).length, 1);
+    assert.equal(s.store.get(id).nextPollAt, at('06:57') + 20_000);
+    const calls = s.world.calls.length;
+    await next();
+    await next();
+    assert.equal(s.world.calls.length, calls); // the MBTA isn't asked again
+    const failures = () => s.store.logFor(leaveReminder().subscription.endpoint, 0).filter(e => e.ok === false).length;
+    assert.equal(failures(), 2); // the update and the first end; the retries aren't listed
+    // Not a pending reminder; its card isn't started again; a DELETE leaves the retries alone.
+    const pending = await (await s.call('POST', '/api/pending', { subscription: leaveReminder().subscription })).json();
+    assert.deepEqual(pending.entries, []);
+    assert.equal((await s.call('PUT', `/api/reminders/${id}`, { restartCard: true })).status, 409);
+    assert.equal((await s.call('DELETE', `/api/reminders/${id}`)).status, 204);
+    assert.ok(s.store.get(id));
+    s.world.activityStatus = null;
+    await next();
+    assert.deepEqual(s.activity.map(a => [a.event, a.token, a.state.title]), [['end', CARD, 'Ride cancelled']]);
+    assert.equal(s.store.get(id), null);
+    assert.equal(cancels(s).length, 1);
+  } finally { await s.close(); }
+});
+
+test('a cancelled ride\'s card that can\'t be ended: given up when its token is dead, or 30 min after the departure', async () => {
+  const dead = await cancelledCard(410);
+  try {
+    await dead.s.app.tick();
+    assert.equal(cancels(dead.s).length, 1);
+    assert.equal(dead.s.store.get(dead.id), null);
+  } finally { await dead.s.close(); }
+  const { s, id } = await cancelledCard(503);
+  try {
+    await s.app.tick();
+    s.world.clock = at('07:39');
+    await s.app.tick();
+    assert.ok(s.store.get(id));
+    s.world.clock = at('07:40');
+    await s.app.tick();
+    assert.equal(s.store.get(id), null);
+  } finally { await s.close(); }
+});
+
+test('the app writes the reminder while the rider is told: told once, the card still ended', async () => {
+  for (const back of [false, true]) {
+    const { s, id, next } = await cancelledCard(503);
+    try {
+      const push = s.sent.push;
+      s.sent.push = (...a) => { s.store.update({ ...s.store.get(id), cancelled: true }); return push.apply(s.sent, a); };
+      await s.app.tick();
+      s.sent.push = push;
+      assert.ok(s.store.get(id).ending);
+      if (back) s.world.activityStatus = null;
+      await next();
+      assert.equal(cancels(s).length, 1);
+      assert.deepEqual(s.activity.map(a => a.event), back ? ['end'] : []);
+      assert.equal(!!s.store.get(id), !back);
+    } finally { await s.close(); }
+  }
+});
+
+test('a card started moments before the cancellation is ended once its token comes', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:55');
+    const { id } = await (await s.call('POST', '/api/reminders', leaveReminder())).json();
+    await s.app.tick();
+    s.activity.length = 0;
+    s.world.skipped = B1_OFF;
+    s.world.clock = at('06:56');
+    await s.app.tick();
+    assert.deepEqual([cancels(s).length, s.activity.length], [1, 0]);
+    assert.equal((await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } })).status, 204);
+    await s.app.tick();
+    assert.deepEqual(s.activity.map(a => [a.event, a.token]), [['end', CARD]]);
+    assert.deepEqual([cancels(s).length, s.store.get(id)], [1, null]);
+  } finally { await s.close(); }
+});
+
+test('a ride gone from the data for three polls, its card started without a token: told, and ended once it comes', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('06:55');
+    const { id } = await (await s.call('POST', '/api/reminders', leaveReminder())).json();
+    await s.app.tick();
+    s.activity.length = 0;
+    s.world.cancelled = true;
+    for (let i = 0; i < 3; i++) { s.world.clock = s.store.get(id).nextPollAt; await s.app.tick(); }
+    assert.deepEqual([cancels(s).length, s.activity.length], [1, 0]);
+    await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } });
+    await s.app.tick();
+    assert.deepEqual([s.activity.map(a => a.event), cancels(s).length, s.store.get(id)], [['end'], 1, null]);
+  } finally { await s.close(); }
+});
+
+test('Delete and Clear in Pending notifications: a cancelled ride\'s card is still ended', async () => {
+  for (const clear of [false, true]) {
+    const { s, id, next } = await cancelledCard(503);
+    try {
+      s.world.failing = true;
+      await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`);
+      if (clear) await s.call('POST', '/api/pending/clear', { subscription: leaveReminder().subscription });
+      else await s.call('DELETE', `/api/reminders/${id}`);
+      await s.app.tick();
+      assert.ok(s.store.get(id).ending);
+      s.world.activityStatus = null;
+      await next();
+      assert.deepEqual(s.activity.map(a => a.event), ['end']);
+      assert.deepEqual([cancels(s).length, s.store.get(id)], [0, null]);
+    } finally { await s.close(); }
+  }
+});
+
+test('a cancelled ride\'s card still to be ended doesn\'t stand in the way of bells', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('03:30');
+    withB2(s);
+    await s.call('PUT', '/api/auto-bells', autoBells({ days: [3], arriveBy: '08:10' }));
+    const old = { id: 'old', subscription: subscription(), trip, tripName: 'x', timingIdx: 1, key: 'o1', leaveBy: at('09:00'), headsUps: [], createdAt: 0, nextPollAt: at('09:00'), auto: { tripRef: 'home', dep: at('09:10'), legs: rideLegs() }, card: { token: CARD }, ending: { state: {}, linger: 0, until: at('09:40') } };
+    s.store.add(old);
+    for (const time of ['04:10', '06:14']) { s.world.clock = at(time); await s.app.tick(); }
+    const bells = (await (await s.call('POST', '/api/bells', { subscription: subscription() })).json()).bells;
+    assert.equal(bells.length, 1);
+    assert.notEqual(bells[0].id, 'old');
+    assert.equal((await s.call('POST', '/api/reminders', reminder())).status, 201);
+  } finally { await s.close(); }
+});
+
+test('the card says "Ride cancelled" but its end fails: tried again, no notification', async () => {
+  const { s, id, next } = await cancelledCard();
+  try {
+    const push = s.activity.push;
+    s.activity.push = (...a) => { s.world.activityStatus = 503; return push.apply(s.activity, a); }; // after the update
+    await s.app.tick();
+    s.activity.push = push;
+    assert.deepEqual(s.activity.map(a => a.event), ['update']);
+    s.world.activityStatus = null;
+    await next();
+    assert.deepEqual(s.activity.map(a => a.event), ['update', 'end']);
+    assert.deepEqual([cancels(s).length, s.store.get(id)], [0, null]);
+  } finally { await s.close(); }
+});
+
+test('cancelled as the app saw it, the MBTA unreachable: told without the next ride after 2 min, or at the leave-by', async () => {
+  // [marked at, then each poll's time and the pushes sent by then]; leave by 7:04, departs 7:10.
+  for (const [marked, ...polls] of [
+    ['06:40:00', ['06:40:05', 0], ['06:40:25', 0], ['06:41:45', 0], ['06:42:05', 1]],
+    ['07:03:30', ['07:03:35', 0], ['07:03:55', 0], ['07:04:15', 1]], // the leave-by first
+    ['07:05:00', ['07:05:05', 0], ['07:05:25', 1]], // past it: one more try
+    ['07:09:55', ['07:10:05', 0]], // departed: quiet
+  ]) {
+    const s = await setup();
+    const sec = x => Date.parse(`2026-09-30T${x}-04:00`);
+    try {
+      withNext(s.world);
+      s.world.clock = at('06:38');
+      const { id } = await (await s.call('POST', '/api/reminders', leaveReminder({ firstTrip: 'b1', dep: at('07:10') }))).json();
+      await s.app.tick();
+      await s.call('PUT', `/api/reminders/${id}`, { activity: { token: CARD } });
+      s.activity.length = 0;
+      s.world.failing = true;
+      s.world.clock = sec(marked);
+      await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`);
+      const alerts = () => s.activity.filter(a => a.alert?.startsWith('Ride cancelled'));
+      for (const [time, count] of polls) {
+        s.world.clock = sec(time);
+        await s.app.tick();
+        assert.equal(alerts().length, count, `${marked} ${time}`);
+      }
+      assert.equal(s.activity.at(-1).event, 'end', marked); // the card never stays
+      assert.equal(s.store.get(id), null);
+      assert.equal(cancels(s).length, 0);
+    } finally { await s.close(); }
+  }
+});
+
+test('"Next" never names a bus the app knew was cancelled (`dropped`)', async () => {
+  for (const [dropped, body] of [[undefined, /leave by 7:14am/], [[{ tripId: 'b2', dep: at('07:20') }], /^Open the app/], [[{ tripId: 'b2', dep: at('07:20') - DAY }], /leave by 7:14am/]]) {
+    const s = await setup();
+    try {
+      withNext(s.world);
+      s.world.clock = at('06:40');
+      s.world.skipped = B1_OFF;
+      assert.equal((await s.call('POST', '/api/reminders', reminder({ firstTrip: 'b1', dep: at('07:10'), dropped }))).status, 201);
+      await s.app.tick();
+      assert.match(cancels(s)[0].body, body);
+    } finally { await s.close(); }
+  }
+  const s = await setup();
+  try {
+    const res = await s.call('POST', '/api/reminders', reminder({ dropped: [{ tripId: 7 }] }));
+    assert.deepEqual([res.status, (await res.json()).error], [400, 'dropped is invalid']);
+  } finally { await s.close(); }
+});
+
+test('the widget leaves out a bus known cancelled once the MBTA has dropped the record; walking goes on', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:50');
+    const answer = async (state, extra) => JSON.stringify((await (await s.call('POST', '/api/widget', { ...widgetBody(state), ...extra })).json()).entries);
+    const gone = { dropped: { home: [{ tripId: 'b1', dep: at('07:10') }] } };
+    // Leave times: the 7:10 from the schedule, unless the app knows better.
+    assert.match(await answer(null), /7:10am/);
+    assert.doesNotMatch(await answer(null, gone), /7:10am/);
+    assert.match(await answer(null, gone), /7:20am/);
+    assert.match(await answer(null, { dropped: { home: [{ tripId: 'b1', dep: at('07:10') - DAY }] } }), /7:10am/); // yesterday's
+    // The belled one, known to the server only.
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`);
+    const target = { key: 'o1', legs: rideLegs() };
+    const bell = { trip: 'home', kind: 'track', at: at('06:45'), atStop: null, pinned: true, target, bellId: id };
+    assert.doesNotMatch(await answer(bell), /7:10am/);
+    assert.match(await answer(bell), /7:20am/);
+    // Walking, also with the question open: on to the 7:20, not leave times.
+    const walking = { ...bell, kind: 'leaving', atStop: at('07:05') };
+    const shown = await answer(walking);
+    assert.match(shown, /Walking|At the stop/);
+    assert.doesNotMatch(shown, /7:10am|Leave/);
+    s.world.clock = at('07:12');
+    assert.doesNotMatch(await answer({ ...walking, asking: { dep: at('07:10') } }), /Did you get on|7:10am|Leave/);
+    // Not for the rest of the day: half an hour after the cancelled departure.
+    s.world.bus2 = ['07:55', '08:10']; s.world.orangeSchedules = [['o9', '08:15', '08:32']];
+    s.world.clock = at('07:39');
+    assert.match(JSON.parse(await answer(walking))[0].head, /^Departs in/);
+    s.world.clock = at('07:41');
+    assert.match(JSON.parse(await answer(walking))[0].head, /^Leave/);
+  } finally { await s.close(); }
+});
+
+test('the widget and a share of a cancelled belled ride', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:50');
+    const legs = [{ tripId: 'b1', label: 'Bus 132', route: '132', dep: at('07:10'), arr: at('07:25') }, { tripId: 'o1', label: 'Orange', route: 'Orange', dep: at('07:33'), arr: at('07:50') }];
+    const bell = { trip: 'home', kind: 'track', at: at('06:45'), pinned: true, target: { key: 'o1', legs } };
+    const walking = { ...bell, kind: 'leaving', atStop: at('06:55') };
+    const widget = async state => (await s.call('POST', '/api/widget', { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state })).json();
+    const share = async () => (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state: bell })).json();
+    const a = await share();
+    const b = await share();
+    s.world.skipped = B1_OFF;
+    const view = await widget(bell);
+    assert.match(view.entries[0].head, /^Leave/);
+    const walk = await widget(walking);
+    assert.ok(walk.entries[0].head.length > 0);
+    assert.doesNotMatch(JSON.stringify(walk.entries), /7:10am/);
+    const answer = await (await s.call('GET', `/api/shares/${a.id}`)).json();
+    assert.deepEqual([answer.status, answer.end.reason], ['ended', 'cancelled']);
+    assert.equal((await s.call('DELETE', `/api/shares/${b.id}?reason=cancelled`, undefined, null, { authorization: `Bearer ${b.secret}` })).status, 204);
+    assert.deepEqual((await (await s.call('GET', `/api/shares/${b.id}`)).json()).end.reason, 'cancelled');
+  } finally { await s.close(); }
+});
+
+// ---------- the ridden vehicle skips the drop-off ----------
+
+test('a followed ride, the train skips the drop-off: one push, an urgent card, held to the ETA, no "Arrived"', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    const { id } = await (await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }))).json();
+    await s.app.tick();
+    s.world.clock = at('07:35');
+    s.world.skipped = [['o1', 'place-state', 'SKIPPED']];
+    s.world.rideStops = { o1: [['place-state', 'State', '07:50']] };
+    await s.app.tick();
+    const skips = () => s.sent.filter(p => p.kind === 'skipped');
+    assert.equal(skips().length, 1);
+    assert.equal(skips()[0].tag, `ride:${id}:1`);
+    assert.match(skips()[0].title, /^Not stopping at /);
+    const card = s.activity.at(-1);
+    assert.deepEqual([card.event, card.priority, card.state.phase, card.state.islandText], ['update', '10', 'skipped', 'Skipped']);
+    // The widget and a share say the same.
+    const state = { trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs: s.store.get(id).ride.legs, boardedAt: at('07:10') } };
+    const view = await (await s.call('POST', '/api/widget', { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state })).json();
+    assert.match(view.entries[0].head, /^Not stopping at /);
+    assert.equal(view.entries[0].late, true);
+    const share = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    assert.ok((await (await s.call('GET', `/api/shares/${share.id}`)).json()).follow.ride.legs[1].skipped);
+    for (const time of ['07:45', '07:52']) { s.world.clock = at(time); await s.app.tick(); }
+    assert.equal(skips().length, 1);
+    assert.ok(s.store.get(id), 'held to the ETA');
+    const eta = s.store.get(id).ride.legs[1].arr + 10 * 60_000;
+    s.world.clock = eta;
+    await s.app.tick();
+    assert.equal(s.store.get(id), null);
+    const end = s.activity.at(-1);
+    assert.deepEqual([end.event, end.state.phase, end.dismissAt], ['end', 'skipped', eta / 1000]);
+    assert.ok(s.sent.every(p => !/get off|stops to/.test(p.title)));
+  } finally { await s.close(); }
+});
+
+test('a followed ride, a skipped stop restored: the normal card returns', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    await s.call('POST', '/api/rides', followed({ activity: { token: 'ab'.repeat(32) } }));
+    await s.app.tick();
+    s.world.clock = at('07:35');
+    s.world.skipped = [['o1', 'place-state', 'SKIPPED']];
+    await s.app.tick();
+    assert.equal(s.activity.at(-1).state.phase, 'skipped');
+    s.world.clock = at('07:36');
+    s.world.skipped = null;
+    await s.app.tick();
+    assert.equal(s.activity.at(-1).state.phase, 'riding');
+  } finally { await s.close(); }
+});
+
+test('a CANCELLED connection first seen 4 min after its departure: re-planned by the server, widget and share, never "Not stopping at"', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const legs = [{ tripId: 'b1', label: 'Bus 132', route: '132', dep: at('07:10'), arr: at('07:25') }, { tripId: 'o1', label: 'Orange', route: 'Orange', dep: at('07:33'), arr: at('07:50') }];
+    const state = { trip: 'home', kind: 'track', at: at('07:00'), atStop: null, pinned: false, ride: { legs, boardedAt: at('07:10') } };
+    const made = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    const { id } = await (await s.call('POST', '/api/rides', followed())).json();
+    s.world.clock = at('07:37');
+    s.world.skipped = O1_OFF;
+    const view = await (await s.call('POST', '/api/widget', { trips: [trip], stopSlackMinutes: 1, oneOffAt: null, override: null, lastUsed: null, state })).json();
+    assert.equal(view.entries[0].note, 'Cancelled 7:33am');
+    const { follow } = await (await s.call('GET', `/api/shares/${made.id}`)).json();
+    assert.deepEqual([follow.ride.legs[1].tripId, follow.ride.legs[1].skipped], ['o2', undefined]);
+    await s.app.tick();
+    assert.deepEqual(plan(s).map(p => [p.kind, p.title]), [['cancelled', '7:33am Orange Line cancelled']]);
+    assert.ok(s.sent.every(p => !/Not stopping/.test(p.title)));
+    assert.equal(s.store.get(id).ride.legs[1].tripId, 'o2');
+  } finally { await s.close(); }
+});
+
+test('the first bus already cancelled at the first check, timed by the train: known by `firstTrip`', async () => {
+  for (const [extra, count] of [[{ firstTrip: 'b1', dep: at('07:10') }, 1], [{}, 0]]) {
+    const s = await setup();
+    try {
+      withNext(s.world);
+      s.world.clock = at('06:40');
+      s.world.skipped = B1_OFF;
+      assert.equal((await s.call('POST', '/api/reminders', reminder(extra))).status, 201);
+      await s.app.tick();
+      assert.equal(cancels(s).length, count, JSON.stringify(extra));
+    } finally { await s.close(); }
+  }
+  const s = await setup();
+  try {
+    for (const firstTrip of ['', 'x'.repeat(201), 7]) {
+      const res = await s.call('POST', '/api/reminders', reminder({ firstTrip }));
+      assert.deepEqual([res.status, (await res.json()).error], [400, 'firstTrip is invalid']);
+    }
+  } finally { await s.close(); }
+});
+
+test('a reminder marked cancelled is kept while the MBTA fails, until its departure', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:40');
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    await s.app.tick();
+    assert.equal((await s.call('DELETE', `/api/reminders/${id}?reason=cancelled`)).status, 204);
+    s.world.failing = true;
+    s.world.clock = at('06:45');
+    await s.app.tick();
+    assert.ok(s.store.get(id)?.cancelled);
+    assert.equal(cancels(s).length, 0);
+    s.world.failing = false;
+    s.world.clock = at('06:46');
+    await s.app.tick();
+    assert.equal(cancels(s).length, 1);
+    assert.equal(s.store.get(id), null);
+    // Still failing at the departure: dropped quietly.
+    const again = await (await s.call('POST', '/api/reminders', reminder({ requestId: 'again' }))).json();
+    await s.app.tick();
+    await s.call('DELETE', `/api/reminders/${again.id}?reason=cancelled`);
+    s.world.failing = true;
+    s.world.clock = at('07:11');
+    await s.app.tick();
+    assert.equal(s.store.get(again.id), null);
+    assert.equal(cancels(s).length, 1);
+  } finally { await s.close(); }
+});
+
+test('/bells leaves out an auto-bell reminder marked cancelled', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('03:30');
+    withB2(s);
+    await s.call('PUT', '/api/auto-bells', autoBells({ days: [3], arriveBy: '08:10' }));
+    for (const time of ['04:10', '06:14']) { s.world.clock = at(time); await s.app.tick(); }
+    const [rem] = autoRems(s);
+    const bells = async () => (await (await s.call('POST', '/api/bells', { subscription: subscription() })).json()).bells.map(b => b.id);
+    assert.deepEqual(await bells(), [rem.id]);
+    await s.call('DELETE', `/api/reminders/${rem.id}?reason=cancelled`);
+    assert.ok(s.store.get(rem.id).cancelled);
+    assert.deepEqual(await bells(), []);
+  } finally { await s.close(); }
+});
+
+test('a cancelled belled ride is remembered by its id until the end of the service day', async () => {
+  const s = await setup();
+  try {
+    withNext(s.world);
+    s.world.clock = at('06:40');
+    const known = async id => (await (await s.call('GET', `/api/reminders/${id}`)).json()).cancelled;
+    const { id } = await (await s.call('POST', '/api/reminders', reminder())).json();
+    await s.app.tick();
+    assert.equal(await known(id), false);
+    s.world.skipped = B1_OFF;
+    s.world.clock = at('06:42');
+    await s.app.tick();
+    assert.equal(s.store.get(id), null);
+    assert.equal(await known(id), true);
+    assert.equal(await known('other'), false);
+    // Told by the app.
+    s.world.skipped = null;
+    const two = await (await s.call('POST', '/api/reminders', reminder({ requestId: 'two' }))).json();
+    await s.call('DELETE', `/api/reminders/${two.id}?reason=cancelled`);
+    assert.equal(await known(two.id), true);
+    // The bell turned off by hand: nothing to remember.
+    const three = await (await s.call('POST', '/api/reminders', reminder({ requestId: 'three' }))).json();
+    await s.call('DELETE', `/api/reminders/${three.id}`);
+    assert.equal(await known(three.id), false);
+    // The widget and a share of that bell, the record of the bus gone from the MBTA: leave times, over.
+    s.world.clock = at('07:12');
+    const target = { key: 'o1', legs: rideLegs() };
+    const state = { trip: 'home', kind: 'track', at: at('06:40'), atStop: null, pinned: true, target, bellId: id };
+    const heads = async st => (await (await s.call('POST', '/api/widget', widgetBody(st))).json()).entries.map(e => e.head).join();
+    assert.match(await heads({ ...state, bellId: 'other' }), /Did you get on/);
+    assert.doesNotMatch(await heads(state), /Did you get on/);
+    const share = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state })).json();
+    assert.equal((await (await s.call('GET', `/api/shares/${share.id}`)).json()).end.reason, 'cancelled');
+    s.world.clock = at('03:00') + 24 * 3600_000;
+    await s.app.tick();
+    assert.equal(await known(id), false);
+  } finally { await s.close(); }
+});
+
+// ---------- a followed ride kept after its last connection ----------
+
+// Followed, re-planned to the 7:39 (the 7:33 cancelled), then on the last walk (7:57; eta 8:06).
+async function walkedHome(s, extra = {}) {
+  s.world.clock = at('07:12');
+  s.world.orange2 = '07:39';
+  const { id } = await (await s.call('POST', '/api/rides', followed({ ride: { boardedAt: at('07:10'), legs: rideLegs() }, ...extra }))).json();
+  await s.app.tick();
+  s.world.clock = at('07:13');
+  s.world.skipped = O1_OFF;
+  await s.app.tick();
+  // The MBTA forgets both the cancellation and the train that has arrived.
+  s.world.skipped = null;
+  s.world.orange2 = null;
+  s.world.clock = at('07:57');
+  await s.app.tick();
+  return id;
+}
+
+for (const memory of [false, true]) {
+  test(`a followed ride on its last walk is kept until 5 min past the ETA, quietly, also after a restart (${memory ? 'memory' : 'SQLite'} store)`, async () => {
+    const s = await setup({ memory });
+    try {
+      const rideId = await walkedHome(s, { activity: { token: 'ab'.repeat(32) } });
+      assert.equal(s.store.get(rideId).keptUntil, at('08:11'));
+      assert.equal(s.activity.filter(a => a.event === 'end').length, 1);
+      const [pushes, cards, calls] = [s.sent.length, s.activity.length, s.world.calls.length];
+      const restarted = await s.serve();
+      for (const time of ['07:58', '08:05', '08:09']) {
+        s.world.clock = at(time);
+        await restarted.app.tick();
+      }
+      assert.deepEqual([s.sent.length, s.activity.length, s.world.calls.length], [pushes, cards, calls], 'no pushes, no MBTA requests');
+      s.world.clock = at('07:58');
+      const read = await restarted.call('GET', `/api/rides/${rideId}`);
+      assert.deepEqual([read.status, (await read.json()).ride.legs.map(l => l.tripId)], [200, ['b1', 'o2']]);
+      const view = await (await restarted.call('POST', '/api/widget', widgetBody(closedState({ rideId })))).json();
+      assert.equal(view.entries[0].head, 'Arrive in 8 min'); // 8:06, the 7:39's
+      // Not a ride being followed any more: not listed, not counted.
+      const p = await (await restarted.call('POST', '/api/pending', { subscription: subscription() })).json();
+      assert.deepEqual(p.entries, []);
+      for (let i = 0; i < 5; i++) assert.equal((await restarted.call('POST', '/api/reminders', reminder({ requestId: `r${i}`, leaveBy: at('09:00') }))).status, 201);
+      assert.equal((await restarted.call('DELETE', `/api/rides/${rideId}`)).status, 204);
+      assert.equal(s.store.get(rideId), null);
+    } finally { await s.close(); }
+  });
+}
+
+test('a kept ride: gone at its time; a PUT or a re-post judges it again (no second "Arrived"); a new card token is ended', async () => {
+  const s = await setup();
+  try {
+    const rideId = await walkedHome(s, { activity: { token: 'ab'.repeat(32) } });
+    const ride = s.store.get(rideId).ride;
+    assert.equal((await s.call('PUT', `/api/rides/${rideId}`, { ride })).status, 204);
+    assert.equal(s.store.get(rideId).keptUntil, undefined);
+    await s.app.tick();
+    assert.equal(s.store.get(rideId).keptUntil, at('08:11'));
+    const again = await (await s.call('POST', '/api/rides', followed({ ride }))).json();
+    assert.equal(again.id, rideId);
+    await s.app.tick();
+    assert.equal(s.activity.filter(a => a.event === 'end').length, 1);
+    await s.call('PUT', `/api/rides/${rideId}`, { activity: { token: 'cd'.repeat(32) } });
+    await s.app.tick();
+    assert.deepEqual([s.activity.filter(a => a.event === 'end').length, s.activity.at(-1).token], [2, 'cd'.repeat(32)]);
+    s.world.clock = at('08:11');
+    await s.app.tick();
+    assert.equal(s.store.get(rideId), null);
+  } finally { await s.close(); }
+});
+
+test('a kept ride isn\'t "riding this trip" for the auto-bell, and doesn\'t fill the per-phone limit of rides', async () => {
+  const s = await setup();
+  try {
+    await walkedHome(s);
+    for (let i = 1; i <= 5; i++) {
+      const r = await s.call('POST', '/api/rides', followed({ ride: { boardedAt: at('07:10') + i * 60_000, legs: rideLegs() } }));
+      assert.equal(r.status, 201, `ride ${i}`);
+    }
+    for (const e of s.store.forEndpoint(subscription().endpoint)) if (!e.keptUntil) s.store.delete(e.id);
+    // 8:00: the schedule's lookup and bell in one (the target an hour on).
+    s.world.clock = at('08:00');
+    await s.call('PUT', '/api/auto-bells', autoBells({ days: [3], arriveBy: '09:10' }));
+    s.world.bus2 = ['08:10', '08:25'];
+    s.world.orange = '08:33';
+    s.world.orangeArr = '08:50';
+    for (const time of ['08:00', '08:01']) { s.world.clock = at(time); await s.app.tick(); }
+    assert.equal(autoRems(s).length, 1);
+  } finally { await s.close(); }
+});
+
+// A ride's record dropped for a dead subscription or card: its shares keep the re-plan.
+for (const [what, extra, fail] of [['its push subscription gone', {}, w => { w.sendStatus = 410; }], ['its card gone, alerts off', { alerts: false, activity: { token: 'ab'.repeat(32) } }, w => { w.activityStatus = 410; }]]) {
+  test(`a followed ride, ${what}: its shares keep the re-planned ride`, async () => {
+    const s = await setup();
+    try {
+      s.world.clock = at('07:12');
+      s.world.orange2 = '07:39';
+      const { id: rideId } = await (await s.call('POST', '/api/rides', followed({ ride: { boardedAt: at('07:10'), legs: rideLegs() }, ...extra }))).json();
+      await s.app.tick();
+      const share = await (await s.call('POST', '/api/shares', { trip, name: 'Lucas', slack: 1, state: closedState({ rideId }) })).json();
+      s.world.clock = at('07:13');
+      s.world.skipped = O1_OFF;
+      fail(s.world);
+      await s.app.tick();
+      assert.equal(s.store.get(rideId), null);
+      assert.equal(s.store.shareGet(share.id).state.ride.legs[1].tripId, 'o2');
+    } finally { await s.close(); }
+  });
+}
+
+test('the widget uses the server\'s record only for a trip with the same legs', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id: rideId } = await (await s.call('POST', '/api/rides', followed({ ride: { boardedAt: at('07:10'), legs: rideLegs() } }))).json();
+    s.world.skipped = O1_OFF;
+    await s.app.tick();
+    s.world.orange2 = null;
+    s.world.clock = at('07:42'); // the 7:39 has left and is no longer listed: only the record has it
+    const arrive = async t => (await (await s.call('POST', '/api/widget', { ...widgetBody(closedState({ rideId })), trips: [t] })).json()).entries[0].arrive;
+    assert.equal(await arrive(trip), 'arrive 8:06am');
+    // The trip edited to leave at another stop, under the same id.
+    const edited = { ...trip, legs: trip.legs.map(l => (l.route === 'Orange' ? { ...l, alight: 'place-dwnxg' } : l)) };
+    assert.notEqual(await arrive(edited), 'arrive 8:06am');
+  } finally { await s.close(); }
+});
+
+test('a routine PUT with `since` and no notes keeps the server\'s cancellation notes', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:12');
+    s.world.orange2 = '07:39';
+    const { id } = await (await s.call('POST', '/api/rides', followed())).json();
+    s.world.skipped = O1_OFF;
+    await s.app.tick();
+    const { cancelled, ...rest } = s.store.get(id).ride;
+    assert.ok(cancelled);
+    assert.equal((await s.call('PUT', `/api/rides/${id}`, { ride: { ...rest, since: { leg: 1, at: at('07:12') } } })).status, 204);
+    assert.deepEqual(s.store.get(id).ride.cancelled, cancelled);
+  } finally { await s.close(); }
+});
+
+test('the tick forgets cancelled bells after their service day', async () => {
+  const s = await setup();
+  try {
+    s.world.clock = at('07:00');
+    s.store.cancelledAdd('r1', at('08:00'));
+    await s.app.tick();
+    assert.equal(s.store.cancelledGet('r1', 0), true);
+    s.world.clock = at('08:00');
+    await s.app.tick();
+    assert.equal(s.store.cancelledGet('r1', 0), false);
+  } finally { await s.close(); }
+});

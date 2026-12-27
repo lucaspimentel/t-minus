@@ -15,7 +15,7 @@ The widget’s large size is done: “More rides” or the trip timeline before 
 
 ## Code audit (2026-12-03)
 
-The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound request limits), group A (server state: 4, 16, 17, 20), group B (Windows paths: 10) and group C (shares and reset: 5, 6, 15) are fixed; the rest are grouped there (D-E) and go one group at a time, starting with D (ride and time logic).
+The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound request limits), group A (server state: 4, 16, 17, 20), group B (Windows paths: 10) and group C (shares and reset: 5, 6, 15) are fixed; group D (ride and time logic: 7, 13, 14, 18) is fixed too; left is group E.
 
 ## Rides (2026-11-10, one by one)
 
@@ -25,6 +25,11 @@ The full repo audit is in [AUDIT.md](AUDIT.md): 20 findings. 1-3 (outbound reque
 2. Detect a ride from scratch: with Location on and nothing tracked, match the phone against the
    shown trip's legs' vehicles and offer "On the 9:51am Orange? · Track" (an offer, not
    automatic). Today detection starts only after "Leaving now" / "At the stop". To grill.
+3. Reopened on another trip, a re-planned ride's Live Activity ends too early: with the ride over
+   by its stored times but moved to a later train by the server, only the shown trip waits for the
+   server's answer (`catchUp`, `rideUnsure`), so the launch cleanup (`checkDismissedCards`) and
+   `syncLiveActivity` end it by the old times. Found 2026-12-27 by reading the code, not reproduced;
+   older than #59.
 
 ## Trip planner (point to point)
 

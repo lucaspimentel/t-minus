@@ -516,6 +516,7 @@ test('"Delete all trips and settings" with DELETEs failing: sent by the next lau
   server.bells = [];
   await page.locator('#setup').getByRole('button', { name: 'Delete all trips and settings' }).click();
   await page.locator('.empty').waitFor();
+  await expect.poll(() => deletes(server).length).toBe(2); // both refused before the server is back
   server.failDeletes = false;
   const sent = deletes(server).length;
   await tick(page, 40_000);

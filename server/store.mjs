@@ -58,6 +58,11 @@ export function openStore(dir) {
     );
     CREATE INDEX IF NOT EXISTS shares_owner ON shares (owner);
     CREATE INDEX IF NOT EXISTS shares_expires ON shares (expires_at);
+    CREATE TABLE IF NOT EXISTS cancelled_bells (
+      id TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS cancelled_bells_expires ON cancelled_bells (expires_at);
   `);
   const q = {
     add: db.prepare('INSERT INTO reminders (id, endpoint, next_poll_at, body) VALUES (?, ?, ?, ?)'),
@@ -69,9 +74,7 @@ export function openStore(dir) {
     due: db.prepare('SELECT body FROM reminders WHERE next_poll_at <= ? ORDER BY next_poll_at'),
     all: db.prepare('SELECT body FROM reminders ORDER BY next_poll_at'),
     count: db.prepare('SELECT count(*) AS n FROM reminders'),
-    countFor: db.prepare('SELECT count(*) AS n FROM reminders WHERE endpoint = ?'),
     forEndpoint: db.prepare('SELECT body FROM reminders WHERE endpoint = ? ORDER BY next_poll_at'),
-    deleteFor: db.prepare('DELETE FROM reminders WHERE endpoint = ?'),
     logAdd: db.prepare('INSERT INTO push_log (endpoint, at, body) VALUES (?, ?, ?)'),
     logPruneOld: db.prepare('DELETE FROM push_log WHERE at < ?'),
     logPruneFor: db.prepare('DELETE FROM push_log WHERE endpoint = ? AND id NOT IN (SELECT id FROM push_log WHERE endpoint = ? ORDER BY id DESC LIMIT ?)'),
@@ -90,8 +93,12 @@ export function openStore(dir) {
     shareUpdate: db.prepare('UPDATE shares SET expires_at = ?, body = ? WHERE id = ?'),
     shareGet: db.prepare('SELECT body FROM shares WHERE id = ?'),
     sharesFor: db.prepare('SELECT body FROM shares WHERE owner = ?'),
+    sharesForRide: db.prepare("SELECT body FROM shares WHERE json_extract(body, '$.state.rideId') = ?"),
     sharePrune: db.prepare('DELETE FROM shares WHERE expires_at < ?'),
     shareCount: db.prepare('SELECT count(*) AS n FROM shares WHERE expires_at > ?'),
+    cancelledAdd: db.prepare('INSERT OR REPLACE INTO cancelled_bells (id, expires_at) VALUES (?, ?)'),
+    cancelledGet: db.prepare('SELECT 1 FROM cancelled_bells WHERE id = ? AND expires_at > ?'),
+    cancelledPrune: db.prepare('DELETE FROM cancelled_bells WHERE expires_at <= ?'),
     cacheGet: db.prepare('SELECT body, last_modified, fetched_at FROM mbta_cache WHERE key = ?'),
     cachePut: db.prepare('INSERT OR REPLACE INTO mbta_cache (key, body, last_modified, fetched_at) VALUES (?, ?, ?, ?)'),
     cacheTouch: db.prepare('UPDATE mbta_cache SET fetched_at = ? WHERE key = ?'),
@@ -114,9 +121,7 @@ export function openStore(dir) {
     due: t => parse(q.due.all(t)),
     all: () => parse(q.all.all()),
     count: () => q.count.get().n,
-    countFor: endpoint => q.countFor.get(endpoint).n,
     forEndpoint: endpoint => parse(q.forEndpoint.all(endpoint)),
-    deleteFor: endpoint => Number(q.deleteFor.run(endpoint).changes),
     // The sent-push log (the debug screen's "Sent"): entries older than `since` go (all phones),
     // and each phone keeps its newest `max`.
     logPush: (endpoint, entry, since, max) => {
@@ -151,8 +156,13 @@ export function openStore(dir) {
     shareUpdate: x => { q.shareUpdate.run(x.expiresAt, JSON.stringify(x), x.id); },
     shareGet: id => parse([q.shareGet.get(id)].filter(Boolean))[0] ?? null,
     sharesFor: owner => parse(q.sharesFor.all(owner)),
+    sharesForRide: rideId => parse(q.sharesForRide.all(rideId)),
     sharePrune: t => Number(q.sharePrune.run(t).changes),
     shareCount: after => q.shareCount.get(after).n,
+    // Belled rides known cancelled, by reminder id, until `expiresAt` (the end of the service day).
+    cancelledAdd: (id, expiresAt) => { q.cancelledAdd.run(id, expiresAt); },
+    cancelledGet: (id, t) => q.cancelledGet.get(id, t) != null,
+    cancelledPrune: t => Number(q.cancelledPrune.run(t).changes),
     // { text, lastModified, at } or null.
     cacheGet: key => {
       const r = q.cacheGet.get(key);

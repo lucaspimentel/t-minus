@@ -15,13 +15,13 @@ function run(store) {
   store.add(rem('a', 'e1', 30));
   store.add(rem('b', 'e1', 10));
   store.add(rem('c', 'e2', 20, { n: 1 }));
-  out.push(store.due(20).map(r => r.id), store.all().map(r => r.id), store.count(), store.countFor('e1'));
+  out.push(store.due(20).map(r => r.id), store.all().map(r => r.id), store.count());
   const c = store.get('c');
   c.n = 2;
   out.push(store.get('c').n); // a copy
   out.push(store.update({ ...c, nextPollAt: 5 }), store.update({ ...c, nextPollAt: 6 }), store.get('c').rev); // the stale one loses
   out.push(store.update(rem('gone', 'e1', 1))); // never inserts
-  out.push(store.forEndpoint('e2'), store.get('gone'), store.delete('b'), store.delete('b'), store.deleteFor('e1'), store.all().map(r => r.id));
+  out.push(store.forEndpoint('e2'), store.get('gone'), store.delete('b'), store.delete('b'), store.all().map(r => r.id));
   for (let i = 0; i < 5; i++) store.logPush('e1', { at: 100 + i, i }, 0, 3);
   store.logPush('e2', { at: 200, i: 9 }, 102, 3);
   out.push(store.logFor('e1', 0), store.logFor('e2', 0));
@@ -43,6 +43,12 @@ function run(store) {
   store.shareUpdate({ ...s1, expiresAt: 300 });
   store.shareUpdate(sh('gone', 'o1', 1)); // never inserts
   out.push(store.shareGet('gone'), store.sharesFor('o1').map(x => x.id).sort(), store.shareCount(0), store.shareCount(150), store.sharePrune(150), store.shareCount(0), store.shareGet('s3'));
+  store.shareAdd(sh('s4', 'o1', 900, { state: { rideId: 'r1' } }));
+  out.push(store.sharesForRide('r1').map(x => x.id), store.sharesForRide('r2'));
+  store.cancelledAdd('a', 100);
+  store.cancelledAdd('a', 100);
+  store.cancelledAdd('b', 200);
+  out.push(store.cancelledGet('a', 99), store.cancelledGet('a', 100), store.cancelledGet('zz', 0), store.cancelledPrune(100), store.cancelledGet('a', 0), store.cancelledGet('b', 150));
   store.cachePut('k1', { text: 'a', lastModified: 'L', at: 1 });
   store.cachePut('k2', { text: 'b', at: 2 });
   store.cacheTouch('k1', 3);

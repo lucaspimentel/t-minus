@@ -9,7 +9,7 @@ links, with SQLite on one Railway instance.
 Load assumed: one author and a few devices, but the API is public. The abuse findings assume one
 client can call it repeatedly for an hour.
 
-Status: findings 1-6, 10, 15, 16, 17 and 20 are fixed (groups A, B and C). The rest are grouped by area below, to be planned one group at a
+Status: findings 1-7, 10, 13, 14, 15, 16, 17, 18 and 20 are fixed (groups A, B, C and D). The rest are grouped by area below, to be planned one group at a
 time in the order shown, with one commit per finding. Each finding keeps its original number and
 severity (must, should or nice to fix).
 
@@ -26,6 +26,11 @@ severity (must, should or nice to fix).
 5. **Reset leaves server-side auto-bells and shares behind**: fixed in `12d3b12`.
 6. **Cancelling while Share is loading can still publish the ride**: fixed in `d5e1947`.
 15. **An old share response can overwrite a newer ended state**: fixed in `156e1d2`.
+18. **A walk that is 20 seconds late shows as on time**: fixed in `841c394`.
+14. **A manual trip pick expires at the wrong time across DST changes**: fixed in `6445c5f`.
+13. **The 3 a.m. service-day change can mark today's rides as tomorrow's**: fixed in `f42c8b8`.
+7. **A cancelled connecting vehicle is still treated as rideable**: fixed in `76962dd` (the connection), with the
+    belled first vehicle in `f889228` and the skipped drop-off in "Say when the ridden vehicle skips the drop-off (audit 7c)".
 
 <details>
 <summary>Original findings 1-3</summary>
@@ -51,32 +56,6 @@ severity (must, should or nice to fix).
 </details>
 
 The line numbers below are from `c743a07`. Recheck them when planning each group.
-
-## Group D: ride and time logic (mostly `core.js`, unit tests)
-
-7. **A cancelled connecting vehicle is still treated as rideable** (must; `core.js:L1513-L1545`, `L2077-L2098`, `L2559-L2579`)
-   - **What this is:** A `CANCELLED` or `SKIPPED` prediction removes that vehicle from the available list.
-   - **Problem:** `trackLegs()` keeps the saved times for the cancelled trip, and `transferOutlook()` only checks whether its old departure is still in the future. A bus arriving at 7:25 with a cancelled 7:32 train keeps that train, and `ridePhase()` advances onto it at 7:32 instead of choosing the available 7:38 train.
-   - **Fix:** Carry the cancellation into the tracked leg and force a re-plan even when the rider picked that vehicle; missing predictions alone should keep the existing fallback. Add a test with a cancelled next leg, both picked and unpicked.
-   - **If we skip it:** The app can show a working connection, then report the rider as boarding a train that is not running.
-
-18. **A walk that is 20 seconds late shows as on time** (should; `core.js:L3125-L3138`, `L3381-L3384`)
-    - **What this is:** `walkCardState()` rounds the spare minutes before deciding whether the walk is late.
-    - **Problem:** `Math.round(-1/3)` is negative zero, so the text becomes "0 min to spare" and `warn`/`late` stay false; the share page stays green while the main row can be red. Exact on-time and 20-seconds-late cases are not covered.
-    - **Fix:** Decide lateness from the unrounded difference, then format a non-zero magnitude separately. Add boundary tests for 20 seconds late and exactly on time.
-    - **If we skip it:** Two surfaces disagree at the moment the rider most needs a clear answer.
-
-14. **A manual trip pick expires at the wrong time across DST changes** (should; `core.js:L1468-L1488`)
-    - **What this is:** `nextWindowStart()` adds a wall-clock minute difference as elapsed milliseconds.
-    - **Problem:** On spring-forward Sunday, a pick at 1:30 a.m. with another window at 3:30 a.m. holds the old trip until 4:30 a.m. EDT instead of 3:30. On fall-back Sunday it can expire an hour early.
-    - **Fix:** Resolve each candidate window start to a real Boston timestamp on the relevant dates, with explicit handling for skipped and repeated times. Add spring and fall tests.
-    - **If we skip it:** The app shows the wrong trip for an hour twice a year.
-
-13. **The 3 a.m. service-day change can mark today's rides as tomorrow's** (should; `index.html:L403-L426`, `L533-L536`)
-    - **What this is:** Schedules are refreshed by a 15-minute timer, not by service date.
-    - **Problem:** Schedules fetched at 2:58 a.m. belong to the previous service date, while the prefetched morning schedules are in `nextDay`. At 3:01, `fillRows()` still marks those current-morning rows `nextDay`, so `targetRow()` and the bell button ignore them until the old schedule expires.
-    - **Fix:** Refresh when `serviceDate(now).date` differs from the stored schedule date, and clear the stale `nextDay` interpretation. Test crossing 3 a.m. without reloading.
-    - **If we skip it:** Early-morning rides can be shown as tomorrow's and cannot be tracked for up to 15 minutes each day.
 
 ## Group E: client resilience (`index.html`, `sw.js`, `setup.js`, `ui.js`, browser specs)
 

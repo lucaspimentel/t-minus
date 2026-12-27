@@ -2,7 +2,7 @@
 // focus kept across the once-a-second redraw, and the screen-reader announcements (#announce).
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute } from './helpers.js';
+import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute, cancelTrip, seedCancelled, tripOf } from './helpers.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -91,6 +91,53 @@ for (const scheme of ['light', 'dark']) {
     await page.evaluate(() => localStorage.setItem('t-minus:config', JSON.stringify({ trips: [] })));
     await page.reload();
     await expect(page.locator('.empty .big-btn')).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+  });
+}
+
+for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on a cancelled connection and on "No connection after" (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const scenario = commute();
+    await openApp(page, { time: '07:00', scenario });
+    await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
+    await tickTo(page, '07:09');
+    cancelTrip(tripOf(scenario, 'OLin-0732'));
+    await tickTo(page, '07:11');
+    await expect(page.locator('.ride-outlook')).toContainText('(cancelled 7:32am)');
+    expect(await violations(page)).toEqual([]);
+    for (const t of scenario.trips) if (t.route === 'Orange') cancelTrip(t);
+    await tickTo(page, '07:34');
+    await expect(page.locator('.ride-head')).toContainText('No connection after');
+    expect(await violations(page)).toEqual([]);
+  });
+}
+
+for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on the list with a cancelled ride (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const scenario = commute();
+    await openApp(page, { time: '06:55', scenario });
+    await page.locator('.row-toggle').first().click();
+    await page.getByRole('button', { name: 'Track', exact: true }).click();
+    await tick(page, 1000);
+    cancelTrip(tripOf(scenario, '132in-0708'));
+    await tickTo(page, '06:58');
+    await expect(page.locator('.row.cancelled')).toHaveCount(1);
+    expect(await violations(page)).toEqual([]);
+  });
+}
+
+for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on a skipped drop-off (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const scenario = commute();
+    await openApp(page, { time: '07:00', scenario });
+    await page.locator('#enroute').getByRole('button', { name: 'At the stop' }).click();
+    await tickTo(page, '07:33');
+    Object.assign(scenario.trips.find(t => t.id === 'OLin-0732'), { live: true, cancelled: ['70022'] });
+    await tickTo(page, '07:35');
+    await expect(page.locator('.ride-head')).toHaveText('Not stopping at State');
     expect(await violations(page)).toEqual([]);
   });
 }
@@ -346,5 +393,15 @@ for (const scheme of ['light', 'dark']) {
     await tick(page, 2000); // the rows redraw
     await page.locator('#replace-ask-cancel').click();
     expect(await page.evaluate(() => document.activeElement?.dataset.focus)).toBe('bar:Leaving now');
+  });
+}
+
+for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on the cancelled notice (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await seedCancelled(page, at('06:45'));
+    await openApp(page, { time: '06:55' });
+    await expect(page.locator('.cancel-notice')).toHaveCount(1);
+    expect(await violations(page)).toEqual([]);
   });
 }

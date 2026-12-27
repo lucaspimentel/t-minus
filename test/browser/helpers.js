@@ -72,6 +72,17 @@ export async function openApp(page, { time = '07:00', date = MONDAY, config = CO
   return mbta;
 }
 
+// A trip of `commute()` the MBTA marks cancelled at both its stops (`patch`: other fields on top).
+export const cancelTrip = (t, patch = {}) => Object.assign(t, { live: true, cancelled: t.route === 'Orange' ? ['70036', '70022'] : ['25996', '5991'], ...patch });
+export const tripOf = (scenario, id) => scenario.trips.find(t => t.id === id);
+// A belled ride cancelled earlier, as the page keeps it (core.js cancelledEntry); a reload keeps its changes.
+export const seedCancelled = (page, dep) => page.addInitScript(dep => {
+  if (sessionStorage.getItem('seeded')) return;
+  sessionStorage.setItem('seeded', '1');
+  const leg = (tripId, label, d) => ({ tripId, route: label, label, dep: d, arr: d + 840_000 });
+  localStorage.setItem('t-minus:cancelled', JSON.stringify({ home: [{ legs: [leg('132in-gone', 'Bus 132', dep), leg('x', 'Orange', dep + 1440_000)], firstDep: dep, belled: true }] }));
+}, dep);
+
 // Advances the page clock (timers fire), then lets the fake API's replies and the render land.
 export async function tick(page, ms) {
   await page.clock.runFor(ms);

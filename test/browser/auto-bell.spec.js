@@ -1,7 +1,7 @@
 // Auto-bell: the trip editor's days and arrive-by time go to the push server (stubbed at
 // https://push.test, Push API stubbed too); a bell the server set shows as belled here.
 import { test, expect } from '@playwright/test';
-import { openApp } from './helpers.js';
+import { openApp, tickTo, commute, cancelTrip, tripOf } from './helpers.js';
 
 const PUSH = 'https://push.test';
 const at = hhmm => Date.parse(`2026-10-05T${hhmm}:00-04:00`);
@@ -74,4 +74,21 @@ test('a bell the server set shows as belled: Tracking, with its reminder kept', 
   await expect(page.locator('.row').nth(1).locator('.bell')).toHaveCount(0);
   const reminders = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:reminders')));
   expect(Object.values(reminders)).toMatchObject([{ id: 'auto1', key: '132in-0708', bell: true }]);
+});
+
+test('a bell the server set goes off when its ride is cancelled', async ({ page }) => {
+  const scenario = commute();
+  const legs = [
+    { route: '132', label: 'Bus 132', color: 'FFC72C', tripId: '132in-0708', dep: at('07:08'), arr: at('07:22'), source: 'schedule' },
+    { route: 'Orange', label: 'Orange', color: 'ED8B00', tripId: 'OLin-0732', dep: at('07:32'), arr: at('07:47'), source: 'schedule' },
+  ];
+  const calls = await fakeServer(page, [{ id: 'auto1', tripRef: 'home', tripName: 'Home to office', key: '132in-0708', leaveBy: at('07:02'), dep: at('07:08'), headsUps: [60, 10, 5], timingIdx: 0, legs }]);
+  await page.addInitScript(pushStub());
+  await openApp(page, { time: '06:50', scenario });
+  await expect(page.locator('.row').first().locator('.summary .bell')).toHaveCount(1);
+  cancelTrip(tripOf(scenario, '132in-0708'));
+  await tickTo(page, '06:53');
+  await expect(page.locator('.row.cancelled .big')).toHaveText('Cancelled · 7:08am');
+  await expect(page.locator('.bell')).toHaveCount(0);
+  await expect.poll(() => calls.filter(c => c.method === 'DELETE').map(c => c.path)).toEqual(['/reminders/auto1']);
 });

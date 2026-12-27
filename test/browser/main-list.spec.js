@@ -345,6 +345,35 @@ test('with only the next service day\'s trains left, rows keep SCHEDULED', async
 
 // The header (2026-11-12): the trip picker is a select for any number of trips, with
 // "Plan a trip…" after the trips; no map button and no "Plan a trip…" button.
+test('crossing 3 a.m.: tomorrow\'s rows become today\'s without a reload', async ({ page }) => {
+  const mbta = await openApp(page, { time: '02:58' });
+  const row = page.locator('.row').first();
+  await row.click();
+  await expect(row.locator('.timeline')).toBeVisible();
+  // The next service day's rows can't be belled.
+  await expect(row.getByRole('button', { name: 'Track', exact: true })).toHaveCount(0);
+  // No schedules from here on: only the prefetched ones can make these rows today's.
+  mbta.failPaths['/schedules'] = 503;
+  await tickTo(page, '03:00:30');
+  await expect(row.getByRole('button', { name: 'Track', exact: true })).toBeVisible(); // still expanded
+  await expect(row).toHaveClass(/catch/);
+});
+
+test('past 3 a.m. with no next day fetched yet, the new service date\'s schedules are asked for', async ({ page }) => {
+  // One ride left in the old service day after 3:00, so the next day isn't fetched ahead.
+  const scenario = commute();
+  const date = '2026-10-04';
+  scenario.trips.push(
+    { id: 'late-132', route: '132', direction: 1, date, stops: [['25996', '27:20'], ['25997', '27:24'], ['5991', '27:34']] },
+    { id: 'late-OL', route: 'Orange', direction: 0, date, stops: [['70036', '27:44'], ['70022', '27:59']] },
+  );
+  const mbta = await openApp(page, { time: '02:58', scenario, config: { ...CONFIG, departureCount: 1 } });
+  const asked = () => mbta.hits.filter(h => h.path === '/schedules' && h.query.get('filter[date]') === '2026-10-05');
+  expect(asked()).toHaveLength(0);
+  await tickTo(page, '03:01:30');
+  await expect.poll(() => asked().length).toBeGreaterThan(0);
+});
+
 test('the trip picker: a select even for one trip, "Plan a trip…" opens the planner and keeps the shown trip', async ({ page }) => {
   await openApp(page, { time: '07:00', config: { ...CONFIG, trips: [CONFIG.trips[0]] } });
   const picker = page.locator('header #toggle select');

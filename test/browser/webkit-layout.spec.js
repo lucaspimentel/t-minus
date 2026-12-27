@@ -5,7 +5,7 @@
 // Every state is reached through the fake MBTA API's scenarios (helpers.js), with an
 // assertion that the state is on screen before it is measured.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding } from './helpers.js';
+import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding, cancelTrip, seedCancelled, tripOf } from './helpers.js';
 import { series } from './fake-mbta.js';
 import { expectLayout } from './layout-checks.js';
 
@@ -214,6 +214,55 @@ test('ride card phases: riding, transfer, riding, walking, arrived', async ({ pa
   await tickTo(page, '07:58');
   await expect(card(page).getByRole('button', { name: 'Done' })).toBeVisible();
   await check(page, 'ride card: arrived');
+});
+
+test('ride card: a cancelled connection, and held with no connection', async ({ page }) => {
+  test.slow();
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  cancelTrip(tripOf(scenario, 'OLin-0732'));
+  await tickTo(page, '07:11');
+  await expect(card(page).locator('.ride-outlook')).toContainText('(cancelled 7:32am)');
+  await check(page, 'ride card: cancelled connection');
+  for (const t of scenario.trips) if (t.route === 'Orange') cancelTrip(t);
+  await tickTo(page, '07:13');
+  await expect(card(page).locator('.ride-outlook')).toContainText('No connection after');
+  await check(page, 'ride card: no connection, still riding');
+  await tickTo(page, '07:34');
+  await expect(page.locator('.ride-head')).toContainText('No connection after');
+  await check(page, 'ride card: no connection, held');
+});
+
+test('main list: a cancelled belled ride', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '06:55', scenario });
+  await page.locator('.row-toggle').first().click();
+  await page.getByRole('button', { name: 'Track', exact: true }).click();
+  await tick(page, 1000);
+  cancelTrip(tripOf(scenario, '132in-0708'));
+  await tickTo(page, '06:58');
+  await expect(page.locator('.row.cancelled')).toHaveCount(1);
+  await check(page, 'main list: cancelled row');
+});
+
+test('main list: the cancelled notice', async ({ page }) => {
+  await seedCancelled(page, at('06:45'));
+  await openApp(page, { time: '06:55' });
+  await expect(page.locator('.cancel-notice')).toHaveCount(1);
+  await check(page, 'main list: cancelled notice');
+});
+
+test('ride card: a skipped drop-off with a long stop name', async ({ page }) => {
+  const scenario = commute();
+  await openApp(page, { time: '07:00', scenario });
+  await atTheStop(page);
+  await tickTo(page, '07:09');
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['5991'] });
+  await tickTo(page, '07:11');
+  await expect(page.locator('.ride-head')).toContainText('Not stopping at Washington St');
+  await check(page, 'ride card: skipped drop-off');
 });
 
 test('long ride: stops left, "… 12 more" expanded', async ({ page }) => {

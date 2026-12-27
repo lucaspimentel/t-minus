@@ -6,7 +6,8 @@
 //
 // scenario = {
 //   trips: [{ id, route, direction, stops: [[stopId, 'HH:MM' | 'HH:MM:SS'], …], live?: true | { delay, stops?, delays? },
-//             cancelled?: [stopId, …], headsign?: string | null (default: the route's per direction),
+//             cancelled?: [stopId, …] (SKIPPED there), wholeCancelled?: true (those stops' records say
+//             CANCELLED, as for a whole trip), headsign?: string | null (default: the route's per direction),
 //             added?: true (an ADDED trip: predictions only, no schedule),
 //             date?: '2026-10-05' (only on that service date; default every date),
 //             commuter rail: name?: '2317' (the train number), alsoRoute?: 'CR-Other' (listed under
@@ -124,6 +125,7 @@ export function createFakeMbta(scenario, staticData = {}) {
     if (l?.delays?.[stopId] != null) return l.delays[stopId] * MIN;
     return (l === true || l == null || (l.stops && !l.stops.includes(stopId)) ? 0 : l.delay ?? 0) * MIN;
   };
+  const outOf = t => (t.wholeCancelled ? 'CANCELLED' : 'SKIPPED');
   // Live: `live` set, or within `liveWithinMin` of the trip's first stop until its last.
   const isLive = (t, date) => {
     if (t.live) return true;
@@ -190,7 +192,7 @@ export function createFakeMbta(scenario, staticData = {}) {
         const cancelled = t.cancelled?.includes(scheduled);
         for (const route of routesFor(t, q)) {
           data.push({ type: 'prediction', id: `pre-${t.id}-${stopId}-${route}`,
-            attributes: { arrival_time: cancelled ? null : iso(at), departure_time: cancelled ? null : iso(at), schedule_relationship: cancelled ? 'SKIPPED' : t.added ? 'ADDED' : null },
+            attributes: { arrival_time: cancelled ? null : iso(at), departure_time: cancelled ? null : iso(at), schedule_relationship: cancelled ? outOf(t) : t.added ? 'ADDED' : null },
             relationships: { route: { data: { id: route, type: 'route' } }, trip: { data: { id: t.id, type: 'trip' } }, stop: stopRef(stopId) } });
         }
         inc.add(stopId);
@@ -218,7 +220,8 @@ export function createFakeMbta(scenario, staticData = {}) {
     const vehicle = { type: 'vehicle', id: `veh-${t.id}`, attributes: { current_status: at ? 'STOPPED_AT' : 'IN_TRANSIT_TO', current_stop_sequence: next?.seq ?? null } };
     return {
       data: left.map(s => ({ type: 'prediction', id: `trp-${t.id}-${s.seq}`,
-        attributes: { arrival_time: iso(s.ms), departure_time: iso(s.ms), stop_sequence: s.seq },
+        attributes: t.cancelled?.includes(s.stopId) ? { arrival_time: null, departure_time: null, stop_sequence: s.seq, schedule_relationship: outOf(t) }
+          : { arrival_time: iso(s.ms), departure_time: iso(s.ms), stop_sequence: s.seq },
         relationships: { stop: stopRef(s.stopId), vehicle: { data: { id: vehicle.id, type: 'vehicle' } } } })),
       included: [...left.map(s => stopRecord(s.stopId)), vehicle],
     };
