@@ -172,6 +172,9 @@ function pendingView(e, t) {
   return { ...base, key: e.key, leaveBy: e.leaveBy, headsUps: remHeadsUps(e), route: first?.label ?? first?.route ?? null, ...(activity && { activity }), ...(e.card?.dismissed && { cardDismissed: true }) };
 }
 
+// A followed ride past its last connection, kept a while for its re-plans (`keptUntil`): not one
+// being followed any more (the list, the per-phone limit, the auto-bell).
+const listed = e => !e.keptUntil;
 const nearBoston = (lat, lon) => lat >= 41.5 && lat <= 43.5 && lon >= -72.5 && lon <= -69.5;
 const TRANSIT_KINDS = /^(highway=(bus_stop|platform)|public_transport=|railway=(station|halt|stop|tram_stop|subway_entrance|platform)|amenity=(bus_station|shelter))/;
 const round5 = x => Number(Number(x).toFixed(5));
@@ -591,12 +594,13 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       if (path === '/pending/clear') {
         const entries = store.forEndpoint(ep);
         const ids = entries.map(e => e.id);
+        const shown = entries.filter(listed).length;
         for (const e of entries) endCardNow(e, t);
         store.deleteFor(ep);
         for (const id of ids) schedules.delete(id);
-        return reply(res, 200, { deleted: ids.length });
+        return reply(res, 200, { deleted: shown });
       }
-      return reply(res, 200, { now: t, entries: store.forEndpoint(ep).map(e => pendingView(e, t)), log: store.logFor(ep, t - DAY) });
+      return reply(res, 200, { now: t, entries: store.forEndpoint(ep).filter(listed).map(e => pendingView(e, t)), log: store.logFor(ep, t - DAY) });
     }
 
     // The iOS app's diagnostics (registration and plugin errors), per device (a random id the app
@@ -666,7 +670,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       // A retry of the same bell attempt (its response was lost): the reminder already set.
       const same = body.requestId && store.forEndpoint(body.subscription.endpoint).find(e => e.kind !== 'ride' && e.requestId === body.requestId);
       if (same) return reply(res, 200, { id: same.id, headsUps: remHeadsUps(same) });
-      if (store.countFor(body.subscription.endpoint) >= MAX_PER_SUBSCRIPTION) {
+      if (store.forEndpoint(body.subscription.endpoint).filter(listed).length >= MAX_PER_SUBSCRIPTION) {
         return reply(res, 429, { error: `At most ${MAX_PER_SUBSCRIPTION} reminders at a time` });
       }
       const rem = {
@@ -698,6 +702,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
       if (b.ride != null) ride.ride = withNotes(rideBody(b.ride), ride.ride);
       if (b.activity && b.activity.token !== ride.activity?.token) ride.activity = newActivity(b.activity);
       if (b.alerts != null) ride.alerts = b.alerts;
+      delete ride.keptUntil; // judged again at the next tick
       ride.nextPollAt = t;
     };
     if (req.method === 'POST' && path === '/rides') {
@@ -718,7 +723,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         log(`ride ${same.id} posted again`);
         return reply(res, 200, { id: same.id });
       }
-      if (mine.length >= MAX_PER_SUBSCRIPTION) {
+      if (mine.filter(listed).length >= MAX_PER_SUBSCRIPTION) {
         return reply(res, 429, { error: `At most ${MAX_PER_SUBSCRIPTION} reminders at a time` });
       }
       // A cancellation the ride already knows of isn't pushed again (a re-post after a restart).
@@ -1718,7 +1723,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
 
   // The ride is over: the card shows "Arrived ~<eta>" and is dismissed 5 min after the ETA.
   async function activityEnd(rec, ride, walkAfter, t) {
-    if (!rec.activity) return;
+    if (!rec.activity || rec.activity.ended) return;
     // A ride that couldn't be finished never shows "Arrived": its last card, gone at once.
     const broken = rideBroken(ride);
     if (broken) {
@@ -1732,12 +1737,29 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     await sendActivity(rec, apnsActivityPush({ event: 'end', state, nowMs: t, dismissAt: Math.max(t, phase.eta) + 5 * MIN }), t);
   }
 
+  // A followed ride's record goes: its shares, which go on for a while (SHARE_AFTER_MIN), keep the
+  // ride as it was last followed.
+  function forget(rec, ride) {
+    for (const sh of store.sharesForRide(rec.id)) {
+      if (sh.end || sh.state.ride?.boardedAt !== ride.boardedAt) continue;
+      sh.state = { ...sh.state, ride: rideBody(ride) };
+      store.shareUpdate(sh);
+      shareMemo.delete(sh.id);
+    }
+    return drop(rec);
+  }
+
   // A followed ride: refresh its legs, re-plan a missed or cancelled connection, read the ridden vehicle's
   // stops, and send what rideAlertStep decides. Returns true when it was dropped.
   async function checkFollowed(rec) {
     const t = now();
     const { transit, walkAfter } = tripShape(rec.trip);
     const ride0 = rec.ride;
+    if (rec.keptUntil) {
+      if (t >= rec.keptUntil) return forget(rec, ride0);
+      rec.nextPollAt = rec.keptUntil;
+      return false;
+    }
     let docs;
     try { docs = await fetchDocs(rec, t, ride0.legs[ride0.legs.length - 1].arr); } catch (e) {
       log(`${rec.id}: ${e.message}`);
@@ -1757,14 +1779,15 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     }
     const step = rideAlertStep(rec.alert, ride, phase, stops, outlook, t);
     if (step.done) {
-      // Shares of it go on for a while (SHARE_AFTER_MIN): with the ride as it was.
-      for (const sh of store.sharesForRide(rec.id)) {
-        if (sh.end || sh.state.ride?.boardedAt !== ride.boardedAt) continue;
-        sh.state = { ...sh.state, ride: rideBody(ride) };
-        store.shareUpdate(sh);
-      }
       await activityEnd(rec, ride, walkAfter, t);
-      return drop(rec);
+      // On the last walk: kept until the card would go (5 min past the ETA), with no alerts or
+      // polls, so the widget, a share and the app opened now still read the ride as re-planned.
+      const until = phase.eta + 5 * MIN;
+      if (!['walking', 'arrived'].includes(phase.kind) || t >= until) return forget(rec, ride);
+      if (rec.activity) rec.activity = { ...rec.activity, ended: true };
+      schedules.delete(rec.id);
+      Object.assign(rec, { alert: step.alert, lastCheckAt: t, ride, keptUntil: until, nextPollAt: until });
+      return false;
     }
     for (const s of rec.alerts === false ? [] : step.sends) {
       const stopName = stops?.stops[stops.stops.length - 1]?.name;
@@ -1775,7 +1798,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         log(`sent ${s.kind} (leg ${s.leg}) for ${rec.id}`);
       } catch (e) {
         log(`send ${s.kind} for ${rec.id} failed: ${e.statusCode ?? ''} ${e.message}`);
-        if (e.statusCode === 404 || e.statusCode === 410) return drop(rec);
+        if (e.statusCode === 404 || e.statusCode === 410) return forget(rec, ride);
       }
     }
     if (rec.activity) {
@@ -1786,7 +1809,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
         const urgent = (/^(Next stop|Get off)/.test(state.title) && !/^(Next stop|Get off)/.test(last?.title ?? '')) || (state.warn && !last?.warn) || (state.phase === 'skipped' && last?.phase !== 'skipped');
         const ok = await sendActivity(rec, apnsActivityPush({ event: 'update', state, nowMs: t, urgent }), t);
         if (ok) rec.activity = { ...rec.activity, last: state, sent: (rec.activity.sent ?? 0) + 1 };
-        else if (!rec.activity && rec.alerts === false) return drop(rec); // the activity is gone: nothing left to follow for
+        else if (!rec.activity && rec.alerts === false) return forget(rec, ride); // the activity is gone: nothing left to follow for
       }
     }
     rec.alert = step.alert;
@@ -1840,7 +1863,7 @@ export function createApp({ fetch, send: sendRaw, store, now = Date.now, apiKey,
     }
     const mine = store.forEndpoint(a.subscription.endpoint);
     if (mine.some(e => e.kind !== 'ride')) return done('a bell is already set');
-    if (mine.some(e => e.kind === 'ride' && e.trip?.id === a.tripRef)) return done('riding this trip');
+    if (mine.some(e => e.kind === 'ride' && listed(e) && e.trip?.id === a.tripRef)) return done('riding this trip');
     const rem = {
       id: globalThis.crypto.randomUUID(), subscription: a.subscription, trip: a.trip, tripName: a.tripName,
       stopSlackMinutes: a.stopSlackMinutes, timingIdx: docs.timing, key: row.key,
