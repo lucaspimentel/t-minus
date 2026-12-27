@@ -954,13 +954,15 @@ const boarding = { boarding: true, locStatus: 'always' };
 
 test('a boarding from location on another trip asks; Cancel undoes it and deletes the ride it posted', async ({ page }) => {
   const calls = await ridingWithBelledOffice(page, { opts: boarding });
-  const before = await enRoute(page);
+  // Without the last minute the rider was seen waiting, which moves on by itself.
+  const rides = async () => { const all = await enRoute(page); delete all.home.ride.since?.at; return all; };
+  const before = await rides();
   await detectOffice(page);
   await expect(replaceDialog(page)).toBeVisible();
   await replaceDialog(page).getByRole('button', { name: 'Cancel' }).click();
   await expect.poll(async () => (await boardingCalls(page, 'undo')).map(c => c.undoId)).toEqual(['u9']);
   await expect.poll(() => calls.some(c => c.method === 'DELETE' && c.path === '/rides/ride9')).toBe(true);
-  expect(await enRoute(page)).toEqual(before);
+  expect(await rides()).toEqual(before);
 });
 
 test('a boarding from location on another trip: Replace applies it, its toast without Undo', async ({ page }) => {
