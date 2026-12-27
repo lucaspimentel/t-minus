@@ -472,12 +472,20 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
     `switchLeg`). A search never starts before it, so a train first listed after it left, or one
     that left while the rider was seen on the platform, is never assumed. Looks under 2 min apart
     count as continuous and search from now. Old data (the app's after a reload, the native
-    engine's) writes neither `since` nor `rode`.
+    engine's) writes neither `since` nor `rode`. For the same leg it never moves back (a look
+    rounds it down to the minute, which would put it before a "Missed it" tap).
   - Cancelled trips stay in `cancelled[leg].trips` after boarding (the words go, the ids stay).
   - A followed ride's record on the server carries all this. The app asks for it
     (`GET /rides/:id`) at launch and on return after 60 s or more, before re-planning or ending
     the ride itself, waiting at most 3 s (`catchUp`; the card stays on screen, and nothing is
-    posted over the record meanwhile); no answer: it plans by itself. The widget and share pages
+    posted over the record meanwhile); no answer: it plans by itself. The record is taken only if
+    the app's ride didn't change while it was asked. Each trip is asked about on its own (another
+    trip picked meanwhile is asked at once), and a return to the app while a question from before
+    is still out asks again after it. A change the server hasn't heard of yet (another vehicle,
+    `picked`, or "Got off", `off`: `syncLegs`) is sent with a `PUT`, and until it has landed the
+    record isn't asked or named (`rideTold`), so the app, the widget and a share keep the
+    change; the native engine's changes made with the page closed are sent the same way, and its
+    widget request names the record again only once the app has opened. The widget and share pages
     use the record by `rideId` (see "Widget" and "Share my ride"). The schedules asked for reach
     back to the boarding, at most 3 h (`rideBackMinutes`; same number of requests).
   - Limits: without notifications or a Live Activity the server has no record, so a surface that
@@ -594,6 +602,10 @@ tap, for browsers that want a gesture). Nothing happens where the API is missing
   boarding action waits too, and the walk card isn't ended meanwhile). Cancelled: no question,
   never boarded; the muted row or the notice shows. Not cancelled, unknown or unreachable: as
   before. The widget and a share get the same answer by the state's `bellId`.
+  A tapped "Yes" / "Missed it" (the push's actions, the card's and the widget's buttons, and the
+  bar's) waits for that answer too, then applies to the question as it then stands, also with
+  another trip shown when the app came back (the question then comes from the clock until the
+  trip's data is in). Cancelled: nothing is boarded, and no "Question closed".
   Known limits: the question remains only when the server is unreachable or didn't know (it was
   down throughout, or lost its database); a bus that merely disappears from the MBTA's data (the
   server's "Ride cancelled" after 3 missing polls) isn't remembered, since it may have run; a
@@ -1885,7 +1897,12 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     replacement departure ("Next: Orange 7:42am (was 7:39am) · arrive …", until another miss).
     `alert` keeps the values sent (`sent[leg].arr`, `sent[leg].nextDep`, `missedNext`).
   - **Ends:** walking or later, 3 h after boarding, `DELETE`, or a 404/410 from the push
-    service. Rides share the reminders table (`kind: 'ride'`) and the 5-per-subscription cap;
+    service. On the last walk the record is kept until 5 min past the ETA (`keptUntil`), so the
+    app, the widget and a share still read the ride as re-planned: no pushes, card updates or
+    MBTA requests, and it is left out of "Pending notifications", the 5 per subscription and the
+    auto-bell's "riding this trip". A `PUT` or a re-post judges it again at the next tick (the
+    ended card gets no second "Arrived"). Whenever a record goes by itself, its shares keep the
+    ride as last followed. Rides share the reminders table (`kind: 'ride'`) and the 5-per-subscription cap;
     validation is `checkRide` (one leg per transit leg, the ride ending within 6 h).
   - **Budget:** (transit legs + 1) requests per 20 s per ride, about 9/min for a 2-leg trip.
 - **Storage:** `server/store.mjs` keeps the reminders in SQLite (`node:sqlite`, no dependency) at
@@ -2937,8 +2954,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   kept 24 h past the end, then pruned. A PUT or DELETE reads the record again after checking the secret. Limits: a link 120 looks and 20 changes a minute (429 with
   `retry-after`), 2000 live shares (503; ended records and those past their end don't count), 10 new shares an hour per IP (429), the IP's 30 a minute.
   A followed ride's state carries `rideId`: the page shows the server record's ride (never the id
-  itself, which no public answer holds), and when the followed ride ends and its record goes, its
-  shares keep the final ride (2026-12-27).
+  itself, which no public answer holds), and when the followed ride's record goes (5 min past the
+  ETA, or with the push subscription or card gone), its shares keep the final ride (2026-12-27).
 - **App (`index.html`):** `KEY_SHARE` `{ secret, share: { id, tripRef, sig, tripJson, sentAt, resume,
   retryAt } | null, pending: [{ id, reason, leg, dep, retryAt }] }`; `syncShare` (from each render) PUTs the changed state at most every 4 s, retries after 30 s,
   and ends the share where the rider does; `endShare`, `resumeShare`, `startShare`.
