@@ -4,7 +4,7 @@
 // server is stubbed at https://push.test. Home to office at 6:50: the 7:08 bus 132, leave by 7:02.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, riding } from './helpers.js';
+import { openApp, tick, tickTo, at, riding, commute } from './helpers.js';
 
 const PUSH = 'https://push.test';
 const TOKEN = 'AB'.repeat(32);
@@ -1026,4 +1026,17 @@ test('the widget follows a live bell over a finished ride', async ({ page }) => 
   });
   await openApp(page, { time: '07:00' });
   await expect.poll(async () => (await page.evaluate(() => window.widgetBodies ?? [])).at(-1)?.state?.trip).toBe('office');
+});
+
+test('the native session carries the cancelled first buses, so the closed app never boards one', async ({ page }) => {
+  await fakeServer(page);
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, locStatus: 'whenInUse' });
+  const scenario = commute();
+  await openApp(page, { time: '06:55', scenario });
+  await notifyMe(page);
+  await page.locator('#enroute').getByRole('button', { name: 'Leaving now' }).click();
+  await expect.poll(async () => (await boardingCalls(page, 'arm')).at(-1)?.session?.dropped).toEqual([]);
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+  await tickTo(page, '06:58');
+  await expect.poll(async () => (await boardingCalls(page, 'arm')).at(-1)?.session?.dropped).toEqual([{ tripId: '132in-0708', dep: at('07:08') }]);
 });

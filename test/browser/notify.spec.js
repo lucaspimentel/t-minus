@@ -1,7 +1,7 @@
 // The bell: leave-time reminders through the push server (stubbed here at https://push.test;
 // Push API stubbed too). Home to office at 6:50: the 7:08 bus 132 means leave by 7:02.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, commute } from './helpers.js';
+import { openApp, tick, tickTo, commute, at } from './helpers.js';
 
 const PUSH = 'https://push.test';
 
@@ -276,6 +276,27 @@ test('a cancelled belled ride: the bell goes off, the row stays muted, one DELET
   await expect(page.locator('.row.cancelled')).toHaveCount(1);
   await tickTo(page, '07:14');
   await expect(page.locator('.row.cancelled')).toHaveCount(0);
+});
+
+// Two rides can share a key (the timing vehicle's trip): each cancelled first bus is kept.
+test('a second cancelled ride with the same key does not replace the first', async ({ page }) => {
+  await fakeServer(page);
+  await page.addInitScript(pushStub(), { supported: true, server: PUSH });
+  await page.addInitScript(([dep, eta]) => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    const leg = (tripId, route, d, a) => ({ tripId, route, label: route, dep: d, arr: a });
+    localStorage.setItem('t-minus:cancelled', JSON.stringify({ home: [{ key: '132in-0708', legs: [leg('132in-gone', '132', dep, dep + 840000), leg('x', 'Orange', dep + 1440000, eta - 600000)], firstDep: dep, eta, timingIdx: 0, belled: true }] }));
+  }, [at('06:52'), at('07:41')]);
+  const scenario = commute();
+  await openApp(page, { time: '06:50', scenario });
+  const row = page.locator('.row:not(.cancelled)').first();
+  await row.click();
+  await bell(row).click();
+  await expect(row.locator('.track-btn.on')).toHaveText('Tracking');
+  Object.assign(scenario.trips.find(t => t.id === '132in-0708'), { live: true, cancelled: ['25996', '5991'] });
+  await tickTo(page, '06:53');
+  await expect(page.locator('.row.cancelled .big')).toHaveText(['Cancelled · 6:52am', 'Cancelled · 7:08am']);
 });
 
 test('a cancelled ride that comes back is a normal row again, without its bell', async ({ page }) => {

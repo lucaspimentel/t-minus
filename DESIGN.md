@@ -492,7 +492,8 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
     earlier one: legs i+1… are re-planned from it, silently ("Then Orange 7:31am · 4 min to
     spare", or "· tight"). The 2-min gain keeps jittery predictions from flipping the plan; once
     switched, it only moves later again through the missed-connection path. Not for a vehicle
-    the rider picked (`picked`, set by `switchLeg`, cleared by `onVehicle` on any other
+    the rider picked or was located aboard (the ride is re-sent to the server when this changes,
+    `syncLegs`) (`picked`, set by `switchLeg`, cleared by `onVehicle` on any other
     change): a pick is only replaced once it's impossible.
   - The next leg, picked by the rider (`connectionChoices`: up to 4 of its vehicles other than
     the planned one): while riding, "Different connection?" / "Keep this connection" lists
@@ -2457,7 +2458,9 @@ getting off (`core.js` "Boarding from location", `BoardingLocation.swift`). The 
   check; no `swiftc` in the cloud sandbox).
 - **Cancelled (2026-12-26):** with the app closed, the native step doesn't board a cancelled
   target: it drops it, goes on to the next ride and hands the page the cancelled one with the
-  change. It keeps the trip id, so the schedule's copy isn't taken up again.
+  change. It keeps the trip id, so the schedule's copy isn't taken up again. The page's own list of
+  cancelled first vehicles goes with the session (`dropped`: trip id and departure); re-arming adds
+  to the engine's list, and each entry is forgotten 30 min after its departure.
 
 ### Permissions in setup (2026-11-10, build 58)
 

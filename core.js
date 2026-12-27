@@ -4469,12 +4469,15 @@ function gotOff(track, snaps, ctx) {
   return { kind: 'gotOff', at: far[0].t, lat: at.lat, lon: at.lon, meters: far.map(r => m0(r.m)) };
 }
 
+// The part of a ride's sync key (its alert's `sync`) the server must hear of: each leg's vehicle,
+// and whether the rider picked or was located aboard it (`picked`).
+export const syncLegs = ride => ride.legs.map(l => (l.picked ? `${l.tripId}*` : l.tripId)).join(',');
 // The web app and native code compare en-route states by this signature: a detected action
 // applies only to the state it was computed from.
 export function boardingBase(state) {
   if (!state) return 'null';
   return JSON.stringify([state.kind, state.atStop ?? null, state.target?.key ?? null, state.asking?.dep ?? null,
-    state.ride ? [state.ride.boardedAt, state.ride.legs.map(l => [l.tripId, l.off ?? null])] : null]);
+    state.ride ? [state.ride.boardedAt, state.ride.legs.map(l => [l.tripId, l.off ?? null, ...(l.picked ? ['picked'] : [])])] : null]);
 }
 
 // "At the stop" from the geofence: only a belled ride not started yet (plain tracking), within
@@ -4502,10 +4505,11 @@ export function gpsArrival(track, stop, sinceMs) {
 
 // The session the web app hands to native code (TMinus.boardingArm), with what native code adds:
 // web: { on, tripRef (the trip's id), trip, timingIdx, slack, enRoute, alerts, subscription, card ({ id, token,
-//   kind }), reminderId, window ({ from, to }: the geofence's), points (legPoints) };
+//   kind }), reminderId, window ({ from, to }: the geofence's), points (legPoints), dropped (the
+//   first vehicles known cancelled: [{ tripId, dep }]; the engine's own are added to it) };
 // native: { geofence ({ lastInside }), track, positions, docs ({ p, s }), fetched ({ key: ms }),
 //   matched ({ leg: tripId }), rejected, pending }.
-const WEB_KEYS = ['on', 'tripRef', 'trip', 'timingIdx', 'slack', 'enRoute', 'alerts', 'subscription', 'card', 'reminderId', 'window', 'points'];
+const WEB_KEYS = ['on', 'tripRef', 'trip', 'timingIdx', 'slack', 'enRoute', 'alerts', 'subscription', 'card', 'reminderId', 'window', 'points', 'dropped'];
 export function boardingSession(web) {
   return Object.fromEntries(WEB_KEYS.map(k => [k, web[k] ?? null]));
 }
@@ -4654,8 +4658,10 @@ function closedAppActions(s, prev, next, nowMs) {
 function armSession(s, web) {
   const same = s && s.tripRef != null && s.tripRef === web.tripRef;
   const fresh = !same || s.enRoute?.ride?.boardedAt !== web.enRoute?.ride?.boardedAt;
+  // Both lists of cancelled first vehicles; one entry per trip.
+  const dropped = [...new Map([...((same && s.dropped) || []), ...(web.dropped ?? [])].map(d => [d.tripId, d])).values()];
   return { geofence: { lastInside: null }, track: [], positions: [], docs: { p: [], s: [] }, fetched: {}, matched: {}, rejected: [], pending: null,
-    ...(same && s), ...(same && fresh && { matched: {}, rejected: [] }), ...web };
+    ...(same && s), ...(same && fresh && { matched: {}, rejected: [] }), ...web, dropped };
 }
 
 const keepRecent = (list, nowMs, at) => list.filter(x => at(x) >= nowMs - BOARDING_KEEP_MIN * MIN);
@@ -4697,7 +4703,7 @@ export function nativeBoardingStep(input) {
       break;
     case 'posted':
       if (s?.enRoute?.ride) {
-        const sync = `${s.enRoute.ride.legs.map(l => l.tripId).join(',')}|${!!s.alerts}|${s.card?.token ?? null}`;
+        const sync = `${syncLegs(s.enRoute.ride)}|${!!s.alerts}|${s.card?.token ?? null}`;
         s = { ...s, enRoute: { ...s.enRoute, alert: { id: event.id, sync } } };
         if (s.pending?.state?.ride?.boardedAt === s.enRoute.ride.boardedAt) s.pending = { ...s.pending, state: s.enRoute };
       }
@@ -4718,6 +4724,8 @@ export function nativeBoardingStep(input) {
     default: break;
   }
   if (!s) return JSON.stringify({ session: null, wants: boardingWants(null, nowMs), actions });
+  // Trip ids repeat the next day: forgotten as the page forgets them.
+  if (s.dropped?.length) s = { ...s, dropped: s.dropped.filter(d => nowMs < d.dep + CANCELLED_KEEP_MIN * MIN) };
   const commit = (next, toast, sig, what, extra = {}) => {
     const prev = s.enRoute;
     const pending = { undoId: `${nowMs}:${what}`, tripRef: s.tripRef, tripName: s.trip.name, toast, at: nowMs, state: next, base: boardingBase(prev), from: s.pending?.from ?? boardingBase(prev), undo: prev, sig, ...(s.pending?.cancelled && { cancelled: s.pending.cancelled }), ...extra };
@@ -4766,7 +4774,7 @@ export function nativeBoardingStep(input) {
   // The first vehicles known cancelled (`s.dropped`) aren't offered again from the schedule.
   const vehiclesNow = () => {
     const known = knownCancelled(rideOf(s, maps, shape, nowMs));
-    known[0] = [...(known[0] ?? []), ...(s.dropped ?? [])];
+    known[0] = [...(known[0] ?? []), ...(s.dropped ?? []).map(d => d.tripId)];
     return withoutCancelled(tripVehicles(shape.transit, maps, null, nowMs), known, maps, shape.transit);
   };
   let vehiclesByLeg = vehiclesNow();
@@ -4777,7 +4785,7 @@ export function nativeBoardingStep(input) {
       // Never boarded: on to the next ride. The page gets the cancelled one with the change.
       const { key, legs } = st.target;
       const cancelled = { key, legs, firstDep: legs[0].dep, eta: legs.at(-1).arr + shape.walkAfter * MIN, timingIdx: s.timingIdx ?? 0, belled: !!st.bell };
-      s = { ...s, dropped: [...(s.dropped ?? []), legs[0].tripId] };
+      s = { ...s, dropped: [...(s.dropped ?? []), { tripId: legs[0].tripId, dep: legs[0].dep }] };
       vehiclesByLeg = vehiclesNow();
       const rest = cancelTarget(st, nowMs);
       log('the ride was cancelled');

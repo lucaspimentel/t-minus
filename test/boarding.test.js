@@ -505,3 +505,52 @@ test('app closed, the belled ride cancelled: not boarded at its departure, the n
   assert.equal(e.session.enRoute.target.key, 'B736');
   assert.ok(!http(e).some(a => a.method === 'DELETE' && a.path.startsWith('/reminders/')));
 });
+
+test('app closed: the page\'s cancelled first buses are never boarded, and a re-arm keeps the engine\'s', () => {
+  const [bus, orange] = docs('prediction');
+  const later = { ...orange, data: [...orange.data, rec('prediction', 'O755', '70036', null, at('07:55')), rec('prediction', 'O755', '70022', at('08:10'), null)] };
+  const next = { key: 'B736', legs: [
+    { route: '132', label: 'Bus 132', tripId: 'B736', dep: at('07:36'), arr: at('07:50'), source: 'scheduled' },
+    { route: 'Orange', label: 'Orange', tripId: 'O755', dep: at('07:55'), arr: at('08:10'), source: 'live' },
+  ] };
+  const dropped = [{ tripId: 'B708', dep: at('07:08') }];
+  const walk = { kind: 'stop', at: at('07:04'), atStop: at('07:04'), target: next };
+  const e = armed(walk, { dropped });
+  e.step({ type: 'doc', key: 'p1', doc: later }, at('07:04'));
+  // The MBTA dropped the record: only the schedule's copy of B708 is left.
+  e.step({ type: 'doc', key: 'p0', doc: { ...bus, data: bus.data.filter(r => r.relationships.trip.data.id !== 'B708') } }, at('07:05'));
+  e.step({ type: 'tick' }, at('07:08:30'));
+  assert.equal(e.session.enRoute.ride, undefined);
+  assert.equal(e.session.enRoute.target.key, 'B736');
+  // Re-armed by a page with another (or no) list: both kept, one entry each.
+  e.step({ type: 'arm', session: boardingSession({ ...e.session, dropped: [{ tripId: 'B736', dep: at('07:36') }, ...dropped] }) }, at('07:09'));
+  assert.deepEqual(e.session.dropped.map(d => d.tripId).sort(), ['B708', 'B736']);
+  e.step({ type: 'arm', session: { ...boardingSession(e.session), dropped: null } }, at('07:09'));
+  assert.equal(e.session.dropped.length, 2);
+  // Forgotten 30 min after the departure (trip ids repeat the next day); another trip starts over.
+  e.step({ type: 'tick' }, at('07:39'));
+  assert.deepEqual(e.session.dropped.map(d => d.tripId), ['B736']);
+  e.step({ type: 'arm', session: { ...boardingSession(e.session), tripRef: 'other', dropped: null } }, at('07:39'));
+  assert.deepEqual(e.session.dropped, []);
+});
+
+test('app closed: a match for a train the times ruled out marks it picked and tells the server', () => {
+  // The bus is running late (7:27), past the 7:26 train the rider caught anyway.
+  const legs = target().legs.map((l, i) => (i ? { ...l, tripId: 'O726', dep: at('07:26'), arr: at('07:41') } : { ...l, arr: at('07:27'), arrSource: 'live' }));
+  const ride = { legs, boardedAt: at('07:08') };
+  const enRoute = { kind: 'stop', at: at('07:00'), atStop: at('07:04'), ride, alert: { id: 'ride1', sync: 'x' } };
+  const e = armed(enRoute);
+  const route = t => (t < at('07:26') ? OAK_GROVE : move(OAK_GROVE, -((t - at('07:26')) / 1000) * 10));
+  e.step({ type: 'location', samples: fixes(at('07:24'), at('07:28'), route) }, at('07:28'));
+  e.step({ type: 'doc', key: 'v1', doc: vehiclesDoc(reports('O726', at('07:24'), at('07:28'), route, 20)) }, at('07:28'));
+  assert.equal(e.session.enRoute.ride.legs[1].picked, true);
+  const puts = http(e).filter(a => a.method === 'PUT' && a.path === '/rides/ride1');
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].body.ride.legs[1].picked, true);
+  // No repeat on later steps; the sync key carries it.
+  e.step({ type: 'tick' }, at('07:29'));
+  assert.equal(http(e).filter(a => a.method === 'PUT' && a.path === '/rides/ride1').length, 1);
+  assert.notEqual(boardingBase(e.session.enRoute), boardingBase(enRoute));
+  e.step({ type: 'posted', id: 'ride1' }, at('07:29'));
+  assert.match(e.session.enRoute.alert.sync, /^B708,O726\*\|/);
+});
