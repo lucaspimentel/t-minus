@@ -100,11 +100,12 @@ async function arcgisAll(url, [w, s, e, n], params = {}) {
     out.push(...page);
   }
 }
-async function getJson(url, headers = {}) {
+async function get(url, headers = {}) {
   const res = await fetch(url, { headers });
   if (!res.ok) throw new Error(`${url.split('?')[0]}: HTTP ${res.status}`);
-  return res.json();
+  return res;
 }
+const getJson = async (url, headers) => (await get(url, headers)).json();
 async function mbta(path, params) {
   await new Promise(r => setTimeout(r, PACE_MS));
   const qs = new URLSearchParams(params);
@@ -166,9 +167,7 @@ async function lines(kind, routeIds, canonical) {
 
 // 1. Town populations first (a failure stops the build before the slow MBTA requests). Then the
 // extents: the bus stops' box padded by 1 km (detailed); commuter rail's by 0.3° (coarse).
-const popRes = await fetch(POPULATIONS);
-if (!popRes.ok) throw new Error(`${POPULATIONS}: HTTP ${popRes.status}`);
-const pops = parsePopulations(new TextDecoder('latin1').decode(await popRes.arrayBuffer()));
+const pops = parsePopulations(new TextDecoder('latin1').decode(await (await get(POPULATIONS)).arrayBuffer()));
 const bus = await routeStops('3');
 const detail = pad(bbox(bus.stops), 1000 / 82_000, 1000 / 111_320);
 const cr = await routeStops('2');

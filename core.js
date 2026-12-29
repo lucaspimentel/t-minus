@@ -5643,7 +5643,7 @@ export function basemapLayers(base, origin) {
   const populated = entries.every(x => x.k === 'h' || (Number.isFinite(x.pop) && x.pop > 0));
   const names = entries.map(x => {
     const q = proj.toXY(x), kind = x.k === 'h' ? 'hood' : 'town';
-    return { name: x.n, kind, x: q.x, y: q.y, area: Number(x.a) || 0, sub: !!x.sub, ...(kind === 'town' && { pop: populated ? x.pop : null }) };
+    return { name: x.n, kind, x: q.x, y: q.y, area: Number(x.a) || 0, sub: !!x.sub, pop: populated ? x.pop : null };
   });
   for (const x of Array.isArray(base.features) ? base.features : []) {
     const kind = FEATURE_KINDS[x?.k], span = Number(x?.m);
@@ -5695,17 +5695,20 @@ export function nameBoxAt(n, view, ppm) {
 }
 const NAME_GAP_PX = 2;
 const boxesTouch = (a, b, gap = NAME_GAP_PX) => a.x0 < b.x1 + gap && b.x0 - gap < a.x1 && a.y0 < b.y1 + gap && b.y0 - gap < a.y1;
+const boxInMap = (b, { width, height }, margin) => b.x0 >= margin && b.y0 >= margin && b.x1 <= width - margin && b.y1 <= height - margin;
 const NAME_RANK = { town: 0, hood: 1, water: 2, park: 3 };
 // Names are at least this far apart (2026-12-29), at every zoom.
 const NAME_APART_PX = 22;
+// Zoomed out past this, only towns of at least this many people (2026-12-29).
+const TOWN_SPAN_METERS = 60_000, MIN_TOWN_POP = 15_000;
 // Where a town's name may go, in px from its point (2026-12-29): the point itself, then up, down,
 // right, left and the diagonals at 6 px, then at 12 px.
 const TOWN_OFFSETS = [[0, 0], ...[6, 12].flatMap(r => {
   const d = r * 0.7;
   return [[0, -r], [0, r], [r, 0], [-r, 0], [d, -d], [-d, -d], [d, d], [-d, d]];
 })];
-// The ridden line's drawn width and the gap names keep from it: half of 5 px plus 2 px.
-const RIDE_CLEAR_PX = 4.5;
+// How far names keep from the ridden line's middle: half its drawn width (5 px) plus the gap.
+const RIDE_CLEAR_PX = 5 / 2 + NAME_GAP_PX;
 const LINE_PIECE_SEGMENTS = 16;
 
 // The part of the trip you ride, for the names to keep off: each leg but a bus line's faded ends
@@ -5753,8 +5756,8 @@ function onRideLine(lines, box, view, ppm) {
 
 // The base map names to draw in `view` (meters) on a `width` × `height` px map (2026-12-29:
 // DESIGN.md "Route map"). Which are candidates: Boston's neighborhoods only under `hoodSpan`
-// meters across (a `sub` town, Boston, only above it); over `townSpan` across, towns of
-// `minTownPop` people or more; water and parks (`span`) only while the feature is at least as
+// meters across (a `sub` town, Boston, only above it); over TOWN_SPAN_METERS across, towns of
+// MIN_TOWN_POP people or more; water and parks (`span`) only while the feature is at least as
 // wide on screen as its name; each name, at its own point, fully inside the map and off `covers`
 // (the buttons and title). Placed in order: towns by population (then area), then neighborhoods,
 // water and parks, larger first; each at least 22 px from the names before it and off
@@ -5763,18 +5766,17 @@ function onRideLine(lines, box, view, ppm) {
 // free spot is left out. → Map(index into `names` → { dx, dy, box }) in placement order, px
 // (`box`: where the name is drawn).
 export function basemapNames(names, view, { width, height }, {
-  hoodSpan = 10_000, townSpan = 60_000, minTownPop = 15_000, margin = 2, obstacles = [], covers = [], lines = [], dots = [],
+  hoodSpan = 10_000, margin = 2, obstacles = [], covers = [], lines = [], dots = [],
 } = {}) {
   const shown = new Map();
   if (!view || !(width > 0) || !(height > 0)) return shown;
   const ppm = width / view.w;
   const hoods = view.w < hoodSpan;
-  const inside = box => box.x0 >= margin && box.y0 >= margin && box.x1 <= width - margin && box.y1 <= height - margin
-    && !covers.some(c => boxesTouch(c, box));
+  const inside = box => boxInMap(box, { width, height }, margin) && !covers.some(c => boxesTouch(c, box));
   const candidates = [];
   names.forEach((n, i) => {
     if (n.kind === 'hood' ? !hoods : n.sub && hoods) return;
-    if (n.kind === 'town' && view.w > townSpan && n.pop != null && n.pop < minTownPop) return;
+    if (n.kind === 'town' && view.w > TOWN_SPAN_METERS && n.pop != null && n.pop < MIN_TOWN_POP) return;
     if (n.span > 0 && n.span * ppm < nameBox(n.name, n.kind).w) return;
     const box = nameBoxAt(n, view, ppm);
     if (inside(box)) candidates.push({ i, n, box });
@@ -5783,10 +5785,9 @@ export function basemapNames(names, view, { width, height }, {
   const placed = [];
   for (const { i, n, box: own } of candidates) {
     const town = n.kind === 'town';
-    for (const [dx, dy] of town ? TOWN_OFFSETS : TOWN_OFFSETS.slice(0, 1)) {
-      const moved = dx !== 0 || dy !== 0;
-      const box = moved ? { x0: own.x0 + dx, x1: own.x1 + dx, y0: own.y0 + dy, y1: own.y1 + dy } : own;
-      if (moved && !inside(box)) continue;
+    for (const [dx, dy] of town ? TOWN_OFFSETS : [[0, 0]]) {
+      const box = { x0: own.x0 + dx, x1: own.x1 + dx, y0: own.y0 + dy, y1: own.y1 + dy };
+      if (!inside(box)) continue;
       if (placed.some(b => boxesTouch(b, box, NAME_APART_PX)) || obstacles.some(b => boxesTouch(b, box))) continue;
       if (town && (dots.some(b => boxesTouch(b, box)) || onRideLine(lines, box, view, ppm))) continue;
       placed.push(box);
@@ -5835,7 +5836,7 @@ export function roadShields(roads, view, { width, height }, { taken = [], kept =
   const ppm = width / view.w;
   const placed = [...taken];
   const boxAt = (r, i) => shieldBox(r.n, (r.xy[2 * i] - view.x) * ppm, (r.xy[2 * i + 1] - view.y) * ppm);
-  const free = b => b.x0 >= margin && b.y0 >= margin && b.x1 <= width - margin && b.y1 <= height - margin && !placed.some(p => boxesTouch(p, b));
+  const free = b => boxInMap(b, { width, height }, margin) && !placed.some(p => boxesTouch(p, b));
   const place = (r, i) => { out.set(r.n, i); placed.push(boxAt(r, i)); };
   for (const r of roads) {
     const i = kept.get(r.n);

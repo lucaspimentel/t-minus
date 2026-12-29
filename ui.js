@@ -2,7 +2,7 @@
 // route map widget and the base map. No app state: callers pass in what varies.
 import {
   DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, mapObstacles, rideLines, rideStopBoxes, roadShields, shieldWidth, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
-} from './core.js?v=065acfc4e8';
+} from './core.js?v=11db538e18';
 
 export function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -293,7 +293,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
       m.removeAttribute('display');
       m.setAttribute('transform', `translate(${Number(m.dataset.x) + at.dx * s} ${Number(m.dataset.y) + at.dy * s}) scale(${s})`);
     });
-    placeShields([...[...shown.values()].map(o => o.box), ...obstacles, ...covers]);
+    placeShields(dim, s, [...[...shown.values()].map(o => o.box), ...obstacles, ...covers]);
   }
   // The buttons and the title over the map, in the SVG's px: names and shields keep off them. Measured again
   // after a drawing, a resize, or a button shown or hidden, not on every frame.
@@ -309,10 +309,9 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     }
     return overlays.boxes;
   }
-  function placeShields(taken) {
+  function placeShields(dim, s, taken) {
     const { roads, shields } = w.base;
     if (!roads.length) return;
-    const s = mpp(), dim = size();
     w.shieldAt = roadShields(roads, w.view, dim, { taken, kept: w.shieldAt });
     roads.forEach((r, k) => {
       const m = shields[k], i = w.shieldAt.get(r.n);
