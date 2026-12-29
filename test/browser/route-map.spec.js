@@ -4,7 +4,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { openApp, tick, tickTo, hopTo, pauseClock, commute, riding, planOptions, expandOption, cssColor } from './helpers.js';
-import { encodePolyline, areaRect, projector } from '../../core.js';
+import { encodePolyline, areaRect, projector, nameBox, shieldBox } from '../../core.js';
 import { series } from './fake-mbta.js';
 
 test.beforeEach(({ page }) => {
@@ -337,7 +337,7 @@ const BASE = {
   rivers: [enc([[42.40, -71.12], [42.40, -71.07]])], towns: [enc([[42.44, -71.12], [42.44, -71.02]])], hoods: [enc([[42.36, -71.08], [42.36, -71.04]])],
   lines: [{ k: 'rt', c: 'DA291C', p: [enc([[42.36, -71.10], [42.37, -71.06]])] }, { k: 'cr', c: '80276C', p: [enc([[42.38, -71.10], [42.45, -71.07]])] }, { k: 'sl', c: '7C878E', p: [enc([[42.35, -71.06], [42.34, -71.04]])] }],
   names: [
-    { n: 'Malden', k: 't', lat: 42.43, lon: -71.066, a: 13 }, { n: 'Boston', k: 't', lat: 42.335, lon: -71.06, a: 125, sub: 1 },
+    { n: 'Malden', k: 't', lat: 42.4305, lon: -71.0576, a: 13 }, { n: 'Boston', k: 't', lat: 42.335, lon: -71.06, a: 125, sub: 1 },
     { n: 'Arlington', k: 't', lat: 42.415, lon: -71.14, a: 14 },
     { n: 'Charlestown', k: 'h', lat: 42.378, lon: -71.06, a: 3.6 }, { n: 'Downtown', k: 'h', lat: 42.3535, lon: -71.06, a: 2.9 },
     { n: 'North End', k: 'h', lat: 42.3545, lon: -71.059, a: 0.5 },
@@ -351,7 +351,7 @@ async function serveBase(page, { fail = false, base = BASE } = {}) {
 const shownNames = page => svg(page).locator('.map-name').evaluateAll(ts => ts.filter(t => t.closest('g').getAttribute('display') !== 'none').map(t => t.textContent).sort());
 const viewWidth = async page => Number((await svg(page).getAttribute('viewBox')).split(' ')[2]);
 
-test('the base map beneath the trip, fetched once; names: towns, then neighborhoods, larger first, fully inside', async ({ page }) => {
+test('the base map beneath the trip, fetched once; names: towns, then neighborhoods, larger first without populations, fully inside', async ({ page }) => {
   const served = await serveBase(page);
   await openApp(page, { map: true, time: '07:00', init: DENIED });
   await openMap(page);
@@ -409,7 +409,7 @@ test('base map names follow the view: zoomed out, Boston instead of neighborhood
     return { x: r.x + ((g.dataset.x - vx) / vw) * r.width, y: r.y + ((g.dataset.y - vy) / vh) * r.height };
   });
   await page.mouse.move(at.x, at.y);
-  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -100);
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -100); // 22 px apart
   expect(await shownNames(page)).toEqual(expect.arrayContaining(['Downtown', 'North End']));
   // Back to the fit, dragged east: Arlington comes into view.
   await backToFit(page);
@@ -427,7 +427,7 @@ test('base map water and park names: shown zoomed in, italic in their colors, be
   await serveBase(page, { base: { ...BASE, features: [
     { n: 'Test Pond', k: 'w', lat: 42.4125, lon: -71.095, a: 0.45, m: 820 },
     { n: 'Test Woods', k: 'p', lat: 42.425, lon: -71.10, a: 1.8, m: 1640 },
-    { n: 'Malden River', k: 'w', lat: 42.43, lon: -71.066, a: 5, m: 50_000 }, // on Malden: the town wins
+    { n: 'Malden River', k: 'w', lat: 42.4305, lon: -71.0576, a: 5, m: 50_000 }, // on Malden: the town wins
   ] } });
   await openApp(page, { map: true, time: '07:00', init: DENIED });
   await openMap(page);
@@ -1689,4 +1689,78 @@ test('the main screen\'s map while following: a drag ends it; a double-tap keeps
   await touch('touchEnd', []);
   await expect(btn).toHaveAttribute('aria-pressed', 'false');
   await expect(btn).toHaveAttribute('aria-label', 'Center on my location');
+});
+
+// Where the town names go (2026-12-29). Each shown name with its offset from its point and its
+// drawn box, both in px of the sheet's SVG.
+const drawnNames = async page => Object.fromEntries((await svg(page).locator('.map-name').evaluateAll(ts => ts.filter(t => t.closest('g').getAttribute('display') !== 'none').map(t => {
+  const g = t.closest('g'), s = g.ownerSVGElement;
+  const [vx, vy, vw] = s.getAttribute('viewBox').split(' ').map(Number), ppm = s.clientWidth / vw;
+  const [, tx, ty, scale] = g.getAttribute('transform').match(/translate\((\S+) (\S+)\) scale\((\S+)\)/).map(Number);
+  return { name: t.textContent, kind: t.classList[1], dx: (tx - g.dataset.x) / scale, dy: (ty - g.dataset.y) / scale, cx: (tx - vx) * ppm, cy: (ty - vy) * ppm };
+}))).map(({ name, kind, dx, dy, cx, cy }) => {
+  const { w, h } = nameBox(name, kind);
+  return [name, { offset: [Math.round(dx * 10) / 10, Math.round(dy * 10) / 10], box: { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, y1: cy + h / 2 } }];
+}));
+const boxesOverlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const townAt = (n, lat, lon, more = {}) => ({ n, k: 't', lat, lon, a: 5, pop: 20_000, ...more });
+
+test('a town name moves off the line you ride, or is left out; the shield keeps off it where it is drawn', async ({ page }) => {
+  await serveBase(page, { base: { ...BASE, features: [], roads: [{ n: '93', p: [enc([[42.25, -71.0608], [42.6, -71.0608]])] }],
+    names: [townAt('Midway', 42.41509, -71.07041), townAt('Lineville', 42.39696, -71.07702)] } });
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  const names = await drawnNames(page);
+  expect(Object.keys(names)).toEqual(['Midway']); // Lineville is centered on the line
+  expect(names.Midway.offset).toEqual([6, 0]);
+  const shield = await svg(page).locator('.map-shield').evaluate(g => {
+    const s = g.ownerSVGElement, [vx, vy, vw] = s.getAttribute('viewBox').split(' ').map(Number), ppm = s.clientWidth / vw;
+    return g.getAttribute('display') === 'none' ? null : { cx: (g.dataset.x - vx) * ppm, cy: (g.dataset.y - vy) * ppm };
+  });
+  expect(shield).not.toBeNull();
+  expect(boxesOverlap(shieldBox('93', shield.cx, shield.cy), names.Midway.box)).toBe(false);
+});
+
+test('a tapped stop\'s label makes a town name go, and tapping again brings it back', async ({ page }) => {
+  await serveBase(page, { base: { ...BASE, names: [townAt('Everett', 42.4015, -71.0658)] } });
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  expect(await shownNames(page)).toEqual(['Everett']);
+  const wellington = () => svg(page).getByRole('button', { name: 'Wellington' });
+  await wellington().click();
+  await tick(page, 300);
+  await expect(svg(page).locator('.map-label', { hasText: 'Wellington' })).toHaveCount(1);
+  expect(await shownNames(page)).toEqual([]);
+  await wellington().click();
+  await tick(page, 300);
+  expect(await shownNames(page)).toEqual(['Everett']);
+});
+
+test('zoomed all the way out: only towns of 15,000 people or more, and the names are few', async ({ page }) => {
+  const file = JSON.parse(readFileSync(new URL('../../basemap.json', import.meta.url), 'utf8'));
+  const pops = new Map(file.names.filter(n => n.k === 't').map(n => [n.n, n.pop]));
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  await sheet(page).getByRole('button', { name: 'Show the whole map' }).click();
+  await tick(page, 400);
+  expect(await viewWidth(page)).toBeGreaterThan(60_000);
+  const towns = Object.keys(await drawnNames(page)).filter(n => pops.has(n));
+  expect(towns).toContain('Boston');
+  expect(towns.filter(n => pops.get(n) < 15_000)).toEqual([]);
+  expect(towns.length).toBeGreaterThan(10);
+  expect(towns.length).toBeLessThan(45);
+});
+
+test('a base map file without populations: the larger area wins, and no minimum zoomed out', async ({ page }) => {
+  await serveBase(page, { base: { ...BASE, box: [-72, 41.7, -70, 43.1], reach: [-71.8, 41.9, -70.3, 42.9], names: [
+    { n: 'Small', k: 't', lat: 42.4305, lon: -71.0576, a: 1 }, { n: 'Large', k: 't', lat: 42.4312, lon: -71.0576, a: 50 },
+    { n: 'Far', k: 't', lat: 42.65, lon: -71.4, a: 1 },
+  ] } });
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  expect(await shownNames(page)).toEqual(['Large']);
+  await sheet(page).getByRole('button', { name: 'Show the whole map' }).click();
+  await tick(page, 400);
+  expect(await viewWidth(page)).toBeGreaterThan(60_000);
+  expect(await shownNames(page)).toContain('Far');
 });

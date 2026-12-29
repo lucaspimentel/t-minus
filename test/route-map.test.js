@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   shapesQuery, decodePolyline, trimShapesDoc, pickPattern, projector, nearestOnPath, pointAtAlong, headingAtAlong, pathKey, trimPath, splitPath, isBusRoute, vehiclesOnStretch, pathHeading, zoomedOut, vehicleShown, ownVehicles, ZOOMED_OUT,
   fitView, viewLimits, areaRect, insideReach, wholeView, easeView, easeOut, nextFollowLevel, viewAt,
-  VEHICLE_GLIDE_MS, VEHICLE_GLIDE_MAX_METERS, vehicleGlide, glideAt, viewShiftPx, FOLLOW_SPANS, zoomView, panView, routeMapModel, mapPoint, stopListStretch, encodePolyline, basemapLayers, basemapNames, nameBox, nameBoxAt, shieldWidth, shieldBox, mapObstacles, roadShields, stopsToShow, proxyRequestError, distanceMeters,
+  VEHICLE_GLIDE_MS, VEHICLE_GLIDE_MAX_METERS, vehicleGlide, glideAt, viewShiftPx, FOLLOW_SPANS, zoomView, panView, routeMapModel, mapPoint, stopListStretch, encodePolyline, basemapLayers, basemapNames, rideLines, rideStopBoxes, nameBox, nameBoxAt, shieldWidth, shieldBox, mapObstacles, roadShields, stopsToShow, proxyRequestError, distanceMeters,
   placeLabel, PIN_BOX, PIN_LABEL_X, vehicleRouteLabel, ME_MIN, mapFits, firstFit, fitChoice, fitTap, sameView,
   TAP_SLOP_PX, DOUBLE_TAP_MS, DOUBLE_TAP_PX, TAP_ZOOM, TWO_FINGER_TAP_MS, doubleTap, twoFingerTap, wheelZoom,
   rideMarker, GPS_MAX_ACCURACY_METERS, RIDE_GPS_MAX_AGE_MS, RIDE_GPS_LINE_METERS, RIDE_GPS_VEHICLE_METERS, RIDE_GPS_HOLD_MS,
@@ -594,7 +594,7 @@ test('basemapNames: neighborhoods only zoomed in, Boston only zoomed out, fully 
     { name: 'North End', kind: 'hood', x: 150, y: 20, area: 0.5 },
     { name: 'Medford', kind: 'town', x: -4400, y: -1000, area: 22 },
   ];
-  const at = (v, opts) => [...basemapNames(names, v, size, opts)].map(i => names[i].name).sort();
+  const at = (v, opts) => [...basemapNames(names, v, size, opts).keys()].map(i => names[i].name).sort();
   // 9 km across: neighborhoods; North End overlaps Downtown (smaller, hidden); Medford is cut off.
   assert.deepEqual(at(view(9000)), ['Downtown', 'Malden']);
   // 11 km: towns only, Boston too.
@@ -605,7 +605,7 @@ test('basemapNames: neighborhoods only zoomed in, Boston only zoomed out, fully 
   assert.ok(at(view(9000, -3000)).includes('Medford'));
   // A town beats an overlapping neighborhood.
   const clash = [{ name: 'Chelsea', kind: 'town', x: 0, y: 0, area: 6 }, { name: 'East Boston', kind: 'hood', x: 10, y: 10, area: 12 }];
-  assert.deepEqual([...basemapNames(clash, view(5000), size)], [0]);
+  assert.deepEqual([...basemapNames(clash, view(5000), size).keys()], [0]);
   assert.deepEqual(nameBox('Malden', 'town'), { w: 6 * 7.9, h: 11 });
   assert.deepEqual(nameBox('Spot Pond', 'water'), { w: 9 * 5.6, h: 10 });
   assert.deepEqual(nameBox('Fells', 'park'), { w: 5 * 5.6, h: 10 });
@@ -621,11 +621,123 @@ test('basemapNames: water and parks only while as wide on screen as their names,
   assert.equal(basemapNames(pond, view(6000), size).size, 1); // 0.05 px/m: 25 px
   // Above the neighborhoods' span too (features ignore it).
   assert.equal(basemapNames([{ ...pond[0], span: 5000 }], view(20_000), size).size, 1);
-  const at = (names, v) => [...basemapNames(names, v, size)].map(i => names[i].name).sort();
+  const at = (names, v) => [...basemapNames(names, v, size).keys()].map(i => names[i].name).sort();
   // A town beats an overlapping water name; a hood beats a park; water beats a larger park.
   assert.deepEqual(at([{ name: 'Chelsea', kind: 'town', x: 0, y: 0, area: 6 }, { name: 'Chelsea River', kind: 'water', x: 10, y: 0, area: 9, span: 9000 }], view(5000)), ['Chelsea']);
   assert.deepEqual(at([{ name: 'Roxbury', kind: 'hood', x: 0, y: 0, area: 1 }, { name: 'Franklin Park', kind: 'park', x: 10, y: 0, area: 9, span: 9000 }], view(5000)), ['Roxbury']);
   assert.deepEqual(at([{ name: 'Fells Woods', kind: 'park', x: 0, y: 0, area: 9, span: 9000 }, { name: 'Spot Pond', kind: 'water', x: 10, y: 0, area: 1, span: 9000 }], view(5000)), ['Spot Pond']);
+});
+
+// Which names show and where (2026-12-29). A 300 × 600 map 30 km across: 1 px is 100 m, the
+// middle (0, 0) at px (150, 300); a 4-letter town's box is 31.6 × 11 px.
+const NAMES_SIZE = { width: 300, height: 600 };
+const namesView = (w = 30_000) => ({ x: -w / 2, y: -w, w, h: w * 2 });
+// A name `x`, `y` px from the map's middle (in the 30 km view).
+const town = (name, x = 0, y = 0, more = {}) => ({ name, kind: 'town', x: x * 100, y: y * 100, area: 1, pop: 20_000, ...more });
+const placedNames = (names, opts, w) => Object.fromEntries([...basemapNames(names, namesView(w), NAMES_SIZE, opts)].map(([i, o]) => [names[i].name, [o.dx, o.dy]]));
+// A leg in px from the map's middle.
+const legPx = (pts, more = {}) => ({ path: pts.map(([x, y]) => ({ x: x * 100, y: y * 100 })), ...more });
+const across = (y, more) => legPx([[-100, y], [100, y]], more);
+const offsetIs = (got, want) => assert.ok(got && got.every((v, i) => Math.abs(v - want[i]) < 1e-9), `${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
+
+test('basemapLayers: towns carry their population, all of them or none', () => {
+  const o = { lat: 42.4, lon: -71.07 };
+  const at = (n, k, pop) => ({ n, k, lat: 42.4, lon: -71.07, a: 1, ...(pop !== undefined && { pop }) });
+  const pops = names => basemapLayers({ v: 1, names }, o).names.map(n => n.pop);
+  assert.deepEqual(pops([at('Lynn', 't', 101_000), at('Fenway', 'h'), at('Stow', 't', 7000)]), [101_000, undefined, 7000]);
+  for (const bad of [undefined, 0, -1, NaN, '7000', null]) assert.deepEqual(pops([at('Lynn', 't', 101_000), at('Stow', 't', bad)]), [null, null], `${bad}`);
+});
+
+test('basemapNames: towns by population, then area; a file without populations by area, with no minimum', () => {
+  const small = town('Aaaa', 0, 0, { area: 1, pop: 50_000 }), large = town('Bbbb', 0, 0, { area: 100, pop: 20_000 });
+  assert.deepEqual(Object.keys(placedNames([large, small])), ['Aaaa']);
+  assert.deepEqual(Object.keys(placedNames([{ ...small, pop: 20_000 }, large])), ['Bbbb']);
+  assert.deepEqual(Object.keys(placedNames([{ ...small, pop: null }, { ...large, pop: null }])), ['Bbbb']);
+  assert.deepEqual(Object.keys(placedNames([{ ...small, pop: null }], {}, 70_000)), ['Aaaa']);
+});
+
+test('basemapNames: over 60 km across, no towns under 15,000', () => {
+  const names = [town('Aaaa', -100, 0, { pop: 14_999 }), town('Bbbb', 100, 0, { pop: 15_000 })];
+  assert.deepEqual(Object.keys(placedNames(names, {}, 60_001)), ['Bbbb']);
+  assert.deepEqual(Object.keys(placedNames(names, {}, 60_000)).sort(), ['Aaaa', 'Bbbb']);
+});
+
+test('basemapNames: names at least 22 px apart; a town moves to keep it, a neighborhood hides', () => {
+  const first = town('Aaaa', 0, 0, { pop: 50_000 });
+  assert.deepEqual(placedNames([first, town('Bbbb', 0, 33.1)]).Bbbb, [0, 0]); // a 22.1 px gap
+  assert.deepEqual(placedNames([first, town('Bbbb', 0, 21.1)]).Bbbb, [0, 12]);
+  assert.equal(placedNames([first, town('Bbbb', 0, 20.5)]).Bbbb, undefined);
+  const hood = y => placedNames([first, { ...town('Cccc', 0, y), kind: 'hood' }], { hoodSpan: 50_000 }).Cccc;
+  assert.deepEqual(hood(32.6), [0, 0]); // a 22.1 px gap (10 px tall)
+  assert.equal(hood(31.6), undefined);
+});
+
+test('basemapNames: a town tries 6 then 12 px, up, down, right, left and the diagonals', () => {
+  const at = (...legs) => placedNames([town('Aaaa')], { lines: rideLines({ legs }) }).Aaaa;
+  offsetIs(at(), [0, 0]);
+  offsetIs(at(across(0)), [0, -12]);
+  offsetIs(at(across(-5)), [0, 6]);
+  offsetIs(at(across(7), legPx([[-18, -100], [-18, 100]])), [4.2, -4.2]);
+  // `box`: where the name is drawn, its own box moved by the offset.
+  const [o] = basemapNames([town('Aaaa')], namesView(), NAMES_SIZE, { lines: rideLines({ legs: [across(-5)] }) }).values();
+  const own = nameBoxAt(town('Aaaa'), namesView(), 0.01);
+  assert.deepEqual(o.box, { x0: own.x0, x1: own.x1, y0: own.y0 + 6, y1: own.y1 + 6 });
+});
+
+test('rideLines: the ridden part, faded legs included, a bus line\'s ends not, in pieces of 16 segments', () => {
+  assert.deepEqual(rideLines(null), []);
+  const at = legs => placedNames([town('Aaaa')], { lines: rideLines({ legs }) }).Aaaa;
+  offsetIs(at([across(0, { faded: true })]), [0, -12]);
+  offsetIs(at([across(0, { off: true })]), [0, 0]);
+  // 40 segments west to east: three pieces sharing their end points; the town is under the last one.
+  const long = legPx(Array.from({ length: 41 }, (_, i) => [-190 + i * 5, 0]));
+  const pieces = rideLines({ legs: [long] });
+  assert.deepEqual(pieces.map(p => p.pts.length), [17, 17, 9]);
+  assert.deepEqual([pieces[0].pts.at(-1), pieces[1].pts.at(-1)], [pieces[1].pts[0], pieces[2].pts[0]]);
+  assert.deepEqual([pieces[2].x0, pieces[2].x1, pieces[2].y0, pieces[2].y1], [-3000, 1000, 0, 0]);
+  offsetIs(placedNames([town('Aaaa')], { lines: pieces }).Aaaa, [0, -12]);
+  // A repeated point (a segment of no length) is found where it is.
+  offsetIs(at([legPx([[0, 0], [0, 0]])]), [0, -12]);
+});
+
+test('rideStopBoxes: the shown stops of the ridden part, not the main ones; towns keep off them', () => {
+  const stop = (x, more = {}) => ({ x: x * 100, y: 0, major: false, off: false, ...more });
+  const stops = [stop(0, { y: 500 }), stop(20), stop(40, { off: true }), stop(60, { major: true }), stop(80)];
+  const boxes = rideStopBoxes(stops, new Set([0, 2, 3, 4]), namesView(), 0.01);
+  assert.deepEqual(boxes.map(b => [b.x0, b.x1, b.y0, b.y1]), [[145, 155, 300, 310], [225, 235, 295, 305]]);
+  offsetIs(placedNames([town('Aaaa')], { dots: boxes }).Aaaa, [0, -12]);
+});
+
+test('basemapNames: town names move off obstacles; neighborhoods, water and parks hide, and may cross the ridden line', () => {
+  const obstacles = [{ x0: 145, x1: 155, y0: 303, y1: 310 }];
+  offsetIs(placedNames([town('Aaaa')], { obstacles }).Aaaa, [0, -6]);
+  const lines = rideLines({ legs: [across(0)] }), dots = [{ x0: 145, x1: 155, y0: 295, y1: 305 }];
+  for (const kind of ['hood', 'water', 'park']) {
+    const names = [{ ...town('Cccc'), kind, ...(kind !== 'hood' && { span: 50_000 }) }];
+    assert.deepEqual(placedNames(names, { hoodSpan: 50_000, obstacles }), {}, kind);
+    assert.deepEqual(placedNames(names, { hoodSpan: 50_000, lines, dots }), { Cccc: [0, 0] }, kind);
+  }
+});
+
+test('basemapNames: a name whose own spot is over the edge or a button is left out; a moved spot keeps off both', () => {
+  const x = -133.2; // the box 1 px over the margin: 6 px right would clear it
+  assert.deepEqual(placedNames([town('Aaaa', x)]), {});
+  assert.deepEqual(placedNames([town('Aaaa')], { covers: [{ x0: 166, x1: 180, y0: 290, y1: 310 }] }), {});
+  // Below is taken, above is under a button: the next spot.
+  const obstacles = [{ x0: 149, x1: 151, y0: 307, y1: 309 }];
+  offsetIs(placedNames([town('Aaaa')], { obstacles }).Aaaa, [0, -6]);
+  offsetIs(placedNames([town('Aaaa')], { obstacles, covers: [{ x0: 140, x1: 160, y0: 283, y1: 287 }] }).Aaaa, [4.2, -4.2]);
+  // At the top edge, with everything below taken: up would be off the map.
+  const top = [town('Aaaa', 0, -291.5)], below = [{ x0: 0, x1: 300, y0: 15, y1: 17 }];
+  assert.deepEqual(placedNames(top, { obstacles: below }), {});
+  offsetIs(placedNames(top, { obstacles: below, margin: -10 }).Aaaa, [0, -6]);
+});
+
+test('basemapNames: a tapped stop makes a town move or go', () => {
+  const model = { stops: [{ id: 'b', name: 'Stop B', x: -2000, y: 0, major: false }], places: [] };
+  const at = id => placedNames([town('Aaaa')], { obstacles: mapObstacles(model, namesView(), 0.01, id) }).Aaaa;
+  assert.deepEqual(at(null), [0, 0]);
+  assert.notDeepEqual(at('b'), [0, 0]);
 });
 
 // Interstates (2026-12-23): the base map's `roads` and their shields.

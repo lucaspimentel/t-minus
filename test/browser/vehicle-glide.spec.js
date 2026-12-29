@@ -278,7 +278,9 @@ test('Reduce Motion mid-glide snaps the follow camera to the ridden vehicle too'
 test('basemap names entering the follow view refresh during and after a glide', async ({ page }) => {
   const nameAt = (n, k) => ({ n, lat: busStop(busStops[k]).latitude, lon: busStop(busStops[k]).longitude });
   await page.route('**/basemap.json', route => route.fulfill({ json: {
-    v: 1, box: [-71.2, 42.3, -71, 42.6], names: [nameAt('Old', 6), nameAt('New', 8)],
+    v: 1, box: [-71.2, 42.3, -71, 42.6], // New sits about 40 px north of the boarding stop (2026-12-29: names keep off its pin and
+    // label; the line there is the faded end, which they may cross). Old is on the faded end.
+    names: [nameAt('Old', 6), { ...nameAt('New', 8), lat: nameAt('New', 8).lat + 0.0004 }],
     // An interstate beside the route (2026-12-23): its shield is placed in the same frames.
     roads: [{ n: '93', p: [encodePolyline([6, 7, 8].map(k => ({ lat: busStop(busStops[k]).latitude, lon: busStop(busStops[k]).longitude - 0.0007 })))] }],
   } }));

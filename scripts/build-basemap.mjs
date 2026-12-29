@@ -8,11 +8,12 @@
 // Run: NODE_USE_ENV_PROXY=1 node scripts/build-basemap.mjs   (MBTA_API_KEY optional, never stored)
 // Sources: MassGIS (towns; detailed lakes and wide rivers from Massachusetts_Water_Features_NoLabels
 // layer 6 (1:25,000), coarse lakes from Hydro_100k, rivers from Hydro_Major; open space), City of Boston (BPDA neighborhoods), US Census TIGERweb
-// (coarse land and interstates: MA, RI, NH, CT), the MBTA V3 API (extents, line shapes). Commit basemap.json.
+// (coarse land and interstates: MA, RI, NH, CT), US Census population estimates (town populations, which order the
+// towns' names), the MBTA V3 API (extents, line shapes). Commit basemap.json.
 import { writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { decodePolyline, encodePolyline } from '../core.js';
-import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringsOf, ringArea, areaKm2, labelPoint, titleCase, tierRings, tierLines, cleanName, groupNear, labelSpot, boxesNear } from './basemap-geo.mjs';
+import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringsOf, ringArea, areaKm2, labelPoint, titleCase, tierRings, tierLines, cleanName, groupNear, labelSpot, boxesNear, parsePopulations, townPopulation } from './basemap-geo.mjs';
 
 const OUT = new URL('../basemap.json', import.meta.url);
 const MBTA = 'https://api-v3.mbta.com';
@@ -31,6 +32,8 @@ const OPEN = `${MASSGIS}/AGOL/openspace/FeatureServer/0/query`;
 const TIGER = 'https://tigerweb.geo.census.gov/arcgis/rest/services/Generalized_ACS2025/State_County/MapServer/7/query';
 // Interstates (2026-12-23): "Primary Roads", one line per direction.
 const ROADS = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/2/query';
+// Town populations (2026-12-29): the Census's population estimates base 2020, county subdivisions.
+const POPULATIONS = 'https://www2.census.gov/programs-surveys/popest/datasets/2020-2023/cities/totals/sub-est2023_25.csv';
 const BPDA = 'https://data.boston.gov/dataset/bf1a7b50-4c72-4637-b0fa-11d632e3aff1/resource/e5849875-a6f6-4c9c-9d8a-5048b0fbd03e/download/boston_neighborhood_boundaries.geojson';
 const CREDIT = 'Base map: MassGIS (Bureau of Geographic Information), Commonwealth of Massachusetts EOTSS; City of Boston; US Census Bureau; MBTA';
 // The inner tier's rect [w, s, e, n] (2026-11-09), each edge 1 km past its anchor: west Boston
@@ -161,7 +164,11 @@ async function lines(kind, routeIds, canonical) {
   return [...byColor].map(([c, p]) => ({ k: kind, c, p }));
 }
 
-// 1. Extents: the bus stops' box padded by 1 km (detailed); commuter rail's by 0.3° (coarse).
+// 1. Town populations first (a failure stops the build before the slow MBTA requests). Then the
+// extents: the bus stops' box padded by 1 km (detailed); commuter rail's by 0.3° (coarse).
+const popRes = await fetch(POPULATIONS);
+if (!popRes.ok) throw new Error(`${POPULATIONS}: HTTP ${popRes.status}`);
+const pops = parsePopulations(new TextDecoder('latin1').decode(await popRes.arrayBuffer()));
 const bus = await routeStops('3');
 const detail = pad(bbox(bus.stops), 1000 / 82_000, 1000 / 111_320);
 const cr = await routeStops('2');
@@ -198,7 +205,7 @@ const names = [];
 for (const [town, polys] of byTown) {
   const [lon, lat] = labelPoint(polys);
   if (!inRect([lon, lat], box)) continue;
-  names.push({ n: titleCase(town), k: 't', lat: round5(lat), lon: round5(lon), a: Math.round(areaKm2(polys) * 100) / 100, ...(town === 'BOSTON' && { sub: 1 }) });
+  names.push({ n: titleCase(town), k: 't', lat: round5(lat), lon: round5(lon), a: Math.round(areaKm2(polys) * 100) / 100, pop: townPopulation(pops, titleCase(town)), ...(town === 'BOSTON' && { sub: 1 }) });
 }
 function round5(x) { return Math.round(x * 1e5) / 1e5; }
 

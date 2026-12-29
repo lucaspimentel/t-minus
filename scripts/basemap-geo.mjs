@@ -299,3 +299,26 @@ export function labelSpot(polygons) {
   const [w, s, e, n] = bboxOf(polygons);
   return { lon, lat, a: areaKm2(polygons), m: (e - w) * toMeters((s + n) / 2).kx, box: [w, s, e, n] };
 }
+
+// Census subcounty estimates CSV → Map(town name → 2020 population): the county subdivisions'
+// rows (SUMLEV 061), with " town", " city" or " Town city" dropped from the names. The file has no
+// quoted fields.
+export function parsePopulations(csv) {
+  const [header, ...rows] = csv.split(/\r?\n/).map(line => line.split(','));
+  const [level, name, pop] = ['SUMLEV', 'NAME', 'ESTIMATESBASE2020'].map(c => {
+    const i = header.indexOf(c);
+    if (i < 0) throw new Error(`no ${c} column in the population file`);
+    return i;
+  });
+  const out = new Map();
+  for (const row of rows) {
+    const n = Number(row[pop]);
+    if (row[level] === '061' && Number.isInteger(n) && n > 0) out.set(row[name].replace(/( Town)? (city|town)$/, ''), n);
+  }
+  return out;
+}
+export function townPopulation(pops, name) {
+  const n = pops.get(name);
+  if (n === undefined) throw new Error(`no 2020 population for ${name}`);
+  return n;
+}

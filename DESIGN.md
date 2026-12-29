@@ -1111,7 +1111,7 @@ Web app only (the PWA and the iOS app's WebView); no native surface shows it.
   direction only.
 - **Code:** geometry in `core.js` ("route map": `decodePolyline` / `encodePolyline`,
   `pickPattern`, `trimPath`, `vehiclesOnStretch`, `rideMarker`, `vehicleRouteLabel`, `fitView` / `zoomView` / `panView`, the two fits' `mapFits` / `firstFit` / `fitChoice` / `fitTap`, `sameView`, locate's `nextFollowLevel` / `viewAt`,
-  `routeMapModel`, `basemapLayers`, `basemapNames`); the SVG, gestures and the sheet in
+  `routeMapModel`, `basemapLayers`, `basemapNames`, `rideLines`, `rideStopBoxes`); the SVG, gestures and the sheet in
   `index.html` (`mapWidget`, `openMapSheet`, `routeMapEl` for setup, `loadBasemap`); the base
   map's build in `scripts/build-basemap.mjs` with its geometry in `scripts/basemap-geo.mjs`
   (`cleanName`, `groupNear`, `labelSpot` for feature names).
@@ -1137,21 +1137,36 @@ maps (the sheet, the planner's options, the trip editor).
   white number; not a plain pill, which reads as a bus badge: there is a Bus 93). On every map, no
   setting. At most one shield per interstate in view (`roadShields`): at the free spot nearest the
   view's middle, then it stays there through pans, zooms and redraws while that spot is visible and
-  free, otherwise it moves along the road, or hides with no free spot. Names win over shields; so
+  free, otherwise it moves along the road, or hides with no free spot. Names win over shields, where
+  they are drawn (a moved town name where it moved to, 2026-12-29); so
   do the trip's main stops, the pins and their labels (`mapObstacles`), the corner buttons and the
   title. Vehicles and your position don't move a shield (they'd make it jump). The faint Silver
   Line is also gray, lighter than the interstates.
-- **Names:** towns at any zoom; Boston's neighborhoods only while the view is under 10 km
-  across, and the name "Boston" only above that; a name is drawn only when it fits inside the
-  map; overlapping names keep the town, then the larger area, and the other shows once zooming in
-  separates them; rechecked on every pan and zoom. Names sit under the trip (not moved aside).
+- **Names** (2026-12-29: zoomed out, about 60 names crowded the map and hid the transit lines;
+  placing was by area with a 2 px gap): towns, then neighborhoods, water and parks. Towns go from
+  the largest 2020 population to the smallest (tie: area), and while the view is over 60 km
+  across, towns under 15,000 people are left out. Boston's neighborhoods only while the view is
+  under 10 km across, and the name "Boston" only above that. Each name is at least 22 px from
+  every name placed before it, at every zoom, and off the trip's main stops, the pins, the tapped
+  stop and their labels (`mapObstacles`: a town makes room on a tap). A town also keeps 2 px off
+  the part of the trip you ride (the legs, finished ones too, drawn 5 px wide) and that part's
+  drawn intermediate stops; when its own point is taken, it tries 8 directions at 6 px, then at
+  12 px (up, down, right, left, then the diagonals), and is left out if none is free. Names may
+  still cross a bus line's faded ends and their stops, other transit lines, roads, vehicles and
+  your position. A name whose own point puts it over the map's edge, a corner button or the title
+  is left out without trying to move it, and a moved name keeps off those too. Placed again on
+  every frame of a pan, pinch or glide, with no memory of earlier spots (if names prove jumpy, the
+  fallback is to choose the spots only when the map stops). A cached `basemap.json` without
+  populations orders towns by area, with no minimum. Other names are never moved, and may cross
+  the ridden line and its intermediate stops.
   Boston's neighborhoods only (Cambridge's official ones are planning names).
   **Water and parks** (2026-11-19, mockups accepted): lakes, ponds, wide rivers, harbors and bays,
   parks and reservations, at any zoom but only while the feature is at least as wide on screen as
   its name (its east-west extent in meters, `span`; so the Common shows under about 3 km across,
   the Public Garden under about 1.5 km, Lynn Woods at 20 km; a river's merged pieces span its
   length, so "Charles River" shows zoomed out); placed after towns and neighborhoods, water before
-  parks, larger first, only in free space (a town over the Fells keeps it hidden). The same rule on
+  parks, larger first, only in free space: 22 px from other names (a town over the Fells keeps it
+  hidden) and off the main stops, pins, labels, buttons and title. The same rule on
   all three maps.
 - **Coverage, three tiers** (2026-11-09; every layer follows its tier): **inner**, 5 m, a fixed
   rect each edge 1 km past an anchor: Boston College (west), Fields Corner (south), Wonderland
@@ -1172,6 +1187,9 @@ maps (the sheet, the planner's options, the trip editor).
   detailed ones without overlapping; 2026-11-09: `Hydro_Major`'s hand-picked set had no Spot Pond
   nor the Middlesex Fells reservoirs) and narrow rivers (`AGOL/Hydro_Major`;
   Hydro_100k's adds three times the streams), the City of Boston's BPDA neighborhoods (data.boston.gov),
+  US Census population estimates (2026-12-29: `sub-est2023_25.csv`, the county subdivisions' rows,
+  `SUMLEV` 061, `ESTIMATESBASE2020`; names matched without " town", " city" or " Town city", and the
+  build stops if a town has no match),
   US Census TIGERweb states (the coarse land of RI, NH and CT) and Primary Roads (interstates,
   `RTTYP='I'` with a plain number: the I-93 HOV lanes are left out; all four states, so they go on
   past the state line; 5, 30 and 150 m by tier), the MBTA V3 API (extents, line shapes),
@@ -1197,7 +1215,8 @@ maps (the sheet, the planner's options, the trip editor).
   Auburn Cemetery"; "Back Bay", the Fens' water, has none: it's the neighborhood). A park whose name
   holds a water name within 300 m is dropped ("Jamaica Pond Park", "Charles River Reservation").
 - **File:** `basemap.json` at the repo root (interstates in `roads`, `{ n: '93', p: [polyline] }`,
-  9 KB, ignored by older pages: 255 KB, 149 KB gzipped on 2026-12-23; feature names in `features`, `{ n, k: 'w' | 'p', lat,
+  9 KB, ignored by older pages: 255 KB, 149 KB gzipped on 2026-12-23; each town in `names` has its
+  2020 population, `pop`, ignored by older pages: 258 KB, 150 KB gzipped on 2026-12-29; feature names in `features`, `{ n, k: 'w' | 'p', lat,
   lon, a, m }`, apart from `names`: older pages draw an unknown `k` in `names` as a town; 510 names,
   41 KB, 246 KB, 143 KB gzipped on 2026-11-19), built by `NODE_USE_ENV_PROXY=1 node
   scripts/build-basemap.mjs` (~1 min keyless, about 7 paced MBTA requests) and committed; rebuild
