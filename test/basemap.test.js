@@ -2,7 +2,7 @@
 // land and shared borders, clipping, label points and areas.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringArea, areaKm2, labelPoint, titleCase, toMeters, tierRings, tierLines, cleanName, groupNear, labelSpot } from '../scripts/basemap-geo.mjs';
+import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringArea, areaKm2, labelPoint, titleCase, toMeters, tierRings, tierLines, cleanName, groupNear, labelSpot, parsePopulations, townPopulation } from '../scripts/basemap-geo.mjs';
 
 // A square `km` on a side at (lon0, lat0) as a closed GeoJSON ring.
 const { kx, ky } = toMeters(42.4);
@@ -211,4 +211,43 @@ test('basemap.json: the interstates, by number, across every tier', async () => 
   const [w, s, e, n] = base.detail;
   const inDetail = base.roads.find(r => r.n === '93').p.flatMap(decodePolyline).map(p => p.lon > w && p.lon < e && p.lat > s && p.lat < n);
   assert.ok(inDetail.includes(true) && inDetail.includes(false));
+});
+
+const CENSUS = [
+  'SUMLEV,STATE,NAME,ESTIMATESBASE2020',
+  '040,25,Massachusetts,7033469',
+  '061,25,Boston city,678617',
+  '061,25,Barnstable Town city,48914',
+  '061,25,Bourne town,20458',
+  '061,25,Townsend town,9127',
+  '061,25,Watertown Town city,35329',
+  '061,25,Manchester-by-the-Sea town,5395',
+  '061,25,Agawam Town city,28692',
+  '162,25,Agawam Town city,1',
+  '061,25,Nowhere town,0',
+  '',
+];
+
+test('parsePopulations: the county subdivisions by town name; other levels and bad numbers left out; CRLF; a missing column throws', () => {
+  const want = [['Boston', 678617], ['Barnstable', 48914], ['Bourne', 20458], ['Townsend', 9127], ['Watertown', 35329], ['Manchester-by-the-Sea', 5395], ['Agawam', 28692]];
+  assert.deepEqual([...parsePopulations(CENSUS.join('\n'))], want);
+  assert.deepEqual([...parsePopulations(CENSUS.join('\r\n'))], want);
+  for (const column of ['SUMLEV', 'NAME', 'ESTIMATESBASE2020'])
+    assert.throws(() => parsePopulations(CENSUS.join('\n').replace(column, 'OTHER')), new RegExp(column));
+});
+
+test('townPopulation: the number, or an error naming an unknown town', () => {
+  const pops = parsePopulations(CENSUS.join('\n'));
+  assert.equal(townPopulation(pops, 'Boston'), 678617);
+  assert.throws(() => townPopulation(pops, 'Atlantis'), /no 2020 population for Atlantis/);
+});
+
+test('basemap.json: every town has a 2020 population, no neighborhood does; Boston the largest', async () => {
+  const { readFileSync } = await import('node:fs');
+  const base = JSON.parse(readFileSync(new URL('../basemap.json', import.meta.url), 'utf8'));
+  const towns = base.names.filter(x => x.k === 't');
+  assert.ok(towns.length > 200 && towns.every(x => Number.isInteger(x.pop) && x.pop > 0));
+  assert.ok(base.names.filter(x => x.k === 'h').every(x => !('pop' in x)));
+  assert.equal(towns.find(x => x.n === 'Boston').pop, 678617);
+  assert.equal(Math.max(...towns.map(x => x.pop)), 678617);
 });

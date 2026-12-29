@@ -1,8 +1,8 @@
 // DOM rendering shared by the app (index.html) and the share page (share.js): the timeline, the
 // route map widget and the base map. No app state: callers pass in what varies.
 import {
-  DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, nameBoxAt, mapObstacles, roadShields, shieldWidth, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
-} from './core.js?v=47f5d0387e';
+  DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, mapObstacles, rideLines, rideStopBoxes, roadShields, shieldWidth, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
+} from './core.js?v=11db538e18';
 
 export function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -261,6 +261,9 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     // follows it, not the answer).
     vehicles: new Map(), rideShown: null,
     shieldAt: new Map(), // each interstate's shield spot (roadShields), kept across redraws
+    // What the names keep off (2026-12-29): the ridden line (rideLines, per model) and the
+    // indices of the stops drawn (stopsToShow, as apply() last set them).
+    rideLines: [], stopsShown: new Set(),
     // The two fits (2026-11-12): `fits` { trip, me }, the chosen `mode` ('first' | 'trip' | 'me';
     // `fit` is its view), a view state to restore on the next draw (`pending`, from the other
     // map: w.restore), the ride's phase drawn last (`finished`: a change resets the view).
@@ -278,15 +281,21 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
   const placeMarks = () => { const s = mpp(); for (const m of w.marks) m.setAttribute('transform', `translate(${m.dataset.sx ?? m.dataset.x} ${m.dataset.sy ?? m.dataset.y}) scale(${s})`); };
   function placeBasemapNames() {
     if (!w.base || !w.view) return;
-    const s = mpp();
-    const shown = basemapNames(w.base.names, w.view, size());
-    w.base.marks.forEach((m, i) => {
-      if (shown.has(i)) { m.removeAttribute('display'); m.setAttribute('transform', `translate(${m.dataset.x} ${m.dataset.y}) scale(${s})`); }
-      else m.setAttribute('display', 'none');
+    const s = mpp(), dim = size(), ppm = 1 / s;
+    const obstacles = mapObstacles(w.model, w.view, ppm, w.selected), covers = overlayBoxes(dim);
+    const shown = basemapNames(w.base.names, w.view, dim, {
+      obstacles, covers, lines: w.rideLines, dots: rideStopBoxes(w.model?.stops ?? [], w.stopsShown, w.view, ppm),
     });
-    placeShields(shown);
+    // A name may be drawn off its point (`dx`, `dy` in px); dataset.x/y stay the point's.
+    w.base.marks.forEach((m, i) => {
+      const at = shown.get(i);
+      if (!at) { m.setAttribute('display', 'none'); return; }
+      m.removeAttribute('display');
+      m.setAttribute('transform', `translate(${Number(m.dataset.x) + at.dx * s} ${Number(m.dataset.y) + at.dy * s}) scale(${s})`);
+    });
+    placeShields(dim, s, [...[...shown.values()].map(o => o.box), ...obstacles, ...covers]);
   }
-  // The buttons and the title over the map, in the SVG's px: shields keep off them. Measured again
+  // The buttons and the title over the map, in the SVG's px: names and shields keep off them. Measured again
   // after a drawing, a resize, or a button shown or hidden, not on every frame.
   let overlays = null;
   function overlayBoxes({ width, height }) {
@@ -300,11 +309,9 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     }
     return overlays.boxes;
   }
-  function placeShields(shownNames) {
-    const { roads, shields, names } = w.base;
+  function placeShields(dim, s, taken) {
+    const { roads, shields } = w.base;
     if (!roads.length) return;
-    const s = mpp(), dim = size();
-    const taken = [...[...shownNames].map(i => nameBoxAt(names[i], w.view, 1 / s)), ...mapObstacles(w.model, w.view, 1 / s, w.selected), ...overlayBoxes(dim)];
     w.shieldAt = roadShields(roads, w.view, dim, { taken, kept: w.shieldAt });
     roads.forEach((r, k) => {
       const m = shields[k], i = w.shieldAt.get(r.n);
@@ -340,7 +347,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     placeMarks();
     // Intermediate stops only with room between them (a zoomed-out bus leg isn't a row of dots).
     if (w.model) {
-      const shown = stopsToShow(w.model.stops, 1 / s, { keep: w.selected });
+      const shown = w.stopsShown = stopsToShow(w.model.stops, 1 / s, { keep: w.selected });
       w.stopMarks.forEach((m, i) => { if (shown.has(i)) m.removeAttribute('display'); else m.setAttribute('display', 'none'); });
     }
     // Zoomed out: your ride's vehicle only; zooming back in polls at once (`w.onZoomIn`).
@@ -518,6 +525,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     w.rideShown = null; // the point the ridden vehicle is drawn at in this draw
     const focused = svg.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
     w.model = model;
+    w.rideLines = rideLines(model);
     w.note = note;
     w.fits = model.fits;
     const p = mapPoint(model, here);
