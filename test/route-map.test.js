@@ -684,6 +684,41 @@ test('basemapNames: a town tries 6 then 12 px, up, down, right, left and the dia
   assert.deepEqual(o.box, { x0: own.x0, x1: own.x1, y0: own.y0 + 6, y1: own.y1 + 6 });
 });
 
+// The 17 spots a town tries, in order (px from its point).
+const SPOTS = [[0, 0],
+  [0, -6], [0, 6], [6, 0], [-6, 0], [4.2, -4.2], [-4.2, -4.2], [4.2, 4.2], [-4.2, 4.2],
+  [0, -12], [0, 12], [12, 0], [-12, 0], [8.4, -8.4], [-8.4, -8.4], [8.4, 8.4], [-8.4, 8.4]];
+
+// For each pair of spots, obstacles on every px that touches neither: the first spot left free wins.
+// A one-letter name (7.9 px wide) tells apart what a 31.6 px one can't, such as right from left.
+// (Up and down 6 px never can: between them they cover the spot itself.)
+test('basemapNames: the whole order of a town\'s spots', () => {
+  for (const name of ['A', 'Aaaa']) {
+    const own = nameBoxAt(town(name), namesView(), 0.01);
+    // As basemapNames judges a box off an obstacle: a 2 px gap.
+    const touches = ([dx, dy], p) => p.x0 < own.x1 + dx + 2 && p.x0 > own.x0 + dx - 2 && p.y0 < own.y1 + dy + 2 && p.y0 > own.y0 + dy - 2;
+    const px = [];
+    for (let x = 120; x <= 180; x++) for (let y = 270; y <= 330; y++) px.push({ x0: x, x1: x, y0: y, y1: y });
+    for (let i = 0; i < SPOTS.length; i++) {
+      for (let j = i; j < SPOTS.length; j++) {
+        const obstacles = px.filter(p => !touches(SPOTS[i], p) && !touches(SPOTS[j], p));
+        const want = SPOTS.find(s => !obstacles.some(p => touches(s, p)));
+        offsetIs(placedNames([town(name)], { obstacles })[name], want);
+      }
+    }
+  }
+});
+
+test('basemapNames: a town keeps 4.5 px off the ridden line itself, not off a leg\'s bounds', () => {
+  const at = leg => placedNames([town('Aaaa')], { lines: rideLines({ legs: [leg] }) }).Aaaa;
+  // The box ends 5.5 px below the middle.
+  offsetIs(at(across(9.5)), [0, -6]); // 4 px from the box
+  offsetIs(at(across(10.1)), [0, 0]); // 4.6 px
+  // Legs whose bounds hold the name, far from it: an L and a diagonal.
+  offsetIs(at(legPx([[-100, -100], [100, -100], [100, 100]])), [0, 0]);
+  offsetIs(at(legPx([[-100, -60], [100, 140]])), [0, 0]);
+});
+
 test('rideLines: the ridden part, faded legs included, a bus line\'s ends not, in pieces of 16 segments', () => {
   assert.deepEqual(rideLines(null), []);
   const at = legs => placedNames([town('Aaaa')], { lines: rideLines({ legs }) }).Aaaa;
