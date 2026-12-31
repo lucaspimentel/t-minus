@@ -1316,6 +1316,11 @@ maps (the sheet, the planner's options, the trip editor).
     "Boarding log", then the Server card and the Simulator.
   - Back from Pending notifications and the Boarding log returns to Developer. The list, the
     editor and Developer keep their scroll position.
+  - Back also returns focus to the row that opened the screen, without scrolling: the More row,
+    the editor's Options or leg row, "+ Add transit leg", Developer's row, the planner's From or
+    To. Save and Cancel return to the trip's row, or to "+ Plan a trip" for a new trip (a return
+    trip: the row of the trip it came from). A row that no longer exists gets nothing. After a
+    tap or click the row shows no focus ring (`data-quiet`); after a key press it does.
 - **Settings save at once** (app-wide fields, `saveSettings`): each change is stored immediately.
   A typed field (a number, the name, the API key) commits when it loses focus, and also before
   any change of screen, on Done, and when the page is hidden, so a tap on Back while it is
@@ -1398,7 +1403,9 @@ maps (the sheet, the planner's options, the trip editor).
   sub-screens, with their value on the right: "When to show", "Leave-by based on" (2+ legs),
   "Auto-bell" (where available); then "Add return trip" / "Delete trip". A sub-screen edits the
   form only: the trip's Save stores it and Cancel discards it. "When to show" has During a time
-  window (with From / Until), When I'm near its first stop, and Never (only when chosen). A trip
+  window (with From / Until), When I'm near its first stop, and Never (only when chosen). Picking
+  the window again brings back its last times while that editor is open (kept in editor state,
+  never stored or exported; a trip that had none starts at 6:00am-12:00pm). A trip
   with no legs shows a dashed box "No legs yet. Add the bus or train you take first." with a
   filled accent "+ Add transit leg", and Save is disabled until a leg exists. A new trip's
   name is suggested from its stops ("Oak Grove → State", first board stop → last drop-off)

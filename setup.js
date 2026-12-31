@@ -139,6 +139,9 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // The trip being edited: `idx` is its saved index (null for a new trip, inserted at `insertAt`).
   // `initial`: the form as opened (JSON), to tell whether Cancel discards edits (null: always).
   // `sub`: the open sub-screen (null | 'when' | 'timing' | 'autobell'); `legsEdit`: edit mode.
+  // Also on it, never in the form (so never saved or exported): `opener`, the list row's
+  // data-focus that Save and Cancel go back to, and `times`, the last time window while the
+  // trip shows another way.
   const editor = (idx, insertAt, form, messages = []) => {
     form.autoBell ??= { days: [], arriveBy: '' };
     return { idx, insertAt, form, messages, initial: JSON.stringify(form), sub: null, legsEdit: false };
@@ -190,6 +193,12 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   const drafts = new Map();
   let rendering = false; // inside render's replaceChildren: its blurs and focuses are not the user's
   let focusNext = null; // the data-focus to focus after the next render
+  // Back, Save or Cancel: focus goes back to the row that opened the screen (none left: nowhere).
+  // After a tap or click it takes no focus ring (`data-quiet`, until it loses focus).
+  let quietNext = false;
+  let byPointer = false; // the last click: a tap or a mouse, not a key
+  const onClick = e => { byPointer = e.detail > 0; };
+  const returnFocus = key => { focusNext = key; quietNext = byPointer; };
   const focusEl = key => root.querySelector(`[data-focus="${CSS.escape(key)}"]`);
 
   function commitField(key) {
@@ -419,7 +428,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   function openTrip(idx) {
     hideToast(); // a pending Undo would shift the index being edited
     go(() => {
-      editing = editor(idx, idx, tripToForm(savedTrips()[idx]));
+      editing = { ...editor(idx, idx, tripToForm(savedTrips()[idx])), opener: `trip:${savedTrips()[idx].id}:open` };
       listMessages = [];
     });
   }
@@ -438,7 +447,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     go(() => {
       const n = savedTrips().length;
       planner = null;
-      editing = { ...editor(null, n, emptyTrip(n)), origin };
+      editing = { ...editor(null, n, emptyTrip(n)), origin, opener: 'plan-trip' };
       listMessages = [];
     });
   }
@@ -592,7 +601,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     const text = () => lines.map(l => `${new Date(l.at).toISOString()} ${l.line}`).join('\n');
     return [
       h('div', { class: 'setup-head' },
-        h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(() => { boardingLog = null; }) }, 'Back'),
+        h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(() => { boardingLog = null; returnFocus('boarding-log'); }) }, 'Back'),
         h('b', {}, 'Boarding log'),
         h('button', { type: 'button', disabled: !lines.length, onclick: () => navigator.clipboard.writeText(text()).then(() => toast('Copied'), () => toast("Couldn't copy")) }, 'Copy')),
       b.error ? h('div', { class: 'msg err' }, `Couldn't load: ${b.error}`)
@@ -714,7 +723,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   function pendingScreen() {
     const p = pending;
     const head = h('div', { class: 'setup-head' },
-      h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(() => { pending = null; }) }, 'Back'),
+      h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(() => { pending = null; returnFocus('pending'); }) }, 'Back'),
       h('b', {}, 'Pending notifications'),
       h('button', { type: 'button', 'aria-label': 'Refresh', disabled: !!p.loading, onclick: loadPending }, '↻'));
     if (!p.data) {
@@ -826,7 +835,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // A sub-screen's header: Back, the title.
   const subHead = (title, back) => h('div', { class: 'setup-head' },
     h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(back) }, 'Back'), h('b', {}, title), h('span'));
-  const pageHead = title => subHead(title, () => { page = null; });
+  const pageHead = title => subHead(title, () => { returnFocus(`setup-${page}`); page = null; });
 
   function rideScreen() {
     const s = settings();
@@ -981,7 +990,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   function plannerScreen() {
     const p = planner;
     const head = h('div', { class: 'setup-head' },
-      h('button', { type: 'button', 'data-focus': 'cancel', onclick: () => { if (p.origin === 'main') onClose(); else go(() => { planner = null; }); } }, 'Cancel'),
+      h('button', { type: 'button', 'data-focus': 'cancel', onclick: () => { if (p.origin === 'main') onClose(); else go(() => { planner = null; returnFocus('plan-trip'); }); } }, 'Cancel'),
       h('b', {}, 'Plan a trip'), h('span'));
     if (!railNet) {
       loadRailNetwork().then(render).catch(e => { listMessages = errs([`Couldn't load stations: ${e.message || e}`]); render(); });
@@ -1011,7 +1020,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       go(() => {
         planner = null;
         const n = savedTrips().length;
-        editing = { ...editor(null, n, form), origin: p.origin };
+        editing = { ...editor(null, n, form), origin: p.origin, opener: 'plan-trip' };
         editing.initial = null; // Cancel asks before dropping a planned trip
       });
     };
@@ -1103,9 +1112,10 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       editing.messages = errs(errors.map(m => (m.startsWith(own) ? m.slice(own.length) : m)));
       return render();
     }
-    const fromMain = editing.origin === 'main';
+    const { origin, opener } = editing;
     editing = null;
-    if (fromMain) return onClose({ show: pos, note: dup ? `Trip saved · same legs as '${dup.name}'` : null }); // the main screen shows the new trip
+    if (origin === 'main') return onClose({ show: pos, note: dup ? `Trip saved · same legs as '${dup.name}'` : null }); // the main screen shows the new trip
+    returnFocus(opener);
     if (dup) listMessages = [...listMessages, info(`Same legs as '${dup.name}'`)];
     render();
   }
@@ -1124,14 +1134,15 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     // With no trips there is no list to go back to (back to the main screen's empty state), nor
     // from a trip planned on the main screen.
     if (!savedTrips().length || editing.origin === 'main') { editing = null; return onClose(); }
-    const { idx, insertAt, form, initial } = editing;
+    const { idx, insertAt, form, initial, opener, times } = editing;
     const changed = JSON.stringify(form) !== initial;
     editing = null;
+    returnFocus(opener);
     render();
     if (changed) {
       toast('Edits discarded', 'Undo', () => {
         go(() => {
-          editing = { idx, insertAt, form, initial, messages: [], sub: null, legsEdit: false };
+          editing = { idx, insertAt, form, initial, opener, times, messages: [], sub: null, legsEdit: false };
           picker = planner = pending = boardingLog = null;
           page = null;
           loadNames();
@@ -1172,6 +1183,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     commitDrafts(); // typed meanwhile: into the old form, not the new screen
     editing = {
       idx: null, insertAt: idx + 1, form: back, initial: null, sub: null, legsEdit: false, // a generated draft: Cancel offers Undo
+      opener: ed.opener,
       messages: [info(`Return trip for "${form.name}".` +
         (replaced.length ? ` Matched stops across the street: ${replaced.join('; ')}.` : '') + ' Review it, then Save.')],
     };
@@ -1325,13 +1337,14 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   }
 
   // The editor's sub-screens change the form only: Save stores it, Cancel discards it.
-  const editorHead = title => subHead(title, () => { editing.sub = null; });
+  const editorHead = title => subHead(title, () => { returnFocus(`trip-${editing.sub}`); editing.sub = null; });
 
   function whenScreen() {
     const t = editing.form;
     const mode = t.window ? 'window' : t.near ? 'near' : 'never';
     const setMode = m => {
-      t.window = m === 'window' ? (t.window ?? { from: '06:00', to: '12:00' }) : null;
+      if (t.window) editing.times = t.window; // picked again, the same times
+      t.window = m === 'window' ? (editing.times ?? { from: '06:00', to: '12:00' }) : null;
       t.near = m === 'near';
       if (t.near) askLocation();
       render();
@@ -1781,7 +1794,11 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       const prev = { search: null, to: 'search', board: 'search', alight: 'board', also: 'alight' }[picker.step];
       // The nearby list goes back to the plain first-leg list.
       if (picker.step === 'search' && picker.me && !picker.allRoutes) picker = { ...picker, me: null, here: null, query: '' };
-      else if (prev) { picker = { ...picker, step: prev, query: '' }; } else { picker = null; }
+      else if (prev) { picker = { ...picker, step: prev, query: '' }; } else {
+        const { planField, legIdx } = picker;
+        returnFocus(planField ? `plan-${planField}` : legIdx == null ? 'add-leg' : `leg:${legIdx}:open`);
+        picker = null;
+      }
       render();
     };
     const head = h('div', { class: 'setup-head' },
@@ -1840,7 +1857,9 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     const active = root.contains(document.activeElement) ? document.activeElement : null;
     const focusKey = focusNext ?? (same && !picker ? active?.dataset.focus : null);
     const selection = !focusNext && focusKey && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+    const quiet = focusNext ? quietNext : !!focusKey && active.hasAttribute('data-quiet');
     focusNext = null;
+    quietNext = false;
     rendering = true;
     try {
       root.replaceChildren(...screenContent().flat(2).filter(Boolean));
@@ -1848,6 +1867,10 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       if (busy && (editing || page === 'data')) for (const el of root.querySelectorAll('button, input, textarea')) el.disabled = true;
       const target = focusKey ? focusEl(focusKey) : null;
       if (target) {
+        if (quiet) {
+          target.setAttribute('data-quiet', '');
+          target.addEventListener('blur', () => target.removeAttribute('data-quiet'), { once: true });
+        }
         target.focus({ preventScroll: true });
         target.sync?.();
         if (selection) target.setSelectionRange(...selection);
@@ -1868,6 +1891,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   const onHide = () => { if (document.visibilityState === 'hidden') commitDrafts(); };
   document.addEventListener('visibilitychange', onHide);
   window.addEventListener('pagehide', commitDrafts);
+  root.addEventListener('click', onClick, true);
 
   root.hidden = false;
   loadNames();
@@ -1880,6 +1904,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       closed = true;
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', commitDrafts);
+      root.removeEventListener('click', onClick, true);
       drafts.clear();
       planner = null; pending = null; boardingLog = null; permissions = null; loadBoardingLog = null; root.hidden = true; root.replaceChildren();
     },

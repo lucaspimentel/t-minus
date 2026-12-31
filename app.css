@@ -225,6 +225,7 @@
     font: inherit; text-align: inherit; cursor: inherit; border-radius: 6px;
   }
   :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  [data-quiet]:focus-visible { outline: none; } /* focus put back after a tap (setup's Back) */
   .row-toggle:focus-visible { outline-offset: 4px; }
   .sr-only {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;

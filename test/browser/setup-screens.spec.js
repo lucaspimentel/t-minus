@@ -390,3 +390,119 @@ test('quick taps on "Early at the stop" send the auto-bells once, with the last 
   expect(puts[1].stopSlackMinutes).toBe(slack);
   expect(await page.evaluate(() => window.asked)).toBe(0);
 });
+
+const whenTimes = page => Promise.all(['From', 'Until'].map(l => setup(page).getByLabel(l, { exact: true }).inputValue()));
+const pickWhen = (page, label) => setup(page).getByLabel(label).check();
+
+test('"When to show" brings back its times while the editor is open, and never stores them', async ({ page }) => {
+  await open(page);
+  await openTrip(page);
+  const when = setup(page).locator('#trip-when');
+  await when.click();
+  await setup(page).getByLabel('From', { exact: true }).fill('07:15');
+  await setup(page).getByLabel('Until', { exact: true }).fill('09:45');
+  await pickWhen(page, 'Never (only when chosen)');
+  await pickWhen(page, "When I'm near its first stop");
+  await back(page);
+  await when.click();
+  await pickWhen(page, 'During a time window');
+  expect(await whenTimes(page)).toEqual(['07:15', '09:45']);
+  // The return trip has no window: it starts at the default.
+  await pickWhen(page, 'Never (only when chosen)');
+  await back(page);
+  await button(page, 'Add return trip').click();
+  await when.click();
+  await pickWhen(page, 'During a time window');
+  expect(await whenTimes(page)).toEqual(['06:00', '12:00']);
+  await back(page);
+  await button(page, 'Cancel').click();
+  // Saved as "Never": no times are stored, and reopening starts at the default.
+  await openTrip(page);
+  await when.click();
+  await pickWhen(page, 'Never (only when chosen)');
+  await back(page);
+  await button(page, 'Save').click();
+  await expect(button(page, '+ Plan a trip')).toBeVisible();
+  const trip = (await stored(page)).trips[0];
+  expect(trip.window ?? null).toBeNull();
+  expect(JSON.stringify(trip)).not.toMatch(/times|opener|\d\d:\d\d/);
+  await openTrip(page);
+  await when.click();
+  await pickWhen(page, 'During a time window');
+  expect(await whenTimes(page)).toEqual(['06:00', '12:00']);
+});
+
+// Focus on `row`, with or without its ring.
+async function focusedRow(page, row, ring) {
+  await expect(row).toBeFocused();
+  expect(await row.evaluate(el => getComputedStyle(el).outlineStyle), 'focus ring').toBe(ring ? 'solid' : 'none');
+}
+
+test('Back returns focus to the row that opened the screen', async ({ page }) => {
+  await page.addInitScript(AUTO_BELL_STUB);
+  await page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+  await open(page);
+  for (const id of ['ride', 'data', 'developer']) {
+    await openSetupPage(page, id);
+    await back(page);
+    await focusedRow(page, setup(page).locator(`#setup-${id}`), false);
+  }
+  await openSetupPage(page, 'developer');
+  await button(page, 'Pending notifications').click();
+  await back(page);
+  await focusedRow(page, button(page, 'Pending notifications'), false);
+  await back(page);
+  await openTrip(page);
+  for (const id of ['when', 'timing', 'autobell']) {
+    await setup(page).locator(`#trip-${id}`).click();
+    await back(page);
+    await focusedRow(page, setup(page).locator(`#trip-${id}`), false);
+  }
+  const leg = setup(page).locator('.leg-item').nth(1);
+  await leg.click();
+  while (await setup(page).locator('#picker-search').count()) await back(page);
+  await focusedRow(page, leg, false);
+  await button(page, '+ Add transit leg').click();
+  while (await setup(page).locator('#picker-search').count()) await back(page);
+  await focusedRow(page, button(page, '+ Add transit leg'), false);
+});
+
+test('Save and Cancel return focus to the trip\'s row; after a key press it shows a ring', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  const trips = [0, 1, 2, 3].flatMap(i => CONFIG.trips.map(t => ({ ...t, id: `${t.id}${i}`, name: `${t.name} ${i}` })));
+  await open(page, { config: { ...CONFIG, trips } });
+  const row = i => setup(page).locator('.trip-row .item').nth(i);
+  await row(6).click();
+  await button(page, 'Cancel').click();
+  await focusedRow(page, row(6), false);
+  // The list comes back where it was left, not where focusing the row would put it.
+  await row(7).evaluate(el => { window.scrollTo(0, 0); el.click(); });
+  await button(page, 'Save').click();
+  await focusedRow(page, row(7), false);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await row(1).focus();
+  await page.keyboard.press('Enter');
+  await button(page, 'Cancel').focus();
+  await page.keyboard.press('Enter');
+  await focusedRow(page, row(1), true);
+  // A deleted trip has no row: nothing is focused.
+  await row(1).click();
+  await button(page, 'Delete trip').click();
+  await expect(button(page, '+ Plan a trip')).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+});
+
+// Chromium draws no ring after a click anyway. A modifier key makes it match :focus-visible, as
+// an engine that rings focus put back by script would: `data-quiet` still keeps the ring off.
+test('the row focused after a tap stays without a ring until it loses focus', async ({ page }) => {
+  await open(page);
+  await openSetupPage(page, 'ride');
+  await back(page);
+  const row = setup(page).locator('#setup-ride');
+  await page.keyboard.press('Shift');
+  expect(await row.evaluate(el => el.matches(':focus-visible'))).toBe(true);
+  await focusedRow(page, row, false);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await focusedRow(page, row, true);
+});
