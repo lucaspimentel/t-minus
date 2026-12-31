@@ -2,7 +2,7 @@
 // route map widget and the base map. No app state: callers pass in what varies.
 import {
   DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, mapObstacles, rideLines, rideStopBoxes, roadShields, highwayShields, shieldWidth, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
-} from './core.js?v=25dfc5b14e';
+} from './core.js?v=a7591fb90a';
 
 export function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -218,17 +218,17 @@ export function basemapGroup(layers) {
   // The shields, sized in px like the names: the interstates' (2026-12-23), placed by roadShields,
   // then the other highways' (2026-12-30), placed by highwayShields: a US route's is the
   // interstates' shape in white, a state route's a white rect.
-  const shield = (cls, road, n, state = false) => {
-    const m = svgEl('g', { class: cls, 'data-road': road, display: 'none' }), h = shieldWidth(n) / 2;
-    m.append(state
+  const shield = (road, n, kind = '') => {
+    const m = svgEl('g', { class: `map-shield ${kind}`.trim(), 'data-road': road, display: 'none' }), h = shieldWidth(n) / 2;
+    m.append(kind === 'state'
       ? svgEl('rect', { x: -h, y: -7.5, width: 2 * h, height: 15, rx: 3 })
       : svgEl('path', { d: `M${-h + 1} -8Q${-h / 2} -6 0 -8Q${h / 2} -6 ${h - 1} -8Q${h + 3} 3 0 10Q${-h - 3} 3 ${-h + 1} -8Z` }),
     svgEl('text', { y: 3.5 }, n));
     g.append(m);
     return m;
   };
-  const shields = layers.roads.map(r => shield('map-shield', r.n, r.n));
-  const highwayMarks = layers.highways.map(h => shield(`map-shield ${h.kind}`, h.id, h.n, h.kind === 'state'));
+  const shields = layers.roads.map(r => shield(r.n, r.n));
+  const highwayMarks = layers.highways.map(h => shield(h.id, h.n, h.kind));
   return { g, names: layers.names, marks, roads: layers.roads, shields, highways: layers.highways, highwayMarks };
 }
 

@@ -149,6 +149,7 @@ const bbox = pts => pts.reduce(([w, s, e, n], [x, y]) => [Math.min(w, x), Math.m
 const pad = ([w, s, e, n], dLon, dLat) => [w - dLon, s - dLat, e + dLon, n + dLat].map(round);
 const enc = pts => encodePolyline(pts.map(([lon, lat]) => ({ lat, lon })));
 const dec = str => decodePolyline(str).map(p => [p.lon, p.lat]);
+const linesOf = g => (!g ? [] : g.type === 'LineString' ? [g.coordinates] : g.coordinates);
 const ringOk = r => r.length >= 3 && ringArea(r) * 1e6 >= 2000;
 
 // The stops of every pattern of these routes: [lon, lat].
@@ -235,7 +236,7 @@ const named = (list, nameOf) => list.map(f => ({ name: nameOf(f), polygons: poly
 const waterSpots = groupNear(named(lakeFeatures, f => cleanName(f.properties.NAME, NAME_FIX)), NEAR_M).map(g => ({ name: g.name, spot: labelSpot(g.polygons) }));
 for (const { name, spot } of waterSpots) features.push(featureOf(name, 'w', spot));
 const riverFeatures = await arcgis(`${HYDRO}/1/query`, detail, { outFields: 'OBJECTID' });
-const rivers = tierLines(riverFeatures.flatMap(f => (f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates)), TIERS).map(enc);
+const rivers = tierLines(riverFeatures.flatMap(f => linesOf(f.geometry)), TIERS).map(enc);
 
 // 4b. Green areas: public open space (not farms, water supply, flood control or underwater; the
 // Public Garden is "Other"), sites of MIN_GREEN_ACRES or more, merged into one outline.
@@ -315,7 +316,7 @@ const byRoad = new Map();
 for (const f of await arcgis(ROADS, box, { where: "RTTYP='I'", outFields: 'BASENAME' })) {
   const n = f.properties.BASENAME ?? '', g = f.geometry;
   if (!/^\d+$/.test(n) || !g) continue;
-  byRoad.set(n, [...(byRoad.get(n) ?? []), ...(g.type === 'LineString' ? [g.coordinates] : g.coordinates)]);
+  byRoad.set(n, [...(byRoad.get(n) ?? []), ...linesOf(g)]);
 }
 const ROAD_TIERS = [...TIERS, { rects: outsideStrips(box, detail), eps: COARSE_M }];
 const roads = [...byRoad].sort(([a], [b]) => a - b)
@@ -325,11 +326,10 @@ if (!roads.length) throw new Error('no interstates');
 // 7b. The other highways (2026-12-30): { n, k, p, shared? } in HIGHWAYS' order. Cut out where
 // they run along an interstate, the cut ends joined to the interstates as drawn (so they touch at
 // every tier). `shared` (128 only): the stretch it shares with I-95, for placing its shield.
-const sources = new Map();
+const sources = new Map(), numbers = [...new Set(HIGHWAYS.map(h => `'${h.n}'`))].join(',');
 for (const url of [ROADS, SECONDARY]) {
-  sources.set(url, await arcgis(url, box, { where: "RTTYP IN ('U','S') AND BASENAME IN ('1','2','3','24','128')", outFields: 'BASENAME,NAME,RTTYP' }));
+  sources.set(url, await arcgis(url, box, { where: `RTTYP IN ('U','S') AND BASENAME IN (${numbers})`, outFields: 'BASENAME,NAME,RTTYP' }));
 }
-const linesOf = g => (!g ? [] : g.type === 'LineString' ? [g.coordinates] : g.coordinates);
 const rawInterstates = lineIndex([...byRoad.values()].flat());
 const drawnInterstates = lineIndex(roads.flatMap(r => r.p.map(dec)));
 const highways = HIGHWAYS.map(({ n, k, parts, shared }) => {

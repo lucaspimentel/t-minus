@@ -255,12 +255,12 @@ export function boxesNear(a, b, m) {
   const { kx, ky } = toMeters((a[1] + a[3]) / 2), dx = m / kx, dy = m / ky;
   return !(a[0] - dx > b[2] || b[0] - dx > a[2] || a[1] - dy > b[3] || b[1] - dy > a[3]);
 }
-// The distance in meters from point p to segment ab (lon/lat, scaled by k).
-function segDist(p, a, b, { kx, ky }) {
-  const ax = a[0] * kx, ay = a[1] * ky, bx = b[0] * kx - ax, by = b[1] * ky - ay, px = p[0] * kx - ax, py = p[1] * ky - ay;
+// The point of segment ab nearest to p (lon/lat, scaled by k): { d (meters), t (0 to 1 along ab) }.
+function onSegment(p, a, b, { kx, ky }) {
+  const bx = (b[0] - a[0]) * kx, by = (b[1] - a[1]) * ky, px = (p[0] - a[0]) * kx, py = (p[1] - a[1]) * ky;
   const len = bx * bx + by * by;
   const t = len ? Math.max(0, Math.min(1, (px * bx + py * by) / len)) : 0;
-  return Math.hypot(px - t * bx, py - t * by);
+  return { d: Math.hypot(px - t * bx, py - t * by), t };
 }
 const INDEX_SEGMENTS = 16;
 
@@ -275,29 +275,26 @@ export function lineIndex(lines) {
     }
   }
   return (p, max) => {
-    const { kx, ky } = toMeters(p[1]);
+    const k = toMeters(p[1]);
     let best = max, found = null;
     for (const { pts, box: [w, s, e, n] } of chunks) {
-      if (Math.hypot(Math.max(0, w - p[0], p[0] - e) * kx, Math.max(0, s - p[1], p[1] - n) * ky) >= best) continue;
+      if (Math.hypot(Math.max(0, w - p[0], p[0] - e) * k.kx, Math.max(0, s - p[1], p[1] - n) * k.ky) >= best) continue;
       for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], b = pts[i];
-        const bx = (b[0] - a[0]) * kx, by = (b[1] - a[1]) * ky, px = (p[0] - a[0]) * kx, py = (p[1] - a[1]) * ky;
-        const len = bx * bx + by * by;
-        const t = len ? Math.max(0, Math.min(1, (px * bx + py * by) / len)) : 0;
-        const d = Math.hypot(px - t * bx, py - t * by);
-        if (d < best) { best = d; found = at(a, b, t); }
+        const { d, t } = onSegment(p, pts[i - 1], pts[i], k);
+        if (d < best) { best = d; found = at(pts[i - 1], pts[i], t); }
       }
     }
     return found && { d: best, p: found };
   };
 }
 
-const lineMeters = l => l.slice(1).reduce((m, b, i) => {
+// A line's length in meters.
+export const lineMeters = l => l.slice(1).reduce((m, b, i) => {
   const { kx, ky } = toMeters(b[1]);
   return m + Math.hypot((b[0] - l[i][0]) * kx, (b[1] - l[i][1]) * ky);
 }, 0);
 // The line with points no more than `step` meters apart, its own vertices kept.
-function densify(line, step) {
+export function densify(line, step) {
   const out = line.slice(0, 1);
   for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i], n = Math.ceil(lineMeters([a, b]) / step);
@@ -308,18 +305,19 @@ function densify(line, step) {
 }
 
 // A line cut where it runs along others (`nearest`: their lineIndex): → { off: [line], along:
-// [line] }. Along: within `near` meters, for `run` meters or more, or up to one of the line's
-// ends; a shorter near run with the line going on both sides is a crossing. Each `off` part
-// reaches one point into the near run beside it, so its cut end lies within `near`.
-export function splitAlong(line, nearest, { near = 20, run = 500, step = 20 } = {}) {
-  const pts = densify(line, step);
+// [line] }. Along: within 20 m, for 500 m or more, or up to one of the line's ends; a shorter
+// near run with the line going on both sides is a crossing. Each `off` part
+// reaches one point into the near run beside it, so its cut end lies within 20 m.
+const ALONG_METERS = 20, ALONG_MIN_RUN = 500, ALONG_STEP = 20;
+export function splitAlong(line, nearest) {
+  const pts = densify(line, ALONG_STEP);
   const runs = [];
   pts.forEach((p, i) => {
-    const on = nearest(p, near) != null;
+    const on = nearest(p, ALONG_METERS) != null;
     if (runs.at(-1)?.on === on) runs.at(-1).to = i + 1;
     else runs.push({ on, from: i, to: i + 1 });
   });
-  runs.forEach((r, k) => { if (r.on && k > 0 && k < runs.length - 1 && lineMeters(pts.slice(r.from, r.to)) < run) r.on = false; });
+  runs.forEach((r, k) => { if (r.on && k > 0 && k < runs.length - 1 && lineMeters(pts.slice(r.from, r.to)) < ALONG_MIN_RUN) r.on = false; });
   const merged = [];
   for (const r of runs) {
     if (merged.at(-1)?.on === r.on) merged.at(-1).to = r.to;
@@ -334,15 +332,16 @@ export function splitAlong(line, nearest, { near = 20, run = 500, step = 20 } = 
 }
 
 // Lines with their ends joined to the others (`nearest`: the others' lineIndex): an end within
-// `always` meters, or within `dangling` meters with no other line of `lines` ending within `same`
-// meters of it, gets the nearest point as one more vertex.
-export function joinEnds(lines, nearest, { always = 60, dangling = 600, same = 2 } = {}) {
+// 60 m, or within 600 m with no other line of `lines` ending within 2 m of it, gets the nearest
+// point as one more vertex.
+const JOIN_METERS = 60, JOIN_DANGLING_METERS = 600, SAME_END_METERS = 2;
+export function joinEnds(lines, nearest) {
   const ends = lines.map(l => [l[0], l.at(-1)]);
-  const met = (p, k) => ends.some((other, i) => i !== k && other.some(q => lineMeters([p, q]) <= same));
+  const met = (p, k) => ends.some((other, i) => i !== k && other.some(q => lineMeters([p, q]) <= SAME_END_METERS));
   return lines.map((l, k) => {
     const [a, b] = ends[k].map(end => {
-      const hit = nearest(end, dangling);
-      return hit && (hit.d <= always || !met(end, k)) ? [hit.p] : [];
+      const hit = nearest(end, JOIN_DANGLING_METERS);
+      return hit && (hit.d <= JOIN_METERS || !met(end, k)) ? [hit.p] : [];
     });
     return [...a, ...l, ...b];
   });
@@ -350,7 +349,7 @@ export function joinEnds(lines, nearest, { always = 60, dangling = 600, same = 2
 
 // True when some vertex of one outer ring lies within `nearM` meters of the other's edges.
 function ringsNear(r1, r2, nearM, k) {
-  const near = (ra, rb) => ra.some(p => rb.some((q, i) => i > 0 && segDist(p, rb[i - 1], q, k) <= nearM));
+  const near = (ra, rb) => ra.some(p => rb.some((q, i) => i > 0 && onSegment(p, rb[i - 1], q, k).d <= nearM));
   return near(r1, r2) || near(r2, r1);
 }
 // Same-name pieces that touch or lie within `nearM` meters of each other, as one item each.

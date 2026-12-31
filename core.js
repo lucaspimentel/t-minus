@@ -5631,18 +5631,21 @@ export function encodePolyline(points) {
 const BASE_LINE_ORDER = ['cr', 'sl', 'rt'];
 const SHIELD_STEP_METERS = 100; // between shield candidates along a road
 const SHARED_METERS = 60; // an interstate's candidate this near a shared stretch is on it
-const SEGMENT_CHUNK = 16;
-// Lines ([{ x, y }]) → (x, y, max) => the distance to the nearest of their segments, or `max` when
-// none is nearer. Segments in chunks with bounds, so a far chunk is skipped whole.
-function segmentIndex(lines) {
-  const chunks = [];
-  for (const l of lines) {
-    for (let i = 0; i + 1 < l.length; i += SEGMENT_CHUNK) {
-      const pts = l.slice(i, i + SEGMENT_CHUNK + 1);
-      const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
-      chunks.push({ pts, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
-    }
+const LINE_PIECE_SEGMENTS = 16;
+// A line ([{ x, y }]) in pieces of up to 16 segments that share end points, with their bounds.
+function linePieces(line) {
+  const out = [];
+  for (let i = 0; i + 1 < line.length; i += LINE_PIECE_SEGMENTS) {
+    const pts = line.slice(i, i + LINE_PIECE_SEGMENTS + 1);
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    out.push({ pts, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
   }
+  return out;
+}
+// Lines ([{ x, y }]) → (x, y, max) => the distance to the nearest of their segments, or `max` when
+// none is nearer. A piece too far by its bounds is skipped whole.
+function segmentIndex(lines) {
+  const chunks = lines.flatMap(linePieces);
   return (x, y, max = Infinity) => {
     let best = max * max;
     for (const c of chunks) {
@@ -5711,16 +5714,16 @@ export function basemapLayers(base, origin) {
     }
     return pieces.length ? { xy: Float64Array.from(xy), pieces, shapes } : null;
   };
-  const roads = [], interstates = new Map(); // number → its lines, for the highways
+  const roads = [], interstateLines = [];
   for (const r of Array.isArray(base.roads) ? base.roads : []) {
-    if (typeof r?.n !== 'string' || !/^\d{1,3}$/.test(r.n) || !Array.isArray(r.p) || interstates.has(r.n)) continue;
+    if (typeof r?.n !== 'string' || !/^\d{1,3}$/.test(r.n) || !Array.isArray(r.p) || roads.some(x => x.n === r.n)) continue;
     const c = candidatesOf(r.p);
     if (!c) continue;
     roads.push({ n: r.n, d: path(r.p, false), xy: c.xy, pieces: c.pieces });
-    interstates.set(r.n, c.shapes);
+    interstateLines.push(...c.shapes);
   }
   const highways = [];
-  const near = segmentIndex([...interstates.values()].flat());
+  const near = segmentIndex(interstateLines);
   for (const h of Array.isArray(base.highways) ? base.highways : []) {
     if (typeof h?.n !== 'string' || !/^\d{1,3}$/.test(h.n) || (h.k !== 'u' && h.k !== 's') || !Array.isArray(h.p)) continue;
     const id = h.k + h.n;
@@ -5777,22 +5780,12 @@ const TOWN_OFFSETS = [[0, 0], ...[6, 12].flatMap(r => {
 })];
 // How far names keep from the ridden line's middle: half its drawn width (5 px) plus the gap.
 const RIDE_CLEAR_PX = 5 / 2 + NAME_GAP_PX;
-const LINE_PIECE_SEGMENTS = 16;
 
 // The part of the trip you ride, for the names to keep off: each leg but a bus line's faded ends
 // (`off`; finished legs stay) in pieces of up to 16 segments that share end points, with their
 // bounds (meters). Built once per model.
 export function rideLines(model) {
-  const out = [];
-  for (const leg of model?.legs ?? []) {
-    if (leg.off) continue;
-    for (let i = 0; i + 1 < leg.path.length; i += LINE_PIECE_SEGMENTS) {
-      const pts = leg.path.slice(i, i + LINE_PIECE_SEGMENTS + 1);
-      const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
-      out.push({ pts, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
-    }
-  }
-  return out;
+  return (model?.legs ?? []).filter(leg => !leg.off).flatMap(leg => linePieces(leg.path));
 }
 // The ridden part's intermediate stops that are drawn (`shown`: stopsToShow's), as boxes (px) for
 // the town names to keep off. Main stops are in mapObstacles.
@@ -5893,28 +5886,44 @@ export function mapObstacles(model, view, ppm, selected = null) {
   }
   return out;
 }
+// One frame's shields, placed one after another in `view` (meters) on a `width` × `height` px map:
+// each fully inside the map, off `taken` and off the ones before it. `px`: a candidate's point in
+// px; `free`: whether a box may be placed; `fill`: one shield per road of `list` where possible,
+// boxed by `boxOf`, first those whose kept candidate (`keptOf`) is still allowed, then the rest at
+// the allowed candidate nearest the view's middle; `okFor(road)` may refuse candidates; `put` gets
+// each answer. Null without a view or a size.
+const SHIELD_MARGIN_PX = 4;
+function shieldPlacer(view, { width, height }, taken) {
+  if (!view || !(width > 0) || !(height > 0)) return null;
+  const ppm = width / view.w, placed = [...taken];
+  const px = (r, i) => [(r.xy[2 * i] - view.x) * ppm, (r.xy[2 * i + 1] - view.y) * ppm];
+  const free = b => boxInMap(b, { width, height }, SHIELD_MARGIN_PX) && !placed.some(p => boxesTouch(p, b));
+  const fill = (list, { boxOf, keptOf, put, okFor = () => () => true }) => {
+    const allowedFor = r => { const ok = okFor(r); return i => ok(i) && free(boxOf(r, ...px(r, i))); };
+    const place = (r, i) => { placed.push(boxOf(r, ...px(r, i))); put(r, i); };
+    const rest = [];
+    for (const r of list) {
+      const i = keptOf(r);
+      if (Number.isInteger(i) && i >= 0 && i < r.xy.length / 2 && allowedFor(r)(i)) place(r, i);
+      else rest.push(r);
+    }
+    for (const r of rest) {
+      const best = nearestCandidate(r, view, height / ppm, allowedFor(r));
+      if (best >= 0) place(r, best);
+    }
+  };
+  return { ppm, placed, px, free, fill };
+}
 // The interstates' shields in `view` (meters) on a `width` × `height` px map: at most one per
 // road, fully inside the map, off the boxes in `taken` (names, stops, buttons: they win) and off
 // each other. A shield stays where it was (`kept`, the last answer) while that spot is visible
 // and free, so it doesn't slide along the road during a pan; otherwise it goes to the free
 // candidate nearest the view's middle. → Map(n → candidate index), without the roads that have none.
-export function roadShields(roads, view, { width, height }, { taken = [], kept = new Map(), margin = 4 } = {}) {
+export function roadShields(roads, view, size, { taken = [], kept = new Map() } = {}) {
   const out = new Map();
-  if (!view || !(width > 0) || !(height > 0)) return out;
-  const ppm = width / view.w;
-  const placed = [...taken];
-  const boxAt = (r, i) => shieldBox(r.n, (r.xy[2 * i] - view.x) * ppm, (r.xy[2 * i + 1] - view.y) * ppm);
-  const free = b => boxInMap(b, { width, height }, margin) && !placed.some(p => boxesTouch(p, b));
-  const place = (r, i) => { out.set(r.n, i); placed.push(boxAt(r, i)); };
-  for (const r of roads) {
-    const i = kept.get(r.n);
-    if (Number.isInteger(i) && i >= 0 && i < r.xy.length / 2 && free(boxAt(r, i))) place(r, i);
-  }
-  for (const r of roads) {
-    if (out.has(r.n)) continue;
-    const best = nearestCandidate(r, view, height / ppm, i => free(boxAt(r, i)));
-    if (best >= 0) place(r, best);
-  }
+  shieldPlacer(view, size, taken)?.fill(roads, {
+    boxOf: (r, cx, cy) => shieldBox(r.n, cx, cy), keptOf: r => kept.get(r.n), put: (r, i) => out.set(r.n, i),
+  });
   return out;
 }
 // The road's candidate that `ok` allows nearest the view's middle (`tall`: the view's height in
@@ -5951,49 +5960,34 @@ export function highwayBox(h, cx, cy) {
 // the kept one while free, else the nearest to the view's middle. → Map(id → { x, y (meters),
 // dx (px from there), i (the candidate; the interstate's when paired), side ('right' | 'left'
 // when paired, else null) }), without the highways that have none.
-export function highwayShields(highways, roads, roadAt, view, { width, height }, { taken = [], kept = new Map(), margin = 4 } = {}) {
+export function highwayShields(highways, roads, roadAt, view, size, { taken = [], kept = new Map() } = {}) {
   const out = new Map();
-  if (!view || !(width > 0) || !(height > 0)) return out;
-  const ppm = width / view.w;
-  const boxAt = (make, r, i, dx = 0) => make((r.xy[2 * i] - view.x) * ppm + dx, (r.xy[2 * i + 1] - view.y) * ppm);
-  const interstate = n => roads.find(r => r.n === n);
-  const placed = [...taken];
-  for (const [n, i] of roadAt) {
-    const r = interstate(n);
-    if (r) placed.push(boxAt((x, y) => shieldBox(n, x, y), r, i));
-  }
-  const free = b => boxInMap(b, { width, height }, margin) && !placed.some(p => boxesTouch(p, b));
-  const place = (h, r, i, dx, side) => {
-    out.set(h.id, { x: r.xy[2 * i], y: r.xy[2 * i + 1], dx, i, side });
-    placed.push(boxAt((x, y) => highwayBox(h, x, y), r, i, dx));
-  };
+  const placer = shieldPlacer(view, size, taken);
+  if (!placer) return out;
+  const { ppm, placed, px, free, fill } = placer;
+  const put = (h, r, i, dx, side) => out.set(h.id, { x: r.xy[2 * i], y: r.xy[2 * i + 1], dx, i, side });
+  for (const r of roads) if (roadAt.has(r.n)) placed.push(shieldBox(r.n, ...px(r, roadAt.get(r.n))));
   for (const h of highways) {
-    const j = h.beside && roadAt.get(h.beside.n), r = h.beside && interstate(h.beside.n);
-    if (j == null || !r || !h.beside.on[j]) continue;
-    const last = kept.get(h.id), sides = last?.side === 'left' && last.i === j ? ['left', 'right'] : ['right', 'left'];
-    const apart = shieldWidth(r.n) / 2 + 1 + shieldWidth(h.n) / 2 + 1 + PAIR_GAP_PX;
-    for (const side of sides) {
-      const dx = side === 'right' ? apart : -apart;
-      if (!free(boxAt((x, y) => highwayBox(h, x, y), r, j, dx))) continue;
-      place(h, r, j, dx, side);
-      break;
-    }
+    const j = roadAt.get(h.beside?.n);
+    if (j == null || !h.beside.on[j]) continue;
+    const r = roads.find(x => x.n === h.beside.n), last = kept.get(h.id), [cx, cy] = px(r, j);
+    const apart = shieldBox(r.n, 0, 0).x1 + highwayBox(h, 0, 0).x1 + PAIR_GAP_PX;
+    const dxs = last?.side === 'left' && last.i === j ? [-apart, apart] : [apart, -apart];
+    const dx = dxs.find(d => free(highwayBox(h, cx + d, cy)));
+    if (dx == null) continue;
+    placed.push(highwayBox(h, cx + dx, cy));
+    put(h, r, j, dx, dx > 0 ? 'right' : 'left');
   }
   // A spot on the highway's own line: the circle around its box stays off the interstates' lines.
-  const allowed = h => {
-    const need = Math.hypot(shieldWidth(h.n) / 2 + 1, h.kind === 'us' ? 11 : STATE_HALF_HEIGHT) + 1 + NAME_GAP_PX;
-    return i => h.clear[i] * ppm >= need && free(boxAt((x, y) => highwayBox(h, x, y), h, i));
-  };
-  for (const h of highways) {
-    const last = kept.get(h.id);
-    if (out.has(h.id) || last?.side !== null) continue;
-    if (Number.isInteger(last.i) && last.i >= 0 && last.i < h.xy.length / 2 && allowed(h)(last.i)) place(h, h, last.i, 0, null);
-  }
-  for (const h of highways) {
-    if (out.has(h.id)) continue;
-    const best = nearestCandidate(h, view, height / ppm, allowed(h));
-    if (best >= 0) place(h, h, best, 0, null);
-  }
+  fill(highways.filter(h => !out.has(h.id)), {
+    boxOf: highwayBox,
+    keptOf: h => { const last = kept.get(h.id); return last?.side === null ? last.i : null; },
+    put: (h, i) => put(h, h, i, 0, null),
+    okFor: h => {
+      const { x1, y1 } = highwayBox(h, 0, 0), need = Math.hypot(x1, y1) + 1 + NAME_GAP_PX;
+      return i => h.clear[i] * ppm >= need;
+    },
+  });
   return out;
 }
 

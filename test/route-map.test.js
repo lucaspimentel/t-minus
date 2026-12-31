@@ -809,6 +809,7 @@ test('basemapLayers: a shield candidate is the same place whatever the map\'s or
   for (const i of [0, 200, ra.xy.length / 2 - 1]) assert.ok(distanceMeters(at(ra, a, i), at(rb, b, i)) < 1);
 });
 
+const boxesApart = (a, b) => a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0;
 test('roadShields: one per road nearest the middle, kept through a pan, moved when hidden or covered, off names and each other', () => {
   const size = { width: 300, height: 600 };
   const view = (w, cx = 0, cy = 0) => ({ x: cx - w / 2, y: cy - w, w, h: w * 2 });
@@ -836,7 +837,7 @@ test('roadShields: one per road nearest the middle, kept through a pan, moved wh
   // Two roads crossing at the middle: both shown, apart; the kept one keeps the spot.
   const both = roadsOf([NS, EW]);
   const box = (m, r) => shieldBox(r.n, (r.xy[2 * m.get(r.n)] - v.x) * 0.1, (r.xy[2 * m.get(r.n) + 1] - v.y) * 0.1);
-  const apart = m => { const [a, b] = both.map(r => box(m, r)); return a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0; };
+  const apart = m => boxesApart(...both.map(r => box(m, r)));
   const m1 = roadShields(both, v, size);
   assert.equal(m1.size, 2);
   assert.ok(apart(m1));
@@ -854,7 +855,6 @@ const layersOf = (roads, highways, o = { lat: 42.4, lon: -71.07 }) => basemapLay
 const HW_SIZE = { width: 300, height: 600 };
 const hwView = (w, cx = 0, cy = 0) => ({ x: cx - w / 2, y: cy - w, w, h: w * 2 });
 const north = (lon, from = 42.35, to = 42.45) => roadLine([[from, lon], [to, lon]]);
-const boxesApart = (a, b) => a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0;
 // A shield's box (px) as highwayShields answered it.
 const hwBox = (h, at, v, width = HW_SIZE.width) => highwayBox(h, (at.x - v.x) * width / v.w + at.dx, (at.y - v.y) * width / v.w);
 const roadBox = (r, i, v, width = HW_SIZE.width) => shieldBox(r.n, (r.xy[2 * i] - v.x) * width / v.w, (r.xy[2 * i + 1] - v.y) * width / v.w);

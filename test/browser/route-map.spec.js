@@ -463,6 +463,14 @@ const shieldsShown = page => svg(page).locator('.map-shield').evaluateAll(gs => 
   const [vx, vy, vw, vh] = g.ownerSVGElement.getAttribute('viewBox').split(' ').map(Number), x = Number(g.dataset.x), y = Number(g.dataset.y);
   return { n: g.textContent, x, y, inView: x > vx && x < vx + vw && y > vy && y < vy + vh, transform: g.getAttribute('transform') };
 }));
+// Drags the sheet's map `dy` px down from (x, y) in it.
+async function dragBy(page, x, y, dy) {
+  const box = await svg(page).boundingBox();
+  await page.mouse.move(box.x + x, box.y + y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + x, box.y + y + dy * i / 10);
+  await page.mouse.up();
+}
 test('interstates: lines beneath the transit lines, one shield each in view, on its spot while it shows', async ({ page }) => {
   await serveBase(page, { base: ROADS });
   await openApp(page, { map: true, time: '07:00', init: DENIED });
@@ -481,13 +489,7 @@ test('interstates: lines beneath the transit lines, one shield each in view, on 
   expect(rest).toEqual([]); // 495 is out of view
   expect(first).toMatchObject({ n: '93', inView: true });
   // A short drag: the same spot on the road. Dragged until it leaves the view: a new one.
-  const box = await svg(page).boundingBox();
-  const dragDown = async dy => {
-    await page.mouse.move(box.x + 60, box.y + 150);
-    await page.mouse.down();
-    for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 60, box.y + 150 + dy * i / 10);
-    await page.mouse.up();
-  };
+  const dragDown = dy => dragBy(page, 60, 150, dy);
   const before = await svg(page).getAttribute('viewBox');
   await dragDown(60);
   expect(await svg(page).getAttribute('viewBox')).not.toBe(before);
@@ -562,13 +564,7 @@ test('highways: a short drag keeps their shields and 128\'s side; past the share
   await serveBase(page, { base: HIGHWAYS });
   await openApp(page, { map: true, time: '07:00', init: DENIED });
   await openMap(page);
-  const box = await svg(page).boundingBox();
-  const drag = async dy => {
-    await page.mouse.move(box.x + 30, box.y + 500);
-    await page.mouse.down();
-    for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 30, box.y + 500 + dy * i / 10);
-    await page.mouse.up();
-  };
+  const drag = dy => dragBy(page, 30, 500, dy);
   const spots = async () => (await highwayMarks(page)).map(m => [m.road, Math.round(m.y), m.side]).sort();
   const first = await spots(), view0 = await svg(page).getAttribute('viewBox');
   expect(first.find(([road]) => road === 's128')[2]).toBe('right');
