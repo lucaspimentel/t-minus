@@ -1,19 +1,21 @@
 // Builds basemap.json, the route map's background (DESIGN.md "Route map", Base map): land and
 // water, town and Boston neighborhood borders and names, and faint subway, Silver Line and
 // commuter rail lines, and green areas (parks, reservations), and names for parks, lakes, ponds, wide
-// rivers, harbors and bays (`features`, 2026-11-19), and interstates (`roads`, 2026-12-23). Three tiers of detail (2026-11-09):
+// rivers, harbors and bays (`features`, 2026-11-19), interstates (`roads`, 2026-12-23), and Routes
+// 1, 2, 3, 24 and 128 (`highways`, 2026-12-30). Three tiers of detail (2026-11-09):
 // 5 m in the inner rect (downtown), 30 m over the rest of the bus service area, and for commuter
 // rail's reach, 150 m Massachusetts towns (land, borders, names; 2026-11-08) and the neighboring
 // states' land.
 // Run: NODE_USE_ENV_PROXY=1 node scripts/build-basemap.mjs   (MBTA_API_KEY optional, never stored)
 // Sources: MassGIS (towns; detailed lakes and wide rivers from Massachusetts_Water_Features_NoLabels
 // layer 6 (1:25,000), coarse lakes from Hydro_100k, rivers from Hydro_Major; open space), City of Boston (BPDA neighborhoods), US Census TIGERweb
-// (coarse land and interstates: MA, RI, NH, CT), US Census population estimates (town populations, which order the
+// (coarse land and interstates: MA, RI, NH, CT; Primary Roads and, for the freeway class's gaps,
+// Secondary Roads for the other highways), US Census population estimates (town populations, which order the
 // towns' names), the MBTA V3 API (extents, line shapes). Commit basemap.json.
 import { writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { decodePolyline, encodePolyline } from '../core.js';
-import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringsOf, ringArea, areaKm2, labelPoint, titleCase, tierRings, tierLines, cleanName, groupNear, labelSpot, boxesNear, parsePopulations, townPopulation } from './basemap-geo.mjs';
+import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringsOf, ringArea, areaKm2, lineIndex, splitAlong, joinEnds, labelPoint, titleCase, tierRings, tierLines, cleanName, groupNear, labelSpot, boxesNear, parsePopulations, townPopulation } from './basemap-geo.mjs';
 
 const OUT = new URL('../basemap.json', import.meta.url);
 const MBTA = 'https://api-v3.mbta.com';
@@ -32,6 +34,19 @@ const OPEN = `${MASSGIS}/AGOL/openspace/FeatureServer/0/query`;
 const TIGER = 'https://tigerweb.geo.census.gov/arcgis/rest/services/Generalized_ACS2025/State_County/MapServer/7/query';
 // Interstates (2026-12-23): "Primary Roads", one line per direction.
 const ROADS = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/2/query';
+// "Secondary Roads" (2026-12-30): the other highways' stretches that aren't freeway.
+const SECONDARY = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/6/query';
+// The other highways (2026-12-30), by number and type (U: US route, S: state route; there are two
+// 3s): what to draw of each, as rects [w, s, e, n] per source. Stretches along an interstate are
+// cut out afterwards; the last row carries 128 past the freeway's end into Gloucester.
+const HIGHWAYS = [
+  { n: '1', k: 'u', parts: [[ROADS, [-71.07, 42.36, -70.9, 42.45]], [SECONDARY, [-71.06, 42.415, -70.9, 42.5165]]] },
+  { n: '2', k: 's', parts: [[ROADS, [-72.2, 42.38, -71.1, 42.6]], [SECONDARY, [-72.2, 42.42, -71.24, 42.6]]] },
+  { n: '3', k: 'u', parts: [[ROADS, [-71.6, 42.47, -71.1, 42.8]]] },
+  { n: '3', k: 's', parts: [[ROADS, [-71.1, 41.7, -70.5, 42.4]]] },
+  { n: '24', k: 's', parts: [[ROADS, [-71.3, 41.5, -70.9, 42.3]]] },
+  { n: '128', k: 's', shared: '95', parts: [[ROADS, [-71.3, 42.1, -70.6, 42.7]], [SECONDARY, [-70.75, 42.55, -70.6, 42.7]]] },
+];
 // Town populations (2026-12-29): the Census's population estimates base 2020, county subdivisions.
 const POPULATIONS = 'https://www2.census.gov/programs-surveys/popest/datasets/2020-2023/cities/totals/sub-est2023_25.csv';
 const BPDA = 'https://data.boston.gov/dataset/bf1a7b50-4c72-4637-b0fa-11d632e3aff1/resource/e5849875-a6f6-4c9c-9d8a-5048b0fbd03e/download/boston_neighborhood_boundaries.geojson';
@@ -307,12 +322,36 @@ const roads = [...byRoad].sort(([a], [b]) => a - b)
   .map(([n, list]) => ({ n, p: tierLines(list, ROAD_TIERS).map(enc) })).filter(r => r.p.length);
 if (!roads.length) throw new Error('no interstates');
 
+// 7b. The other highways (2026-12-30): { n, k, p, shared? } in HIGHWAYS' order. Cut out where
+// they run along an interstate, the cut ends joined to the interstates as drawn (so they touch at
+// every tier). `shared` (128 only): the stretch it shares with I-95, for placing its shield.
+const sources = new Map();
+for (const url of [ROADS, SECONDARY]) {
+  sources.set(url, await arcgis(url, box, { where: "RTTYP IN ('U','S') AND BASENAME IN ('1','2','3','24','128')", outFields: 'BASENAME,NAME,RTTYP' }));
+}
+const linesOf = g => (!g ? [] : g.type === 'LineString' ? [g.coordinates] : g.coordinates);
+const rawInterstates = lineIndex([...byRoad.values()].flat());
+const drawnInterstates = lineIndex(roads.flatMap(r => r.p.map(dec)));
+const highways = HIGHWAYS.map(({ n, k, parts, shared }) => {
+  const clipped = parts.map(([url, rect]) => sources.get(url)
+    .filter(({ properties: p }) => p.BASENAME === n && p.RTTYP === k.toUpperCase() && !/\b(Alt|Byp|Con|Bus)\b/.test(p.NAME))
+    .flatMap(f => linesOf(f.geometry)).flatMap(l => clipLine(l, rect)));
+  const off = clipped.flat().flatMap(l => splitAlong(l, rawInterstates).off);
+  const p = tierLines(joinEnds(off, drawnInterstates), ROAD_TIERS).map(enc);
+  if (!p.length) throw new Error(`no route ${k}${n}`);
+  if (!shared) return { n, k, p };
+  const other = lineIndex(byRoad.get(shared) ?? []);
+  const along = tierLines(clipped[0].flatMap(l => splitAlong(l, other).along), ROAD_TIERS).map(enc);
+  if (!along.length) throw new Error(`no shared stretch for ${n}`);
+  return { n, k, p, shared: { n: shared, p: along } };
+});
+
 // 8. The file. `features` apart from `names`: older pages map an unknown `k` there to a town.
 features.sort((x, y) => (x.k === y.k ? y.a - x.a || (x.n < y.n ? -1 : 1) : x.k < y.k ? -1 : 1));
 console.log('features:', waterSpots.length, 'water,', outerLakes, 'outer lakes,', HARBORS.length, 'harbors,', parkCount, 'parks,', dropped, 'park names dropped');
-const doc = { v: 1, built: new Date().toISOString().slice(0, 10), credit: CREDIT, box, detail, inner: INNER, reach, coarse, land, green, lakes, rivers, towns: townLines, hoods, roads, lines: faint, names, features };
+const doc = { v: 1, built: new Date().toISOString().slice(0, 10), credit: CREDIT, box, detail, inner: INNER, reach, coarse, land, green, lakes, rivers, towns: townLines, hoods, roads, highways, lines: faint, names, features };
 const json = JSON.stringify(doc) + '\n';
 writeFileSync(OUT, json);
 const kb = x => (Buffer.byteLength(JSON.stringify(x)) / 1024).toFixed(1);
-for (const k of ['coarse', 'land', 'green', 'lakes', 'rivers', 'towns', 'hoods', 'roads', 'lines', 'names', 'features']) console.log(k.padEnd(7), `${kb(doc[k])} KB`, Array.isArray(doc[k]) ? doc[k].length : '');
+for (const k of ['coarse', 'land', 'green', 'lakes', 'rivers', 'towns', 'hoods', 'roads', 'highways', 'lines', 'names', 'features']) console.log(k.padEnd(8), `${kb(doc[k])} KB`, Array.isArray(doc[k]) ? doc[k].length : '');
 console.log(`basemap.json: ${(json.length / 1024).toFixed(1)} KB, ${(gzipSync(json).length / 1024).toFixed(1)} KB gzipped`);

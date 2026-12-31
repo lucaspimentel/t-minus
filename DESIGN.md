@@ -1123,7 +1123,8 @@ maps (the sheet, the planner's options, the trip editor).
   outline); green areas (parks and reservations, 2026-11-09, mockups of two shades: `--map-green`,
   #e4efdc light, #25362a dark), with lakes and wide rivers cut out in the water color above
   them and narrow rivers as thin water lines; town borders, dashed (only edges two towns share, never the coastline); Boston
-  neighborhood borders, dotted; interstates (2026-12-23, below); faint lines in their route colors: commuter rail (1.5 px, 35%),
+  neighborhood borders, dotted; the other highways (2026-12-30, below), then interstates (2026-12-23,
+  below); faint lines in their route colors: commuter rail (1.5 px, 35%),
   then the Silver Line, then rapid transit (2.5 px, 30%); town names (small caps) and Boston
   neighborhood names (italic), muted; water and park names (2026-11-19, mockups accepted: italic 10 px,
   water `--map-water-name` #2f5f86 light / #7fa8c9 dark, parks `--map-green-name` #3d6b35 /
@@ -1142,6 +1143,26 @@ maps (the sheet, the planner's options, the trip editor).
   do the trip's main stops, the pins and their labels (`mapObstacles`), the corner buttons and the
   title. Vehicles and your position don't move a shield (they'd make it jump). The faint Silver
   Line is also gray, lighter than the interstates.
+- **Other highways** (2026-12-30): Routes 1, 2, 3, 24 and 128, gray 1.5 px lines (`--map-road`)
+  beneath the interstates. US 1 from the Tobin Bridge to I-95/128 in Peabody (through Saugus; no
+  Norwood side, no Rhode Island), US 3 from I-95 in Burlington to New Hampshire, MA 3 from I-93 in
+  Braintree to the Cape, 2 and 24 their full freeway length in the map's box (2's stretches that
+  aren't freeway, Concord and two in the west, filled from secondary roads) and 128 from Peabody
+  to Gloucester. US 3 and MA 3 are different roads, so a road is identified by type and number
+  (`u3`, `s3`) and two "3" shields can show at once. No road is drawn twice: stretches along an
+  interstate are cut out (within 20 m for 500 m or more, so a crossing isn't; or up to a line's
+  end) and the cut ends joined to the interstate as drawn (an end within 60 m, or within 600 m
+  with nothing else ending there). 128's stretch shared with I-95 (Canton to Peabody) is never
+  drawn; the file has it only to place shields. Shields: a white US shield for 1 and US 3, a white
+  rounded rect for 2, MA 3, 24 and 128 (white, stroke #59616c, text #22262c, in both themes), at
+  every zoom, at most one per road in view. Priority: names, stops, pins, buttons and title; then
+  the interstates' shields, which the new ones never move; then the new ones (`highwayShields`).
+  A new shield never sits on an interstate line: with no clear spot in view it hides (its line
+  stays); it keeps its spot while that is visible and free. One exception, the 128 pair: while the
+  95 shield is on the shared stretch, 128 sits directly beside it, right if free, else left
+  (keeping that side while the 95 shield keeps its spot); it is placed first and wins over a kept
+  spot on 128's own line. With 95 elsewhere, hidden or with no room beside it, 128 goes on its own
+  Peabody-Gloucester line, or hides. 95 never moves for 128.
 - **Names** (2026-12-29: zoomed out, about 60 names crowded the map and hid the transit lines;
   placing was by area with a 2 px gap): towns, then neighborhoods, water and parks. Towns go from
   the largest 2020 population to the smallest (tie: area), and while the view is over 60 km
@@ -1192,7 +1213,11 @@ maps (the sheet, the planner's options, the trip editor).
   build stops if a town has no match),
   US Census TIGERweb states (the coarse land of RI, NH and CT) and Primary Roads (interstates,
   `RTTYP='I'` with a plain number: the I-93 HOV lanes are left out; all four states, so they go on
-  past the state line; 5, 30 and 150 m by tier), the MBTA V3 API (extents, line shapes),
+  past the state line; 5, 30 and 150 m by tier; the other highways' freeway stretches, `RTTYP` U
+  and S) and Secondary Roads (their gaps: US 1 north of Charlestown, Route 2 in Concord and the
+  west, 128 into Gloucester; 2026-12-30; Alt, Bypass, Connector and Business routes left out;
+  each road clipped to rects in the build's `HIGHWAYS`, and the build stops if one of the six is
+  missing), the MBTA V3 API (extents, line shapes),
   MassGIS open space (`AGOL/openspace`, Protected and Recreational OpenSpace; green areas: full
   public access, any purpose but agriculture, water supply, flood control and underwater, so the
   Public Garden, filed as "Other", stays; a site is the parcels sharing a town and name, kept
@@ -1215,7 +1240,12 @@ maps (the sheet, the planner's options, the trip editor).
   Auburn Cemetery"; "Back Bay", the Fens' water, has none: it's the neighborhood). A park whose name
   holds a water name within 300 m is dropped ("Jamaica Pond Park", "Charles River Reservation").
 - **File:** `basemap.json` at the repo root (interstates in `roads`, `{ n: '93', p: [polyline] }`,
-  9 KB, ignored by older pages: 255 KB, 149 KB gzipped on 2026-12-23; each town in `names` has its
+  9 KB, ignored by older pages: 255 KB, 149 KB gzipped on 2026-12-23; the other highways in
+  `highways`, `[{ n, k: 'u' | 's', p: [polyline], shared?: { n: '95', p } }]` (`shared`: 128's
+  stretch along I-95, 0.9 KB), 4.6 KB, a key apart since older pages would draw `roads` entries
+  as interstates, with blue shields; they ignore `highways`, and a file without it or with a
+  garbled one draws interstates only: 262 KB, 152 KB gzipped, 2 KB more than without, on
+  2026-12-30; each town in `names` has its
   2020 population, `pop`, ignored by older pages: 258 KB, 150 KB gzipped on 2026-12-29; feature names in `features`, `{ n, k: 'w' | 'p', lat,
   lon, a, m }`, apart from `names`: older pages draw an unknown `k` in `names` as a town; 510 names,
   41 KB, 246 KB, 143 KB gzipped on 2026-11-19), built by `NODE_USE_ENV_PROXY=1 node

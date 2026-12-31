@@ -506,6 +506,93 @@ test('a base map file without interstates draws as before', async ({ page }) => 
   expect(await shownNames(page)).toEqual(['Charlestown', 'Downtown', 'Malden']);
 });
 
+// The other highways (2026-12-30): thinner gray lines under the interstates, white shields, and
+// 128 beside the 95 shield where they share a road. In the fitted view: 95 and 93 near its sides,
+// both 3s, and 128's own line between them; `reach` lets the sheet pan south of the shared stretch.
+const NORTH = (lon, from = 42.2, to = 42.6) => enc([[from, lon], [to, lon]]);
+const HIGHWAYS = {
+  ...BASE, reach: [-71.35, 42.15, -70.85, 42.65],
+  roads: [{ n: '93', p: [NORTH(-71.042)] }, { n: '95', p: [NORTH(-71.095)] }],
+  highways: [
+    { n: '3', k: 'u', p: [NORTH(-71.113)] },
+    { n: '3', k: 's', p: [NORTH(-71.056)] },
+    { n: '128', k: 's', p: [NORTH(-71.078)], shared: { n: '95', p: [NORTH(-71.095, 42.39, 42.6)] } },
+  ],
+};
+const highwayMarks = page => svg(page).locator('.map-shield.us, .map-shield.state').evaluateAll(gs => gs.filter(g => g.getAttribute('display') !== 'none').map(g => {
+  const r = g.querySelector('path, rect').getBoundingClientRect();
+  return { road: g.dataset.road, x: Number(g.dataset.x), y: Number(g.dataset.y), side: g.dataset.side ?? null, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+}));
+const interstateMark = (page, road) => svg(page).locator(`.map-shield[data-road="${road}"]`).evaluate(g => {
+  const r = g.querySelector('path').getBoundingClientRect();
+  return { x: Number(g.dataset.x), y: Number(g.dataset.y), left: r.left, right: r.right };
+});
+for (const scheme of ['light', 'dark']) {
+  test(`highways (${scheme}): thinner lines under the interstates, white shields, 128 beside the 95`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await serveBase(page, { base: HIGHWAYS });
+    await openApp(page, { map: true, time: '07:00', init: DENIED });
+    await openMap(page);
+    const base = svg(page).locator('> g.map-base');
+    const lines = base.locator('.map-road.hwy');
+    await expect(lines).toHaveCount(3);
+    const style = l => l.evaluate(p => [getComputedStyle(p).stroke, getComputedStyle(p).strokeWidth]);
+    expect(await style(lines.first())).toEqual([await cssColor(page, '--map-road'), '1.5px']);
+    const order = await base.evaluate(g => [...g.children].map(c => c.getAttribute('class') ?? 'name').filter((c, i, a) => c !== a[i - 1]));
+    const [a, b, c] = order.slice(order.indexOf('map-hood-line') + 1);
+    expect([a, b]).toEqual(['map-road hwy', 'map-road']);
+    expect(c).toMatch(/^map-faint/);
+    await expect(base.locator('.map-shield.us path')).toHaveCount(1);
+    await expect(base.locator('.map-shield.state rect')).toHaveCount(2);
+    const paint = sel => base.locator(sel).evaluateAll(es => es.map(e => [getComputedStyle(e).fill, getComputedStyle(e).stroke]));
+    for (const p of await paint('.map-shield.us path, .map-shield.state rect')) expect(p).toEqual(['rgb(255, 255, 255)', 'rgb(89, 97, 108)']);
+    for (const [fill] of await paint('.map-shield.us text, .map-shield.state text')) expect(fill).toBe('rgb(34, 38, 44)');
+    expect((await paint('.map-shield:not(.us, .state) path'))[0][0]).toBe('rgb(63, 98, 150)');
+    const shown = await highwayMarks(page);
+    expect(shown.map(m => m.road).sort()).toEqual(['s128', 's3', 'u3']); // two 3s
+    const pair = shown.find(m => m.road === 's128'), i95 = await interstateMark(page, '95');
+    expect(pair.side).toBe('right');
+    expect(pair.y).toBe(i95.y);
+    expect(pair.left - i95.right).toBeGreaterThan(0);
+    expect(pair.left - i95.right).toBeLessThan(10);
+  });
+}
+
+test('highways: a short drag keeps their shields and 128\'s side; past the shared stretch 128 is on its own line', async ({ page }) => {
+  await serveBase(page, { base: HIGHWAYS });
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  const box = await svg(page).boundingBox();
+  const drag = async dy => {
+    await page.mouse.move(box.x + 30, box.y + 500);
+    await page.mouse.down();
+    for (let i = 1; i <= 10; i++) await page.mouse.move(box.x + 30, box.y + 500 + dy * i / 10);
+    await page.mouse.up();
+  };
+  const spots = async () => (await highwayMarks(page)).map(m => [m.road, Math.round(m.y), m.side]).sort();
+  const first = await spots(), view0 = await svg(page).getAttribute('viewBox');
+  expect(first.find(([road]) => road === 's128')[2]).toBe('right');
+  await drag(-40);
+  expect(await svg(page).getAttribute('viewBox')).not.toBe(view0);
+  expect(await spots()).toEqual(first);
+  for (let i = 0; i < 4 && (await highwayMarks(page)).find(m => m.road === 's128')?.side; i++) await drag(-350);
+  const own = (await highwayMarks(page)).find(m => m.road === 's128');
+  expect(own.side).toBe(null);
+  expect(own.x).toBeGreaterThan((await interstateMark(page, '95')).x + 1000); // its own line, 1.4 km east
+});
+
+test('a base map file with garbled highways draws the interstates alone', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await serveBase(page, { base: { ...HIGHWAYS, highways: 'x' } });
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openMap(page);
+  await expect(svg(page).locator('.map-road')).toHaveCount(2);
+  await expect(svg(page).locator('.map-road.hwy, .map-shield.us, .map-shield.state')).toHaveCount(0);
+  await expect(svg(page).locator('.map-shield[data-road="95"]')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('without the base map the map draws as today; the next opening tries again', async ({ page }) => {
   const served = await serveBase(page, { fail: true });
   await openApp(page, { map: true, time: '07:00', init: DENIED });

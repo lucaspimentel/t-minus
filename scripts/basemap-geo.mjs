@@ -1,6 +1,6 @@
 // Geometry for scripts/build-basemap.mjs (pure: no fetches): simplification in meters, merging
 // towns into one land outline with their shared borders, clipping to a rectangle, label points
-// and areas. Points are [lon, lat] (GeoJSON order); rects are [west, south, east, north].
+// and areas, and cutting the highways where they run along an interstate. Points are [lon, lat] (GeoJSON order); rects are [west, south, east, north].
 
 const M_PER_DEG = 111_320;
 // Meters per degree at `lat0` (equirectangular, fine at city scale).
@@ -262,6 +262,92 @@ function segDist(p, a, b, { kx, ky }) {
   const t = len ? Math.max(0, Math.min(1, (px * bx + py * by) / len)) : 0;
   return Math.hypot(px - t * bx, py - t * by);
 }
+const INDEX_SEGMENTS = 16;
+
+// The nearest point on the lines: → (p, max) => { d (meters), p: [lon, lat] } under `max` meters,
+// or null. Segments in chunks with bounds, so a far chunk is skipped whole.
+export function lineIndex(lines) {
+  const chunks = [];
+  for (const l of lines) {
+    for (let i = 0; i + 1 < l.length; i += INDEX_SEGMENTS) {
+      const pts = l.slice(i, i + INDEX_SEGMENTS + 1);
+      chunks.push({ pts, box: bboxOf([[pts]]) });
+    }
+  }
+  return (p, max) => {
+    const { kx, ky } = toMeters(p[1]);
+    let best = max, found = null;
+    for (const { pts, box: [w, s, e, n] } of chunks) {
+      if (Math.hypot(Math.max(0, w - p[0], p[0] - e) * kx, Math.max(0, s - p[1], p[1] - n) * ky) >= best) continue;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        const bx = (b[0] - a[0]) * kx, by = (b[1] - a[1]) * ky, px = (p[0] - a[0]) * kx, py = (p[1] - a[1]) * ky;
+        const len = bx * bx + by * by;
+        const t = len ? Math.max(0, Math.min(1, (px * bx + py * by) / len)) : 0;
+        const d = Math.hypot(px - t * bx, py - t * by);
+        if (d < best) { best = d; found = at(a, b, t); }
+      }
+    }
+    return found && { d: best, p: found };
+  };
+}
+
+const lineMeters = l => l.slice(1).reduce((m, b, i) => {
+  const { kx, ky } = toMeters(b[1]);
+  return m + Math.hypot((b[0] - l[i][0]) * kx, (b[1] - l[i][1]) * ky);
+}, 0);
+// The line with points no more than `step` meters apart, its own vertices kept.
+function densify(line, step) {
+  const out = line.slice(0, 1);
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], n = Math.ceil(lineMeters([a, b]) / step);
+    for (let j = 1; j < n; j++) out.push(at(a, b, j / n));
+    out.push(b);
+  }
+  return out;
+}
+
+// A line cut where it runs along others (`nearest`: their lineIndex): → { off: [line], along:
+// [line] }. Along: within `near` meters, for `run` meters or more, or up to one of the line's
+// ends; a shorter near run with the line going on both sides is a crossing. Each `off` part
+// reaches one point into the near run beside it, so its cut end lies within `near`.
+export function splitAlong(line, nearest, { near = 20, run = 500, step = 20 } = {}) {
+  const pts = densify(line, step);
+  const runs = [];
+  pts.forEach((p, i) => {
+    const on = nearest(p, near) != null;
+    if (runs.at(-1)?.on === on) runs.at(-1).to = i + 1;
+    else runs.push({ on, from: i, to: i + 1 });
+  });
+  runs.forEach((r, k) => { if (r.on && k > 0 && k < runs.length - 1 && lineMeters(pts.slice(r.from, r.to)) < run) r.on = false; });
+  const merged = [];
+  for (const r of runs) {
+    if (merged.at(-1)?.on === r.on) merged.at(-1).to = r.to;
+    else merged.push({ ...r });
+  }
+  const off = [], along = [];
+  for (const { on, from, to } of merged) {
+    const part = on ? pts.slice(from, to) : pts.slice(Math.max(0, from - 1), Math.min(pts.length, to + 1));
+    if (part.length >= 2) (on ? along : off).push(part);
+  }
+  return { off, along };
+}
+
+// Lines with their ends joined to the others (`nearest`: the others' lineIndex): an end within
+// `always` meters, or within `dangling` meters with no other line of `lines` ending within `same`
+// meters of it, gets the nearest point as one more vertex.
+export function joinEnds(lines, nearest, { always = 60, dangling = 600, same = 2 } = {}) {
+  const ends = lines.map(l => [l[0], l.at(-1)]);
+  const met = (p, k) => ends.some((other, i) => i !== k && other.some(q => lineMeters([p, q]) <= same));
+  return lines.map((l, k) => {
+    const [a, b] = ends[k].map(end => {
+      const hit = nearest(end, dangling);
+      return hit && (hit.d <= always || !met(end, k)) ? [hit.p] : [];
+    });
+    return [...a, ...l, ...b];
+  });
+}
+
 // True when some vertex of one outer ring lies within `nearM` meters of the other's edges.
 function ringsNear(r1, r2, nearM, k) {
   const near = (ra, rb) => ra.some(p => rb.some((q, i) => i > 0 && segDist(p, rb[i - 1], q, k) <= nearM));

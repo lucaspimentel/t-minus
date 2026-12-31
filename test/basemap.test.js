@@ -2,7 +2,7 @@
 // land and shared borders, clipping, label points and areas.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringArea, areaKm2, labelPoint, titleCase, toMeters, tierRings, tierLines, cleanName, groupNear, labelSpot, parsePopulations, townPopulation } from '../scripts/basemap-geo.mjs';
+import { simplify, simplifyRing, dissolve, clipRing, clipLine, outsideStrips, ringArea, areaKm2, labelPoint, titleCase, toMeters, tierRings, tierLines, cleanName, groupNear, labelSpot, parsePopulations, townPopulation, lineIndex, splitAlong, joinEnds } from '../scripts/basemap-geo.mjs';
 
 // A square `km` on a side at (lon0, lat0) as a closed GeoJSON ring.
 const { kx, ky } = toMeters(42.4);
@@ -250,4 +250,104 @@ test('basemap.json: every town has a 2020 population, no neighborhood does; Bost
   assert.ok(base.names.filter(x => x.k === 'h').every(x => !('pop' in x)));
   assert.equal(towns.find(x => x.n === 'Boston').pop, 678617);
   assert.equal(Math.max(...towns.map(x => x.pop)), 678617);
+});
+
+// The other highways' cut and join (2026-12-30). An interstate running east along 42.4, and
+// points given in meters east and north of its west end.
+const at = (x, y) => [-71 + x / kx, 42.4 + y / ky];
+const interstate = lineIndex([[at(0, 0), at(5000, 0)]]);
+const metersTo = p => interstate(p, Infinity).d;
+const length = l => l.slice(1).reduce((m, p, i) => m + Math.hypot((p[0] - l[i][0]) * kx, (p[1] - l[i][1]) * ky), 0);
+
+test('lineIndex: the nearest point under the limit, or null; a segment of no length', () => {
+  const hit = interstate(at(1000, 300), 600);
+  assert.ok(Math.abs(hit.d - 300) < 1);
+  assert.ok(Math.abs((hit.p[0] - at(1000, 0)[0]) * kx) < 1 && Math.abs((hit.p[1] - 42.4) * ky) < 1);
+  assert.equal(interstate(at(1000, 300), 200), null);
+  assert.ok(Math.abs(lineIndex([[at(0, 0), at(0, 0)]])(at(0, 40), 100).d - 40) < 0.5);
+  // Past the first chunk of segments.
+  const long = lineIndex([Array.from({ length: 50 }, (_, i) => at(i * 100, 0))]);
+  assert.ok(Math.abs(long(at(4500, 70), 100).d - 70) < 0.5);
+});
+
+test('splitAlong: cut where the line runs along; a crossing is not; wholly along', () => {
+  // Along for 2 km, then away to the north.
+  const cut = splitAlong([at(0, 0), at(2000, 0), at(3000, 800)], interstate);
+  assert.equal(cut.off.length, 1);
+  assert.ok(metersTo(cut.off[0][0]) <= 20);
+  assert.equal(cut.off[0].at(-1)[0], at(3000, 800)[0]);
+  assert.equal(cut.along.length, 1);
+  assert.ok(Math.abs(length(cut.along[0]) - 2000) < 60, `${length(cut.along[0])}`);
+  const crossing = splitAlong([at(1000, -500), at(1000, 500)], interstate);
+  assert.equal(crossing.off.length, 1);
+  assert.deepEqual(crossing.along, []);
+  assert.deepEqual(splitAlong([at(100, 5), at(4000, 5)], interstate).off, []);
+});
+
+test('joinEnds: a near end, and a dangling one, joined; a connected or far end left', () => {
+  const dangling = [at(1000, 350), at(1000, 2000)];
+  const close = [at(2000, 15), at(2000, 2000)];
+  const linked = [at(3000, 300), at(3000, 2000)], next = [at(3000, 300), at(3200, 900)];
+  const far = [at(4000, 700), at(4000, 2000)];
+  const input = [dangling, close, linked, next, far];
+  const before = JSON.stringify(input);
+  const [a, b, c, d, e] = joinEnds(input, interstate);
+  assert.equal(JSON.stringify(input), before);
+  for (const [joined, line] of [[a, dangling], [b, close]]) {
+    assert.equal(joined.length, 3);
+    assert.ok(metersTo(joined[0]) < 0.1);
+    assert.deepEqual(joined.slice(1), line);
+  }
+  assert.deepEqual([c, d, e], [linked, next, far]);
+});
+
+test('basemap.json: the other highways, cut along the interstates and joined to them', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { decodePolyline } = await import('../core.js');
+  const base = JSON.parse(readFileSync(new URL('../basemap.json', import.meta.url), 'utf8'));
+  const decode = p => decodePolyline(p).map(q => [q.lon, q.lat]);
+  assert.deepEqual(base.highways.map(h => h.k + h.n), ['u1', 's2', 'u3', 's3', 's24', 's128']);
+  for (const h of base.highways) {
+    for (const p of [...h.p, ...(h.shared?.p ?? [])]) assert.ok(decode(p).length >= 2, h.n);
+    assert.equal(h.shared?.n, h.n === '128' ? '95' : undefined);
+  }
+  const [u1, s2, u3, s3, s24, s128] = base.highways.map(h => h.p.map(decode));
+  const span = lines => {
+    const pts = lines.flat(), lon = pts.map(p => p[0]), lat = pts.map(p => p[1]);
+    return { w: Math.min(...lon), e: Math.max(...lon), s: Math.min(...lat), n: Math.max(...lat) };
+  };
+  const one = span(u1), two = span(s2), us3 = span(u3), ma3 = span(s3), own = span(s128);
+  assert.ok(one.s >= 42.36 && one.n <= 42.517 && one.w >= -71.07, JSON.stringify(one));
+  assert.ok(us3.s > 42.47 && us3.n > 42.7, JSON.stringify(us3));
+  assert.ok(ma3.n < 42.24 && ma3.s < 41.81, JSON.stringify(ma3));
+  assert.ok(Math.abs(two.w + 72.14) < 0.01 && Math.abs(two.e + 71.16) < 0.01, JSON.stringify(two));
+  assert.ok(own.w > -70.99 && own.e > -70.66, JSON.stringify(own));
+  const drawn = Object.fromEntries(base.roads.map(r => [r.n, lineIndex(r.p.map(decode))]));
+  const off = (n, p) => drawn[n](p, Infinity).d;
+  // Where they leave their interstate, they touch it.
+  const ends = lines => lines.flatMap(l => [l[0], l.at(-1)]);
+  const [south1] = ends(u1).sort((a, b) => a[1] - b[1]);
+  assert.ok(off('93', south1) < 5, `u1 ${off('93', south1)}`);
+  for (const p of ends(u3).sort((a, b) => a[1] - b[1]).slice(0, 2)) assert.ok(off('95', p) < 5, `u3 ${off('95', p)}`);
+  for (const p of ends(s3).sort((a, b) => b[1] - a[1]).slice(0, 2)) assert.ok(off('93', p) < 5, `s3 ${off('93', p)}`);
+  for (const p of ends(s128).sort((a, b) => a[0] - b[0]).slice(0, 2)) assert.ok(off('95', p) < 5, `s128 ${off('95', p)}`);
+  // Route 2 has no hole from end to end (Concord's stretch isn't freeway).
+  const dense = lines => lines.flatMap(l => [l[0], ...l.slice(1).flatMap((b, i) => {
+    const a = l[i], n = Math.ceil(length([a, b]) / 20);
+    return Array.from({ length: n }, (_, j) => [a[0] + (b[0] - a[0]) * (j + 1) / n, a[1] + (b[1] - a[1]) * (j + 1) / n]);
+  })]);
+  const lons = dense(s2).map(p => p[0]).filter(x => x >= -72.14 && x <= -71.16).sort((a, b) => a - b);
+  for (let i = 1; i < lons.length; i++) assert.ok((lons[i] - lons[i - 1]) * kx < 300, `gap at ${lons[i]}`);
+  // Nothing drawn twice: no long run along a drawn interstate.
+  const interstates = lineIndex(base.roads.flatMap(r => r.p.map(decode)));
+  base.highways.forEach(h => {
+    for (const l of h.p.map(decode)) {
+      let run = 0, longest = 0;
+      for (const p of dense([l])) {
+        if (interstates(p, 15)) run += 20; else run = 0;
+        longest = Math.max(longest, run);
+      }
+      assert.ok(longest <= 800, `${h.k}${h.n}: ${longest} m along an interstate`);
+    }
+  });
 });
