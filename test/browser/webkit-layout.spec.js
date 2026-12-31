@@ -5,7 +5,7 @@
 // Every state is reached through the fake MBTA API's scenarios (helpers.js), with an
 // assertion that the state is on screen before it is measured.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding, cancelTrip, seedCancelled, tripOf, openSetupPage, walkSetup, AUTO_BELL_STUB } from './helpers.js';
+import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding, cancelTrip, seedCancelled, tripOf, openSetupPage, walkSetup, AUTO_BELL_STUB, stubPushServer } from './helpers.js';
 import { series } from './fake-mbta.js';
 import { expectLayout } from './layout-checks.js';
 
@@ -347,7 +347,7 @@ test('setup: Permissions', async ({ page }) => {
       },
     };
   });
-  await page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+  await stubPushServer(page);
   await openApp(page, { time: '07:00' });
   await openSetupPage(page, 'permissions');
   await expect(page.locator('#allow-location')).toBeVisible();

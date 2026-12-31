@@ -4,7 +4,7 @@
 // is over). Stations from the recorded rail network; without the server (unreachable here) the
 // options are untimed.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, at, planOptions, optionLines, expandOption, pickOption } from './helpers.js';
+import { openApp, tick, tickTo, at, planOptions, optionLines, expandOption, pickOption, numberInput } from './helpers.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -50,12 +50,12 @@ test('setup: auto-route lists the ways between two stations and opens the pick i
   await expect(options(page)).toHaveCount(1);
   await expect(lines(page, 0)).toHaveText(['8 stops', /^Orange$/]);
   await pickStation(page, 'to', 'kendall', 'Kendall/MIT');
-  await setup(page).getByLabel('Walk from last stop', { exact: true }).fill('7');
+  await numberInput(page, 'Walk from last stop').fill('7');
   await pickOption(page);
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Oak Grove → Kendall/MIT');
-  await expect(setup(page).getByLabel('Walk to first stop', { exact: true })).toHaveValue('5 min');
-  await expect(setup(page).getByLabel('Walk from last stop', { exact: true })).toHaveValue('7 min');
-  await expect(setup(page).getByLabel('Transfer to leg 2', { exact: true })).toHaveValue('3 min');
+  await expect(numberInput(page, 'Walk to first stop')).toHaveValue('5 min');
+  await expect(numberInput(page, 'Walk from last stop')).toHaveValue('7 min');
+  await expect(numberInput(page, 'Transfer to leg 2')).toHaveValue('3 min');
   await expect(setup(page).locator('.leg-item')).toHaveText([/Orange.*Oak Grove to Downtown Crossing/, /Red.*Downtown Crossing to Kendall\/MIT/]);
   await button(page, 'Save').click();
   await expect(setup(page).locator('.trip-row .item b')).toHaveText(['Home to office', 'Office to home', 'Oak Grove → Kendall/MIT']);

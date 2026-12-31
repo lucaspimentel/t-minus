@@ -2,12 +2,14 @@
 // survive redraws and leaving a screen, Back and scroll, the edit modes' Undo, and the
 // sub-screens of the trip editor.
 import { test, expect } from '@playwright/test';
-import { openApp, openSetupPage, numberInput, CONFIG, AUTO_BELL_STUB, tick } from './helpers.js';
+import { openApp, openSetupPage, numberInput, CONFIG, AUTO_BELL_STUB, stubPushServer, tick } from './helpers.js';
 import { layoutViolations } from './layout-checks.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
 });
+
+const EIGHT_TRIPS = { ...CONFIG, trips: [0, 1, 2, 3].flatMap(i => CONFIG.trips.map(t => ({ ...t, id: `${t.id}${i}`, name: `${t.name} ${i}` }))) };
 
 const setup = page => page.locator('#setup');
 const button = (page, name) => setup(page).getByRole('button', { name, exact: true });
@@ -20,18 +22,28 @@ async function open(page, opts) {
   await openApp(page, opts);
   await page.locator('#open-setup').click();
 }
-// Reloads without the kept copies of `kinds` ('stops', 'routes') and holds their requests until
-// released (the MBTA's own: the server's proxy, asked first, fails at once). `hold()` puts the requests made from then on behind a new gate and returns its release.
+// Opens setup with the requests for `kinds` ('stops', 'routes') held until released (the MBTA's
+// own: the server's proxy, asked first, fails at once). `hold()` puts the requests made from then
+// on behind a new gate and returns its release. `settled()`: every released request was answered
+// and what waited for it has run (nothing new for 50 ms).
 async function openHeld(page, kinds, opts) {
   await openApp(page, opts);
-  let gate, release, count = 0;
+  let gate, release, count = 0, released = 0, answered = 0;
   const hold = () => { gate = new Promise(r => { release = r; }); return release; };
   const first = hold();
-  await page.context().route(new RegExp(`api-v3\\.mbta\\.com/(${kinds.join('|')})\\?`), async route => { count++; const g = gate; await g; await route.fallback(); });
-  await page.evaluate(ks => Object.keys(localStorage).filter(k => ks.some(x => k.includes(x))).forEach(k => localStorage.removeItem(k)), kinds);
-  await page.reload();
+  const url = new RegExp(`api-v3\\.mbta\\.com/(${kinds.join('|')})\\?`);
+  await page.context().route(url, async route => { count++; await gate; released++; await route.fallback(); });
+  page.on('requestfinished', r => { if (url.test(r.url())) answered++; });
   await page.locator('#open-setup').click();
-  return { release: first, hold, requests: () => count };
+  const settled = async () => {
+    let before;
+    do {
+      await expect.poll(() => released > 0 && answered === released).toBe(true);
+      before = released;
+      await page.waitForTimeout(50);
+    } while (released !== before || answered !== released);
+  };
+  return { release: first, hold, requests: () => count, settled };
 }
 const transitLegs = async page => (await stored(page)).trips[0].legs.filter(l => l.kind === 'transit').length;
 const loadImport = async (page, cfg) => {
@@ -67,12 +79,7 @@ test('a number setting saves at once, stays within its range, and keeps its valu
 });
 
 test('focus stays on + through repeated taps, and on a half-typed field through a background redraw', async ({ page }) => {
-  await openApp(page);
-  let release;
-  const held = new Promise(r => { release = r; });
-  await page.context().route(/\/routes\?/, async route => { await held; await route.fallback(); });
-  await page.evaluate(() => Object.keys(localStorage).filter(k => k.includes('routes')).forEach(k => localStorage.removeItem(k)));
-  await page.locator('#open-setup').click();
+  const { release } = await openHeld(page, ['routes']);
   await openSetupPage(page, 'ride');
   const plus = button(page, 'Increase Departures shown');
   await plus.focus();
@@ -112,9 +119,8 @@ test('what was typed is saved when the screen is left while the field is focused
 test('Back from Pending notifications lands on Developer; the list keeps its scroll position', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 420 });
   await page.addInitScript(AUTO_BELL_STUB);
-  await page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
-  const trips = [0, 1, 2, 3].flatMap(i => CONFIG.trips.map(t => ({ ...t, id: `${t.id}${i}`, name: `${t.name} ${i}` })));
-  await open(page, { config: { ...CONFIG, trips } });
+  await stubPushServer(page);
+  await open(page, { config: EIGHT_TRIPS });
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   const y = await page.evaluate(() => window.scrollY);
   expect(y).toBeGreaterThan(0);
@@ -224,25 +230,25 @@ test('a walk typed while "Add return trip" loads is not carried into the return 
 });
 
 test('"Add return trip" still loading is dropped by Cancel', async ({ page }) => {
-  const { release } = await openHeld(page, ['stops']);
+  const { release, settled } = await openHeld(page, ['stops']);
   await openTrip(page);
   await button(page, 'Add return trip').click();
   await button(page, 'Cancel').click();
   release();
   await expect(setup(page).locator('.trip-row').first()).toContainText('Bus 132');
-  await page.waitForTimeout(500);
+  await settled();
   await expect(button(page, '+ Plan a trip')).toBeVisible();
   await expect(setup(page)).not.toContainText('Return trip for');
 });
 
 test('"Add return trip" still loading is dropped by opening a leg', async ({ page }) => {
-  const { release } = await openHeld(page, ['stops']);
+  const { release, settled } = await openHeld(page, ['stops']);
   await openTrip(page);
   await button(page, 'Add return trip').click();
   await setup(page).locator('.leg-item').first().click();
   await expect(setup(page).locator('#picker-search')).toBeVisible();
   release();
-  await page.waitForTimeout(500);
+  await settled();
   await expect(setup(page).locator('#picker-search')).toBeVisible();
   await back(page);
   await expect(setup(page)).toContainText('Edit trip');
@@ -253,7 +259,7 @@ test('"Add return trip" still loading is dropped by Save', async ({ page }) => {
   // One transit leg: "Add return trip" asks for both its stop lists at once, before Save asks.
   const [trip, other] = CONFIG.trips;
   const oneLeg = { ...trip, legs: [...trip.legs.slice(0, 2), trip.legs.at(-1)] };
-  const { release, hold, requests } = await openHeld(page, ['stops'], { config: { ...CONFIG, trips: [oneLeg, other] } });
+  const { release, hold, requests, settled } = await openHeld(page, ['stops'], { config: { ...CONFIG, trips: [oneLeg, other] } });
   await openTrip(page);
   await expect.poll(requests).toBeGreaterThan(0);
   const opened = requests(); // the names' stop lists
@@ -263,7 +269,7 @@ test('"Add return trip" still loading is dropped by Save', async ({ page }) => {
   await button(page, 'Save').click();
   await expect(setup(page)).toContainText('Checking stops…');
   release(); // the return trip's stops arrive while Save still waits for its own
-  await page.waitForTimeout(500);
+  await settled();
   await expect(setup(page)).toContainText('Checking stops…');
   await expect(setup(page)).not.toContainText('Return trip for');
   releaseSave();
@@ -341,10 +347,7 @@ test('an imported name is kept through Done and reopening, and after Undo', asyn
     return value;
   };
   const load = async shareName => {
-    await openSetupPage(page, 'data');
-    await button(page, 'Import').click();
-    await setup(page).locator('textarea').fill(JSON.stringify({ ...CONFIG, shareName }));
-    await button(page, 'Load').click();
+    await loadImport(page, { ...CONFIG, shareName });
     await expect(toast(page)).toBeVisible();
     await back(page);
   };
@@ -383,8 +386,8 @@ test('quick taps on "Early at the stop" send the auto-bells once, with the last 
   const plus = button(page, 'Increase Early at the stop');
   for (let i = 0; i < 3; i++) await plus.click();
   const slack = (await stored(page)).stopSlackMinutes;
-  await expect.poll(() => puts.length, { timeout: 10_000 }).toBe(2);
-  await page.waitForTimeout(1500);
+  await tick(page, 1500); // past the 1 s wait
+  await expect.poll(() => puts.length).toBe(2);
   await tick(page, 2000);
   expect(puts.length).toBe(2);
   expect(puts[1].stopSlackMinutes).toBe(slack);
@@ -440,7 +443,7 @@ async function focusedRow(page, row, ring) {
 
 test('Back returns focus to the row that opened the screen', async ({ page }) => {
   await page.addInitScript(AUTO_BELL_STUB);
-  await page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+  await stubPushServer(page);
   await open(page);
   for (const id of ['ride', 'data', 'developer']) {
     await openSetupPage(page, id);
@@ -469,8 +472,7 @@ test('Back returns focus to the row that opened the screen', async ({ page }) =>
 
 test('Save and Cancel return focus to the trip\'s row; after a key press it shows a ring', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 420 });
-  const trips = [0, 1, 2, 3].flatMap(i => CONFIG.trips.map(t => ({ ...t, id: `${t.id}${i}`, name: `${t.name} ${i}` })));
-  await open(page, { config: { ...CONFIG, trips } });
+  await open(page, { config: EIGHT_TRIPS });
   const row = i => setup(page).locator('.trip-row .item').nth(i);
   await row(6).click();
   await button(page, 'Cancel').click();

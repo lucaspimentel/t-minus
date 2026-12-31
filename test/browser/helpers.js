@@ -240,15 +240,19 @@ export const numberInput = (page, name) => page.locator('#setup').getByLabel(nam
 export const AUTO_BELL_STUB = () => {
   localStorage.setItem('t-minus:push-server', JSON.stringify('https://push.test'));
   Object.defineProperty(window.Notification, 'permission', { configurable: true, get: () => 'granted' });
+  window.Notification.requestPermission = async () => 'granted';
   const sub = { endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } };
   const pushManager = { getSubscription: async () => ({ toJSON: () => sub }), subscribe: async () => ({ toJSON: () => sub }) };
   Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', { get: () => Promise.resolve({ pushManager }) });
 };
 
+// The push server answers everything with {}.
+export const stubPushServer = page => page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+
 // Walks setup's screens from the main screen (with `AUTO_BELL_STUB` and CONFIG's trips),
 // calling `check(name)` on each: for the accessibility and layout specs.
 export async function walkSetup(page, check) {
-  await page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+  await stubPushServer(page);
   const setup = page.locator('#setup');
   const button = name => setup.getByRole('button', { name, exact: true });
   const back = () => button('Back').click();

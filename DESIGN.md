@@ -1320,7 +1320,8 @@ maps (the sheet, the planner's options, the trip editor).
     the editor's Options or leg row, "+ Add transit leg", Developer's row, the planner's From or
     To. Save and Cancel return to the trip's row, or to "+ Plan a trip" for a new trip (a return
     trip: the row of the trip it came from). A row that no longer exists gets nothing. After a
-    tap or click the row shows no focus ring (`data-quiet`); after a key press it does.
+    tap or click a button focused by a redraw shows no focus ring (`data-quiet`, on setup's root);
+    after a key press it does.
 - **Settings save at once** (app-wide fields, `saveSettings`): each change is stored immediately.
   A typed field (a number, the name, the API key) commits when it loses focus, and also before
   any change of screen, on Done, and when the page is hidden, so a tap on Back while it is

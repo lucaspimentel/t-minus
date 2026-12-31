@@ -1,7 +1,7 @@
 // Setup: first run, adding a trip through the pickers (recorded route and stop lists), and the
 // Undo toasts (discarded edits, removed leg, deleted trip, import), export.
 import { test, expect } from '@playwright/test';
-import { openApp, openSetupPage, CONFIG } from './helpers.js';
+import { openApp, openSetupPage, CONFIG, numberInput } from './helpers.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -378,7 +378,7 @@ test('legs: tap to change (Remove leg is in there, with Undo), ↑↓ to reorder
   await expect(toast(page)).toContainText('Leg removed');
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(legs).toHaveCount(2);
-  await expect(setup(page).getByLabel('Transfer to leg 2', { exact: true })).toHaveValue('5 min');
+  await expect(numberInput(page, 'Transfer to leg 2')).toHaveValue('5 min');
 });
 
 test('Delete removes the trip at once, with Undo; a later save hides the toast', async ({ page }) => {
@@ -508,7 +508,7 @@ test('no trips: Import trips opens setup with the import box; the empty list sha
 
 test('Import over existing trips can be undone, settings included', async ({ page }) => {
   await openSetup(page);
-  const departures = setup(page).getByLabel('Departures shown', { exact: true });
+  const departures = numberInput(page, 'Departures shown');
   const rideValue = async value => {
     await openSetupPage(page, 'ride');
     await expect(departures).toHaveValue(value);

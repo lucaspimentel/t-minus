@@ -225,7 +225,7 @@
     font: inherit; text-align: inherit; cursor: inherit; border-radius: 6px;
   }
   :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-  [data-quiet]:focus-visible { outline: none; } /* focus put back after a tap (setup's Back) */
+  [data-quiet] button:focus-visible { outline: none; } /* focus put by script after a tap (setup) */
   .row-toggle:focus-visible { outline-offset: 4px; }
   .sr-only {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
@@ -351,7 +351,7 @@
     background: var(--card); color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
   }
   .sim-top button { border: 0; display: inline-flex; align-items: center; justify-content: center; width: 36px; padding: 0; }
-  .sim-bar button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .sim-bar button svg, .setup button.danger svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .sim-ctl { display: flex; gap: 6px; margin-top: 8px; }
   .sim-ctl button { flex: 1; display: inline-flex; align-items: center; justify-content: center; }
   .sim-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
@@ -535,8 +535,8 @@
     color: var(--accent-text); font-size: 14px; font-weight: 600; text-decoration: none;
   }
   .group-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 14px; }
-  .setup button.group-row { width: 100%; border: 0; border-radius: 0; background: none; text-align: left; font-size: 16px; }
-  .setup button.group-row:not(:disabled):active { transform: none; }
+  .setup button.group-row, .setup .split-row > button.item { width: 100%; border: 0; border-radius: 0; background: none; text-align: left; font-size: 16px; }
+  .setup button.group-row:not(:disabled):active, .setup .split-row > button.item:not(:disabled):active { transform: none; }
   .setup .group > * + *, .setup .group > * + button.group-row, .leg-routes > * { border-top: 1px solid var(--border); }
   /* Rows touch: no invisible hit areas (they would overlap the neighbors); the buttons are 44 px. */
   .setup .group button::before { content: none; }
@@ -554,19 +554,16 @@
   .setup .group > .legs-empty { margin: 10px 14px; border: 1px dashed var(--border); }
   .setup .perm-row button { padding: 4px 16px; }
   /* Trips and legs: the row's main part, then (edit mode) the arrows and delete. */
-  .setup .trip-row, .setup .leg-row { gap: 0; padding: 0; }
-  .trip-row .item, .setup .leg-row .leg-item { flex: 1; min-width: 0; display: flex; align-items: center; text-align: left; padding: 8px 14px; }
-  .setup .group .trip-row > button.item, .setup .group .leg-row > button.item { border: 0; border-radius: 0; background: none; font-size: 16px; }
-  .setup .group .trip-row > button.item:not(:disabled):active, .setup .group .leg-row > button.item:not(:disabled):active { transform: none; }
+  .setup .split-row { gap: 0; padding: 0; }
+  .setup .split-row > .item, .setup .split-row > .leg-item { flex: 1; min-width: 0; display: flex; align-items: center; text-align: left; padding: 8px 14px; }
   .trip-main, .leg-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .trip-main .muted, .leg-text .muted { margin: 0; }
   .leg-text > * { display: block; }
-  .setup .group .trip-row > button:not(.item), .setup .group .leg-row > button:not(.item) {
+  .setup .group .split-row > button:not(.item) {
     flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
     padding: 0; border: 0; background: none; font-size: 18px;
   }
   .setup .group button[aria-disabled="true"] { opacity: .35; }
-  .setup button svg.icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .leg-routes > .group-row { padding-left: 28px; }
   /* The number control: − value +. */
   .num { flex: none; display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
@@ -580,7 +577,6 @@
   .setup .group-row.stack { flex-direction: column; align-items: stretch; padding-bottom: 10px; }
   .group-row.stack > .row-label { flex: none; }
   .row-note { font-size: 13px; color: var(--muted); }
-  .setup .group-row.stack > input { width: 100%; }
   /* A switch: a checkbox drawn as iOS's. */
   .setup input[role=switch] {
     flex: none; position: relative; appearance: none; -webkit-appearance: none; width: 51px; height: 31px; margin: 0; padding: 0;
@@ -602,7 +598,7 @@
     border: solid transparent; border-width: 0 2.5px 2.5px 0;
   }
   .setup .check-row input:checked::after { border-color: var(--accent-text); }
-  .check-row, .group label.group-row { cursor: pointer; }
+  .group label.group-row { cursor: pointer; }
   /* The route map (DESIGN.md "Route map"): the 🗺 sheet and setup's inline maps. Marks are sized
      in pixels (scaled by the view in script); lines keep their width while zooming. */
   .map-sheet {
