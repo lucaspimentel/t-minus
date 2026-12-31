@@ -977,6 +977,11 @@ test('highwayShields: 128 beside the 95 shield on their shared stretch, else on 
   assert.equal(h.beside.on[north95], 0);
   own(at({ kept: new Map([['s128', right]]) }, new Map([['95', north95]])));
   own(at({}, new Map()));
+  // In view, but past the end of the shared stretch: not beside it.
+  assert.equal(h.beside.on[j + 25], 0);
+  own(at({}, new Map([['95', j + 25]])));
+  // A kept pair's candidate is the 95's: it isn't taken for a spot of 128's own line.
+  assert.deepEqual(at({ kept: new Map([['s128', { ...right, i: 3 }]]) }, new Map()), at({}, new Map()));
   const onLeft = { x0: 100, x1: 115, y0: 290, y1: 310 };
   const spot = at({ taken: [onRight, onLeft] });
   own(spot);

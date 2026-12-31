@@ -282,6 +282,10 @@ test('splitAlong: cut where the line runs along; a crossing is not; wholly along
   assert.equal(crossing.off.length, 1);
   assert.deepEqual(crossing.along, []);
   assert.deepEqual(splitAlong([at(100, 5), at(4000, 5)], interstate).off, []);
+  // A run shorter than a crossing's limit, but at the line's end: cut too.
+  const start = splitAlong([at(0, 0), at(200, 0), at(1000, 800)], interstate);
+  assert.deepEqual([start.off.length, start.along.length], [1, 1]);
+  assert.ok(start.off[0][0][0] > at(150, 0)[0] && metersTo(start.off[0][0]) <= 20);
 });
 
 test('joinEnds: a near end, and a dangling one, joined; a connected or far end left', () => {

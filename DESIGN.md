@@ -1214,7 +1214,7 @@ maps (the sheet, the planner's options, the trip editor).
   US Census TIGERweb states (the coarse land of RI, NH and CT) and Primary Roads (interstates,
   `RTTYP='I'` with a plain number: the I-93 HOV lanes are left out; all four states, so they go on
   past the state line; 5, 30 and 150 m by tier; the other highways' freeway stretches, `RTTYP` U
-  and S) and Secondary Roads (their gaps: US 1 north of Charlestown, Route 2 in Concord and the
+  and S) and Secondary Roads (their gaps: US 1 from Revere north, Route 2 in Concord and the
   west, 128 into Gloucester; 2026-12-30; Alt, Bypass, Connector and Business routes left out;
   each road clipped to rects in the build's `HIGHWAYS`, and the build stops if one of the six is
   missing), the MBTA V3 API (extents, line shapes),
