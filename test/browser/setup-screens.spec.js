@@ -3,6 +3,7 @@
 // sub-screens of the trip editor.
 import { test, expect } from '@playwright/test';
 import { openApp, openSetupPage, numberInput, CONFIG, AUTO_BELL_STUB, tick } from './helpers.js';
+import { layoutViolations } from './layout-checks.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -19,6 +20,26 @@ async function open(page, opts) {
   await openApp(page, opts);
   await page.locator('#open-setup').click();
 }
+// Reloads without the kept copies of `kinds` ('stops', 'routes') and holds their requests until
+// released (the MBTA's own: the server's proxy, asked first, fails at once). `hold()` puts the requests made from then on behind a new gate and returns its release.
+async function openHeld(page, kinds, opts) {
+  await openApp(page, opts);
+  let gate, release, count = 0;
+  const hold = () => { gate = new Promise(r => { release = r; }); return release; };
+  const first = hold();
+  await page.context().route(new RegExp(`api-v3\\.mbta\\.com/(${kinds.join('|')})\\?`), async route => { count++; const g = gate; await g; await route.fallback(); });
+  await page.evaluate(ks => Object.keys(localStorage).filter(k => ks.some(x => k.includes(x))).forEach(k => localStorage.removeItem(k)), kinds);
+  await page.reload();
+  await page.locator('#open-setup').click();
+  return { release: first, hold, requests: () => count };
+}
+const transitLegs = async page => (await stored(page)).trips[0].legs.filter(l => l.kind === 'transit').length;
+const loadImport = async (page, cfg) => {
+  await openSetupPage(page, 'data');
+  await button(page, 'Import').click();
+  await setup(page).locator('textarea').fill(JSON.stringify(cfg));
+  await button(page, 'Load').click();
+};
 // A click that does not move focus first, as a real one would.
 const clickInPlace = (page, name) => page.evaluate(n => [...document.querySelectorAll('#setup button')].find(b => b.textContent === n).click(), name);
 
@@ -107,7 +128,7 @@ test('Back from Pending notifications lands on Developer; the list keeps its scr
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(y);
 });
 
-test('trips edit mode: move, delete, Undo; it ends on leaving the list, and a setting change hides the toast', async ({ page }) => {
+test('trips edit mode: move, delete, Undo; it ends on leaving the list, and a setting change keeps the toast', async ({ page }) => {
   await open(page);
   const names = () => setup(page).locator('.trip-row b').allTextContents();
   await button(page, 'Edit trips').click();
@@ -122,11 +143,157 @@ test('trips edit mode: move, delete, Undo; it ends on leaving the list, and a se
   await expect(toast(page)).toBeVisible();
   await openSetupPage(page, 'ride');
   await button(page, 'Increase Early at the stop').click();
-  await expect(toast(page)).toBeHidden();
+  const slack = (await stored(page)).stopSlackMinutes;
+  expect(slack).toBe(CONFIG.stopSlackMinutes + 1);
+  await expect(toast(page)).toBeVisible();
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  expect((await stored(page)).trips.map(t => t.id)).toEqual(['office', 'home']);
+  expect((await stored(page)).stopSlackMinutes).toBe(slack);
   await back(page);
   await expect(button(page, 'Edit trips')).toBeVisible();
   await expect(button(page, 'Delete Home to office')).toHaveCount(0);
 });
+
+test('Undo tapped while a typed name is uncommitted restores the trip and keeps the name', async ({ page }) => {
+  await open(page);
+  await button(page, 'Edit trips').click();
+  await button(page, 'Delete Office to home').click();
+  await openSetupPage(page, 'ride');
+  await setup(page).getByLabel('Your name').fill('Sam');
+  await toast(page).getByRole('button', { name: 'Undo' }).click(); // a real click: it blurs the field first
+  expect((await stored(page)).trips.map(t => t.id)).toEqual(['home', 'office']);
+  expect((await stored(page)).shareName).toBe('Sam');
+});
+
+test('a changed setting hides "Trips replaced", whose Undo would take it back', async ({ page }) => {
+  await open(page);
+  await loadImport(page, CONFIG);
+  await expect(toast(page)).toContainText('Trips replaced');
+  await back(page);
+  await openSetupPage(page, 'ride');
+  await expect(toast(page)).toBeVisible();
+  await button(page, 'Increase Early at the stop').click();
+  await expect(toast(page)).toBeHidden({ timeout: 1000 });
+});
+
+test('the toast\'s Undo is a 44 px target', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page);
+  await button(page, 'Edit trips').click();
+  await button(page, 'Delete Office to home').click();
+  await expect(toast(page)).toContainText('Trip deleted');
+  expect(await layoutViolations(page)).toEqual([]);
+});
+
+test('Save hides a pending Undo while it checks stops', async ({ page }) => {
+  const { release } = await openHeld(page, ['stops', 'routes']);
+  await openTrip(page);
+  await button(page, 'Edit legs').click();
+  await button(page, 'Remove leg 2').click();
+  await expect(toast(page)).toContainText('Leg removed');
+  await button(page, 'Save').click();
+  await expect(setup(page)).toContainText('Checking stops…');
+  await expect(toast(page)).toBeHidden({ timeout: 1000 });
+  release();
+  await expect.poll(() => transitLegs(page)).toBe(1);
+});
+
+test('an import hides a pending Undo while it checks stops', async ({ page }) => {
+  const { release } = await openHeld(page, ['stops', 'routes']);
+  await button(page, 'Edit trips').click();
+  await button(page, 'Delete Office to home').click();
+  await expect(toast(page)).toContainText('Trip deleted');
+  await loadImport(page, CONFIG);
+  await expect(setup(page)).toContainText('Checking stops…');
+  await expect(toast(page)).toBeHidden({ timeout: 1000 });
+  release();
+  await expect(toast(page)).toContainText('Trips replaced');
+});
+
+test('a walk typed while "Add return trip" loads is not carried into the return trip', async ({ page }) => {
+  const { release } = await openHeld(page, ['stops']);
+  await openTrip(page);
+  await button(page, 'Add return trip').click();
+  await numberInput(page, 'Walk to first stop').fill('33'); // left focused: an uncommitted draft
+  release();
+  await expect(setup(page)).toContainText('Return trip for');
+  await expect(numberInput(page, 'Walk to first stop')).toHaveValue('10 min');
+  await button(page, 'Save').click();
+  await expect.poll(async () => (await stored(page)).trips.length).toBe(3);
+  expect((await stored(page)).trips[1].legs[0].minutes).toBe(10);
+});
+
+test('"Add return trip" still loading is dropped by Cancel', async ({ page }) => {
+  const { release } = await openHeld(page, ['stops']);
+  await openTrip(page);
+  await button(page, 'Add return trip').click();
+  await button(page, 'Cancel').click();
+  release();
+  await expect(setup(page).locator('.trip-row').first()).toContainText('Bus 132');
+  await page.waitForTimeout(500);
+  await expect(button(page, '+ Plan a trip')).toBeVisible();
+  await expect(setup(page)).not.toContainText('Return trip for');
+});
+
+test('"Add return trip" still loading is dropped by opening a leg', async ({ page }) => {
+  const { release } = await openHeld(page, ['stops']);
+  await openTrip(page);
+  await button(page, 'Add return trip').click();
+  await setup(page).locator('.leg-item').first().click();
+  await expect(setup(page).locator('#picker-search')).toBeVisible();
+  release();
+  await page.waitForTimeout(500);
+  await expect(setup(page).locator('#picker-search')).toBeVisible();
+  await back(page);
+  await expect(setup(page)).toContainText('Edit trip');
+  await expect(setup(page)).not.toContainText('Return trip for');
+});
+
+test('"Add return trip" still loading is dropped by Save', async ({ page }) => {
+  // One transit leg: "Add return trip" asks for both its stop lists at once, before Save asks.
+  const [trip, other] = CONFIG.trips;
+  const oneLeg = { ...trip, legs: [...trip.legs.slice(0, 2), trip.legs.at(-1)] };
+  const { release, hold, requests } = await openHeld(page, ['stops'], { config: { ...CONFIG, trips: [oneLeg, other] } });
+  await openTrip(page);
+  await expect.poll(requests).toBeGreaterThan(0);
+  const opened = requests(); // the names' stop lists
+  await button(page, 'Add return trip').click();
+  await expect.poll(requests).toBe(opened + 2);
+  const releaseSave = hold();
+  await button(page, 'Save').click();
+  await expect(setup(page)).toContainText('Checking stops…');
+  release(); // the return trip's stops arrive while Save still waits for its own
+  await page.waitForTimeout(500);
+  await expect(setup(page)).toContainText('Checking stops…');
+  await expect(setup(page)).not.toContainText('Return trip for');
+  releaseSave();
+  await expect(button(page, '+ Plan a trip')).toBeVisible();
+  expect((await stored(page)).trips.length).toBe(2);
+});
+
+// Three transit legs, the last one pinned.
+const PINNED = (() => {
+  const [first, ...rest] = CONFIG.trips;
+  const legs = [...first.legs];
+  legs.splice(-1, 0, { kind: 'transfer', minutes: 3 },
+    { kind: 'transit', route: 'Orange', direction_id: 0, stop: 'place-state', alight: 'place-dwnxg', label: 'Orange', color: 'ED8B00' });
+  return { ...CONFIG, trips: [{ ...first, legs, timingLeg: 2 }, ...rest] };
+})();
+
+for (const [chosen, choices] of [['Bus 132', ['Bus 132']], ['Automatic', ['Bus 132', /^Automatic/]]]) {
+  test(`Undo of a removed pinned leg keeps "${chosen}" chosen since`, async ({ page }) => {
+    await open(page, { config: PINNED, waitForRows: false });
+    await openTrip(page);
+    await button(page, 'Edit legs').click();
+    await button(page, 'Remove leg 3').click();
+    await setup(page).locator('#trip-timing').click();
+    for (const name of choices) await setup(page).getByRole('radio', { name }).check();
+    await back(page);
+    await toast(page).getByRole('button', { name: 'Undo' }).click();
+    await expect(setup(page).locator('.leg-row')).toHaveCount(3);
+    await expect(setup(page).locator('#trip-timing .row-value')).toHaveText(chosen);
+  });
+}
 
 test('Undo of a removed leg keeps the walk changed before it, and the timing pin', async ({ page }) => {
   await open(page);

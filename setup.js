@@ -123,7 +123,7 @@ const NEARBY_RADIUS = 0.003;
 // location: 'notDetermined' | 'whenInUse' | 'always' | 'denied', precise } (null: hidden).
 // `boardingLog` (a build with boarding from location; else null): () → Promise<[{ at, line }]>,
 // the "Boarding log" screen.
-export function openSetup({ root, config, api, onSave, onClose, timingFor = () => null, toast = () => {}, hideToast = () => {}, testPush = null, pushDebug = null, nearby = null, onReset = null, startImport = false, plan = false, onOneOff = () => {}, planApi = null, timeline = null, routeMap = null, autoBell = false, permissions = null, boardingLog: loadBoardingLog = null, simulator = null, serverSwitch = null }) {
+export function openSetup({ root, config, api, onSave, onClose, timingFor = () => null, toast: showToast = () => {}, hideToast = () => {}, testPush = null, pushDebug = null, nearby = null, onReset = null, startImport = false, plan = false, onOneOff = () => {}, planApi = null, timeline = null, routeMap = null, autoBell = false, permissions = null, boardingLog: loadBoardingLog = null, simulator = null, serverSwitch = null }) {
   let saved = config ?? null;
   const appFields = cfg => ({
     departureCount: cfg ? departureCount(cfg) : 4,
@@ -175,6 +175,12 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   let dataMessages = []; // Data: import progress and errors
   let busy = false;
   let closed = false; // after close(): late answers must not draw into the shared root
+  let undoRestoresAll = false; // the toast's Undo restores the whole config (an import), settings included
+  // Setup's toasts (each replaces the last): `restoresAll` says what its Undo restores.
+  const toast = (text, action, onAction, restoresAll = false) => {
+    undoRestoresAll = restoresAll;
+    showToast(text, action, onAction);
+  };
 
   // ---------- drafts ----------
 
@@ -380,7 +386,8 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // Every save refreshes the legs' stored labels and colors when the route list is loaded.
   // `settings`: one app-wide setting changed (the list's messages stay).
   function persist(cfg, warning = null, { settings: onlySettings = false } = {}) {
-    hideToast(); // a later save makes a pending Undo stale
+    // A later save makes a pending Undo stale; a changed setting does so only for an import's Undo.
+    if (!onlySettings || undoRestoresAll) { hideToast(); undoRestoresAll = false; }
     if (routes) cfg = labelLegs(cfg, routes);
     cfg = locateLegs(cfg, stopDocs); // first-stop coordinates for "near" trips
     cfg = withTripIds(cfg).cfg; // every saved trip has an id (new ones get theirs in saveTrip)
@@ -478,6 +485,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     if (cfg && typeof cfg === 'object' && !cfg.apiKey && key) cfg = { ...cfg, apiKey: key };
     if (Array.isArray(cfg?.trips)) cfg = withTripIds(withoutTripIds(cfg)).cfg; // imported trips get new ids
     const prev = savedTrips().length ? saved : null; // first run: nothing to undo
+    hideToast(); // an older Undo would be overwritten by what was captured
     busy = true;
     dataMessages = [info('Checking stops…', true)];
     render();
@@ -497,7 +505,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
         ioArea = null;
         loadNames();
         render();
-      });
+      }, true);
     }
   }
 
@@ -1082,6 +1090,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     if (editing.idx != null) trips[pos] = trip; else trips.splice(pos, 0, trip);
     const dup = sameLegsAs(trips, trip); // saved all the same, with a note
     const base = saved ?? appFields(saved);
+    hideToast(); // an older Undo would be overwritten by what was captured
     busy = true;
     editing.messages = [info('Checking stops…', true)];
     render();
@@ -1137,7 +1146,8 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   async function addReturnTrip() {
     commitDrafts();
     hideToast();
-    const { idx, form, suggested } = editing;
+    const ed = editing;
+    const { idx, form, suggested } = ed;
     const back = tripToForm(reverseTrip(formToTrip(form)));
     // A name from the stops is suggested again from the reversed (maybe replaced) stops.
     if (!form.name.trim() || form.name === suggested || form.name === stopSuggestion(form)) back.name = '';
@@ -1157,6 +1167,9 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
         }
       }
     } catch { /* offline: keep the reversed ids; Save's stop check reports them */ }
+    // Left, or busy with something else, while the stops loaded: the request is dropped.
+    if (closed || editing !== ed || picker || busy) return;
+    commitDrafts(); // typed meanwhile: into the old form, not the new screen
     editing = {
       idx: null, insertAt: idx + 1, form: back, initial: null, sub: null, legsEdit: false, // a generated draft: Cancel offers Undo
       messages: [info(`Return trip for "${form.name}".` +
@@ -1198,6 +1211,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     const ed = editing, t = ed.form;
     const leg = t.transit[j];
     const pinned = t.timingLeg === j;
+    const choice = ed.timingChoices;
     if (pinned) t.timingLeg = null; else if (t.timingLeg > j) t.timingLeg--;
     t.transit.splice(j, 1);
     if (!picker) focusNext = t.transit.length ? 'edit:legs' : 'add-leg';
@@ -1210,7 +1224,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       const i = Math.min(j, t.transit.length);
       if (Number.isInteger(t.timingLeg) && t.timingLeg >= i) t.timingLeg++;
       t.transit.splice(i, 0, leg);
-      if (pinned) t.timingLeg = i;
+      if (pinned && ed.timingChoices === choice) t.timingLeg = i; // unless chosen since
       render();
     });
   }
@@ -1339,7 +1353,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     const auto = automaticLeg();
     const row = (value, label, lead) => checkRow({
       type: 'radio', name: 'timing', label, lead, checked: (t.timingLeg ?? null) === value, focus: `timing:${value ?? 'auto'}`,
-      onchange: () => { t.timingLeg = value; render(); },
+      onchange: () => { t.timingLeg = value; editing.timingChoices = (editing.timingChoices ?? 0) + 1; render(); },
     });
     return [
       editorHead('Leave-by based on'),

@@ -1319,9 +1319,9 @@ maps (the sheet, the planner's options, the trip editor).
 - **Settings save at once** (app-wide fields, `saveSettings`): each change is stored immediately.
   A typed field (a number, the name, the API key) commits when it loses focus, and also before
   any change of screen, on Done, and when the page is hidden, so a tap on Back while it is
-  focused keeps what was typed (`commitDrafts`). A save that changes a setting hides a pending
-  Undo toast, and the auto-bells are sent 1 s after the last such change, without asking for
-  notifications (`onSave`'s `settings`).
+  focused keeps what was typed (`commitDrafts`). A changed setting hides only a pending
+  "Trips replaced" toast (see Undo toasts), and the auto-bells are sent 1 s after the last such
+  change, without asking for notifications (`onSave`'s `settings`).
 - **Number control:** "− value +" (44 px each). The value can be tapped and typed (numeric
   keyboard); typed and stepped values are kept within the field's range (`clampNumber`,
   `stepNumber`), an emptied field keeps its value, and ↑/↓ keys step it. Focus stays on the
@@ -1387,9 +1387,11 @@ maps (the sheet, the planner's options, the trip editor).
   Undo" (reopens the editor with the form; messages and pickers not restored; a generated
   return trip counts as edited); Delete trip (no confirm dialog; in the editor or the list's
   edit mode) → "Trip deleted · Undo"; removing a leg → "Leg removed · Undo" (while that editor
-  is open; it puts the leg back and keeps walks changed since); Import over existing trips →
-  "Trips replaced · Undo" (trips and settings). Any later save (a changed setting included),
-  and leaving setup, hides the toast. Undo restores trips and settings, not a cleared "Leaving now" / tracking state.
+  is open; it puts the leg back and keeps edits made since, including a "Leave-by based on"
+  choice); Import over existing trips → "Trips replaced · Undo" (trips and settings). A later
+  save of the trips, "Save" or an import starting to check stops, and leaving setup, hide the
+  toast. A changed setting hides only "Trips replaced": "Trip deleted" Undo restores the trips
+  and keeps the settings. No Undo restores a cleared "Leaving now" / tracking state.
 - Trip editor order: a Name group; a Route group ("Walk to first stop", each leg as a row (dot,
   "Bus 132 toward Malden Center", board stop, "to <drop-off>", ›), "Transfer" between legs,
   "Walk from last stop", "+ Add transit leg"); the route map; an Options group of rows that open
@@ -1504,6 +1506,8 @@ maps (the sheet, the planner's options, the trip editor).
   Its name: a name that is the stops' suggestion (or blank) is suggested again from the
   reversed stops; "A → B" or "A to B" (exactly one separator) becomes "B → A" (`returnName`);
   any other name gets " (return)".
+  While the stop lists load, the request is dropped if the editor was left or is busy (a leg
+  picker or Save); a walk typed meanwhile doesn't carry into the return trip.
 - Existing legs show stop names from the per-route/direction `/stops` docs, which Save then
   reuses for `checkStops` (only the edited trip's stops are checked).
 - Save errors appear on the trip screen; nothing is saved until they're fixed.
