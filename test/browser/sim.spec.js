@@ -1,6 +1,6 @@
 // The simulator (DESIGN.md "Simulator"): Setup › Developer › Simulator, the SIM bar.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, riding, planOptions } from './helpers.js';
+import { openApp, tick, riding, planOptions, openSetupPage } from './helpers.js';
 
 const bar = page => page.locator('#sim-bar');
 const card = page => page.locator('.row.ride');
@@ -11,7 +11,7 @@ const simClock = page => bar(page).locator('.sim-clock');
 
 // Starts a test preset from setup; the page reloads into the simulator.
 async function startPreset(page, name = 'On time') {
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   const setup = page.locator('#setup');
   await setup.getByRole('button', { name: 'Simulator', exact: true }).click();
   await setup.getByRole('button', { name: 'Test preset' }).click();
@@ -150,7 +150,7 @@ test('✕ ends it: the real list, Undo brings the simulator back paused', async 
 
 test('a saved trip\'s ride replayed from that day\'s schedules', async ({ page }) => {
   await openApp(page);
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   const setup = page.locator('#setup');
   await setup.getByRole('button', { name: 'Simulator', exact: true }).click();
   await expect(setup.getByRole('button', { name: 'Saved trip' })).toHaveAttribute('aria-pressed', 'true');
@@ -195,9 +195,10 @@ test('the planner in the simulator: the in-page server times the options', async
   let real = 0;
   await page.route(/\/api\/plan\?/, route => { real++; return route.abort(); });
   await startPreset(page);
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   const setup = page.locator('#setup');
   await expect(setup.locator('.sim-card')).toContainText('Running'); // the card, open while it runs
+  await setup.getByRole('button', { name: 'Back' }).click();
   await setup.getByRole('button', { name: '+ Plan a trip', exact: true }).click();
   for (const [field, query, name] of [['from', 'Oak Grove', 'Oak Grove'], ['to', 'State', 'State']]) {
     await setup.locator(`#plan-${field}`).click();

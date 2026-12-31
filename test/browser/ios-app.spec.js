@@ -4,7 +4,7 @@
 // server is stubbed at https://push.test. Home to office at 6:50: the 7:08 bus 132, leave by 7:02.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, riding, commute, pauseClock, cancelTrip, tripOf } from './helpers.js';
+import { openApp, tick, tickTo, at, riding, commute, pauseClock, cancelTrip, tripOf, openSetupPage, cssColor } from './helpers.js';
 
 const PUSH = 'https://push.test';
 const TOKEN = 'AB'.repeat(32);
@@ -186,7 +186,7 @@ test('notifications refused, a build with Permissions: the toast opens iOS Setti
   await expect(page.locator('#toast')).toContainText('notifications are off for this app in Settings');
   await page.locator('#toast').getByRole('button', { name: 'Settings' }).click();
   expect(await nativeCalls(page)).toContain('openSettings');
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   await page.getByRole('button', { name: 'Send test notification in 10 s' }).click();
   await expect(page.locator('#toast')).toContainText("Couldn't send the test: notifications are off");
   await expect(page.locator('#toast').getByRole('button')).toHaveText('Settings');
@@ -253,7 +253,7 @@ test('Pending notifications shows the device token and the app log', async ({ pa
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN });
   await page.addInitScript(t => localStorage.setItem('t-minus:apns-token', JSON.stringify(t)), TOKEN.toLowerCase());
   await openApp(page, { time: '06:50' });
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   await page.locator('#setup').getByRole('button', { name: 'Pending notifications' }).click();
   await expect(page.locator('#setup')).toContainText(`Device token …${TOKEN.toLowerCase().slice(-8)}`);
   await expect(page.locator('#setup .pn-log').last()).toContainText('keepAwake: TMinus plugin is not implemented on ios');
@@ -618,7 +618,7 @@ test('Permissions: the states, amber when off, the While Using hint; axe finds n
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, perms: true, locStatus: 'whenInUse' });
   await page.addInitScript(() => { window.precise = false; window.liveActivities = false; });
   await openApp(page, { time: '06:50' });
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'permissions');
   await expect(permRows(page)).toHaveText(['NotificationsOn', 'Live ActivitiesOff', 'LocationWhile Using', 'Precise LocationOff']);
   await expect(page.locator('#permissions .perm-off')).toHaveText(['Off', 'Off']);
   await expect(page.locator('#location-hint')).toHaveText(/^Detects arriving at the stop after Leaving now, and which bus or train you got on\. Allow Always/);
@@ -630,7 +630,7 @@ test('Permissions: Allow asks for location (boarding on, nothing saved) and for 
   await fakeServer(page);
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'prompt', token: TOKEN, boarding: true, perms: true });
   await openApp(page, { time: '06:50' });
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'permissions');
   await expect(permRows(page)).toHaveText(['NotificationsAllow', 'Live ActivitiesOn', 'LocationAllow', 'Precise Location—']);
   await expect(page.locator('#location-hint')).toHaveText('Lets T-Minus tell which bus or train you got on. Your location stays on this phone.');
   expect((await boardingCalls(page, 'setting')).some(c => c.on)).toBe(false);
@@ -650,7 +650,7 @@ test('Permissions: read again on return to the app (Location turned off: boardin
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, perms: true, locStatus: 'always' });
   await openApp(page, { time: '06:50' });
   await expect.poll(async () => (await boardingCalls(page, 'setting')).at(-1)?.on).toBe(true);
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'permissions');
   await expect(permRows(page).nth(2)).toHaveText('LocationAlways');
   await page.evaluate(() => { window.locStatus = 'denied'; });
   await backToApp(page);
@@ -663,6 +663,28 @@ test('Permissions: read again on return to the app (Location turned off: boardin
   expect(await nativeCalls(page)).toContain('openSettings');
 });
 
+test('the Setup list\'s Permissions row: All on, what is off (amber), how many, Not set; updated on return', async ({ page }) => {
+  await fakeServer(page);
+  await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, perms: true, locStatus: 'always' });
+  await openApp(page, { time: '06:50' });
+  await page.locator('#open-setup').click();
+  const value = page.locator('#setup-permissions .row-value');
+  await expect(value).toHaveText('All on');
+  await expect(value).not.toHaveClass(/perm-off/);
+  await page.evaluate(() => { window.locStatus = 'denied'; });
+  await backToApp(page);
+  await expect(value).toHaveText('Location off');
+  await expect(value).toHaveClass(/perm-off/);
+  await expect(value).toHaveCSS('color', await cssColor(page, '--amber'));
+  await page.evaluate(() => { window.liveActivities = false; });
+  await backToApp(page);
+  await expect(value).toHaveText('2 off');
+  await page.evaluate(() => { window.liveActivities = true; window.locStatus = 'notDetermined'; });
+  await backToApp(page);
+  await expect(value).toHaveText('Not set');
+  await expect(value).not.toHaveClass(/perm-off/);
+});
+
 test('Permissions: not in the browser; a build without them keeps the Boarding log only', async ({ page }) => {
   await fakeServer(page);
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, locStatus: 'whenInUse' });
@@ -670,8 +692,10 @@ test('Permissions: not in the browser; a build without them keeps the Boarding l
   // An older build: boarding still follows Location.
   await expect.poll(async () => (await boardingCalls(page, 'setting')).at(-1)?.on).toBe(true);
   await page.locator('#open-setup').click();
+  await expect(page.locator('#setup-data')).toBeVisible();
+  await expect(page.locator('#setup-permissions')).toHaveCount(0);
+  await openSetupPage(page, 'developer');
   await expect(page.getByRole('button', { name: 'Boarding log' })).toBeVisible();
-  await expect(page.locator('#permissions')).toHaveCount(0);
 });
 
 test('Permissions and the Boarding log: not offered by a build without boarding', async ({ page }) => {
@@ -679,8 +703,10 @@ test('Permissions and the Boarding log: not offered by a build without boarding'
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN });
   await openApp(page, { time: '06:50' });
   await page.locator('#open-setup').click();
-  await expect(page.locator('#setup .check').first()).toBeVisible();
-  await expect(page.locator('#permissions')).toHaveCount(0);
+  await expect(page.locator('#setup-data')).toBeVisible();
+  await expect(page.locator('#setup-permissions')).toHaveCount(0);
+  await openSetupPage(page, 'developer');
+  await expect(page.getByRole('button', { name: 'Reload app' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Boarding log' })).toHaveCount(0);
 });
 
@@ -829,7 +855,7 @@ test('the Boarding log: newest first, Copy; axe finds nothing', async ({ page })
     navigator.clipboard.writeText = async text => { window.copied = text; };
   }, [at('07:04')]);
   await openApp(page, { time: '07:10' });
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   await page.getByRole('button', { name: 'Boarding log' }).click();
   await expect(page.locator('.boarding-log > div')).toHaveText(['7:05am leg 0 boarded 132in-0708 (planned 132in-0708) meters 12,20', '7:04am geofence entered']);
   const v = await new AxeBuilder({ page }).disableRules(['meta-viewport']).analyze();
@@ -848,7 +874,7 @@ test('Developer › Server: the switch goes through the app, with the staging en
   await page.addInitScript(capacitorStub, { server: PUSH, token: TOKEN, serverSwitch: { staging: false, until: null } });
   await fakeServer(page);
   await openApp(page, { time: '06:50' });
-  await page.click('#open-setup');
+  await openSetupPage(page, 'developer');
   const card = page.locator('.server-card');
   await expect(card.getByRole('button', { name: 'Production' })).toHaveAttribute('aria-pressed', 'true');
   await expect(card).toContainText('Goes back to production after 2 h');
@@ -863,7 +889,7 @@ test('Developer › Server on staging: the end time; no card outside the app or 
   await page.addInitScript(capacitorStub, { server: PUSH, token: TOKEN, serverSwitch: { staging: true, until: at('08:50') } });
   await fakeServer(page);
   await openApp(page, { time: '06:50' });
-  await page.click('#open-setup');
+  await openSetupPage(page, 'developer');
   await expect(page.locator('.server-card')).toContainText('On staging until 8:50am, then back to production.');
   await expect(page.locator('.server-card').getByRole('button', { name: 'Staging' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -872,8 +898,8 @@ test('no Server card on builds without the switch', async ({ page }) => {
   await page.addInitScript(capacitorStub, { server: PUSH, token: TOKEN });
   await fakeServer(page);
   await openApp(page, { time: '06:50' });
-  await page.click('#open-setup');
-  await expect(page.locator('.muted.section', { hasText: 'Reset' })).toBeVisible();
+  await openSetupPage(page, 'developer');
+  await expect(page.locator('#setup').getByRole('button', { name: 'Reload app' })).toBeVisible();
   await expect(page.locator('.server-card')).toHaveCount(0);
 });
 

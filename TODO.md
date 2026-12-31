@@ -74,7 +74,7 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 
 ## Ideas (2026-11-06, to grill one by one)
 
-- UI refresh, mostly the setup (settings) screen and the top of the main screen. Mockups first.
+- UI refresh of the top of the main screen. Mockups first.
 
 ## Deferred
 

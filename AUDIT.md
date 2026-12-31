@@ -9,7 +9,7 @@ links, with SQLite on one Railway instance.
 Load assumed: one author and a few devices, but the API is public. The abuse findings assume one
 client can call it repeatedly for an hour.
 
-Status: findings 1-7, 10, 13, 14, 15, 16, 17, 18 and 20 are fixed (groups A, B, C and D). The rest are grouped by area below, to be planned one group at a
+Status: findings 1-7, 10, 13, 14, 15, 16, 17, 18, 19 and 20 are fixed (groups A, B, C and D, and 19 with the setup screens). The rest are grouped by area below, to be planned one group at a
 time in the order shown, with one commit per finding. Each finding keeps its original number and
 severity (must, should or nice to fix).
 
@@ -31,6 +31,8 @@ severity (must, should or nice to fix).
 13. **The 3 a.m. service-day change can mark today's rides as tomorrow's**: fixed in `f42c8b8`.
 7. **A cancelled connecting vehicle is still treated as rideable**: fixed in `76962dd` (the connection), with the
     belled first vehicle in `f889228` and the skipped drop-off in "Say when the ridden vehicle skips the drop-off (audit 7c)".
+19. **Import followed by Done restores the old share name**: fixed with the setup screens refresh (app-wide settings
+    save at once and are read from the stored config).
 
 <details>
 <summary>Original findings 1-3</summary>
@@ -82,12 +84,6 @@ The line numbers below are from `c743a07`. Recheck them when planning each group
     - **Problem:** Once the base map is loaded, `loadBasemap()` returns immediately and never sweeps the set. Every full-map open after that adds another SVG and its closures, even after the sheet is removed.
     - **Fix:** Only register widgets while the base map is still loading, or unregister in a teardown method. Test repeated map opens and assert `basemapWidgets.size` stays constant.
     - **If we skip it:** A long-lived page grows memory as maps are opened, eventually making the app slow or unstable.
-
-19. **Import followed by Done restores the old share name** (nice; `setup.js:L114-L115`, `L305-L312`, `L330-L355`)
-    - **What this is:** Import persists the new config, including `shareName`, but the setup form has its own `shareName` variable.
-    - **Problem:** The variable is not refreshed, so Done sees the old value as an edit and writes it over the imported name. Undo has the same stale-field problem.
-    - **Fix:** Update `shareName` after import and Undo, and test import, then Done, then reopening setup.
-    - **If we skip it:** A valid imported setting is silently lost.
 
 Four lower-impact map and simulator findings were left out.
 

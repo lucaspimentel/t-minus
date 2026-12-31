@@ -95,7 +95,7 @@ test('a ride on a saved one-off: renamed with a longer walk in setup, it keeps g
   await expect(toast(page)).toHaveText(/^Trip saved/);
   await editTrip(page, 2);
   await setup(page).getByLabel('Trip name').fill('To work');
-  await setup(page).getByLabel('Minutes from last stop').fill('12');
+  await setup(page).getByLabel('Walk from last stop', { exact: true }).fill('12');
   await button(page, 'Save').click();
   await expect(setup(page).locator('.trip-row .item b')).toHaveText(['Home to office', 'Office to home', 'To work']);
   await page.locator('#setup-done').click();

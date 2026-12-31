@@ -5,7 +5,7 @@
 // Every state is reached through the fake MBTA API's scenarios (helpers.js), with an
 // assertion that the state is on screen before it is measured.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding, cancelTrip, seedCancelled, tripOf } from './helpers.js';
+import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding, cancelTrip, seedCancelled, tripOf, openSetupPage, walkSetup, AUTO_BELL_STUB } from './helpers.js';
 import { series } from './fake-mbta.js';
 import { expectLayout } from './layout-checks.js';
 
@@ -301,6 +301,7 @@ test('setup: trip list, settings, the simulator card', async ({ page }) => {
   await page.locator('#open-setup').click();
   await expect(page.locator('#setup-done')).toBeVisible();
   await check(page, 'setup list');
+  await openSetupPage(page, 'developer');
   await page.locator('#setup').getByRole('button', { name: 'Simulator', exact: true }).click();
   await expect(page.locator('#setup').getByLabel('Ride (that day’s schedules)')).toBeVisible();
   await check(page, 'simulator card');
@@ -314,8 +315,6 @@ test('setup: trip editor and the stop picker', async ({ page }) => {
   await page.locator('#setup .trip-row .item').first().click();
   await expect(page.locator('#setup .leg-item').first()).toBeVisible();
   await check(page, 'trip editor');
-  const more = page.locator('#setup details.more');
-  if (await more.count()) { await more.first().locator('summary').click(); await check(page, 'trip editor, more options'); }
   await page.locator('#setup').getByRole('button', { name: '+ Add transit leg', exact: true }).click();
   await expect(page.locator('#setup .list .item').first()).toBeVisible(); // where to get off
   await check(page, 'stop picker');
@@ -323,6 +322,36 @@ test('setup: trip editor and the stop picker', async ({ page }) => {
   await tick(page, 400); // the search's debounce, on the page clock
   await expect(page.locator('#setup .list .item', { hasText: 'Oak Grove' }).first()).toBeVisible();
   await check(page, 'stop picker, searched');
+});
+
+test('setup: the sub-screens, edit modes, the editor\'s options and the planner\'s walks', async ({ page }) => {
+  test.slow();
+  await page.addInitScript(AUTO_BELL_STUB);
+  await openApp(page, { time: '07:00' });
+  await walkSetup(page, name => check(page, name));
+});
+
+// The Permissions screen is the iOS app's: a stub of its permissions calls.
+test('setup: Permissions', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('t-minus:push-server', JSON.stringify('https://push.test'));
+    window.Capacitor = {
+      isNativePlatform: () => true,
+      Plugins: {
+        PushNotifications: { checkPermissions: async () => ({ receive: 'prompt' }), addListener: async () => ({ remove: async () => {} }) },
+        TMinus: {
+          addListener: async () => ({ remove: async () => {} }),
+          permissionsStatus: async () => ({ notifications: 'notDetermined', liveActivities: false, location: 'notDetermined', precise: false }),
+          openSettings: async () => {},
+        },
+      },
+    };
+  });
+  await page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+  await openApp(page, { time: '07:00' });
+  await openSetupPage(page, 'permissions');
+  await expect(page.locator('#allow-location')).toBeVisible();
+  await check(page, 'Permissions');
 });
 
 async function pickStation(page, field, query, name) {

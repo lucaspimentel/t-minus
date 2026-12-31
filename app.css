@@ -262,10 +262,6 @@
   .track-btn, .setup button:where(:not(.item, .link, .row-toggle)) { position: relative; }
   .setup button:where(:not(.item, .link, .row-toggle))::before { content: ''; position: absolute; inset: -4.2px 0; }
   .track-btn::before { content: ''; position: absolute; inset: -6.2px 0; }
-  /* The ↑ ↓ buttons are tall but 38 px wide: the area grows sideways, into the 6 px gaps. The width
-     is set, not the glyph's (Figtree's arrows made them 33.8 px, 2026-11-26). */
-  .setup .leg-row > button, .setup .trip-row > button { min-width: 38px; }
-  .setup .leg-row > button::before, .setup .trip-row > button::before { inset: 0 -4.2px; }
   /* The picker's and lists' items stack with a 6 px gap: each reaches 3 px past its border, to the middle. */
   .setup .field > button.item { min-height: 44px; }
   .setup .list button.item { position: relative; }
@@ -484,23 +480,13 @@
   .sim-card .sim-hint { margin-top: 2px; font-size: 13px; color: var(--muted); }
   .sim-card > button.primary { display: block; width: 100%; margin-top: 14px; min-height: 44px; font-size: 17px; }
   .field input { margin-top: 4px; }
-  /* Auto-route: the two walk fields side by side; a picked station's "Change" at the right. */
-  .field-pair { display: flex; gap: 10px; align-items: flex-end; }
-  .field-pair > .field { flex: 1; min-width: 0; }
+  /* Auto-route: a picked station's "Change" at the right. */
   .field > .item { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 4px; }
   .field .item .change { margin-left: auto; color: var(--accent-text); font-size: 14px; }
-  /* Setup's Permissions (the iOS app). */
-  .setup .perms { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
-  .setup .perms-head { font-size: 14px; color: var(--muted); }
-  .perm-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 34px; margin: 4px 0 0; font-size: 14px; }
-  .perm-off { color: var(--amber); font-weight: 600; }
-  .setup .perm-row button { padding: 4px 12px; }
-  .setup button.perm-settings { width: 100%; margin-top: 12px; display: flex; justify-content: space-between; }
   .check { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; font-size: 14px; }
   .boarding-log div { font-size: 13px; margin: 4px 0; overflow-wrap: anywhere; }
   .setup .check input { width: auto; margin: 0; }
   .setup label.check { min-height: 44px; }
-  .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .setup input, .setup textarea, .setup select {
     width: 100%; font: inherit; color: var(--text);
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
@@ -514,19 +500,8 @@
   }
   .setup input[type=time]::-webkit-date-and-time-value, .setup input[type=date]::-webkit-date-and-time-value { text-align: left; }
   .setup textarea { height: 240px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; margin-top: 8px; }
-  .leg-row { display: flex; gap: 6px; margin-top: 12px; }
-  .setup .leg-row .leg-item {
-    flex: 1; min-width: 0; display: flex; align-items: center; text-align: left;
-    border: 1px solid var(--border); border-radius: 10px; background: var(--bg); padding: 8px 12px 10px;
-  }
-  .leg-main { flex: 1; min-width: 0; }
   .go { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 20px; line-height: 1; }
-  .setup .trip-row .item { display: flex; align-items: center; }
-  .trip-main { flex: 1; min-width: 0; }
-  .leg-title { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
-  .leg-text { font-size: 14px; margin-bottom: 6px; }
   .btns { display: flex; flex-wrap: wrap; gap: 6px; }
-  .trip-btns, .io { margin-top: 12px; }
   .setup button.add { width: 100%; margin: 10px 0 0; }
   .setup .arrived-note { margin-top: 12px; }
   .setup button.add.accent { border-color: var(--accent); color: var(--accent-text); }
@@ -534,31 +509,98 @@
     border: 1px dashed var(--border); border-radius: 10px; padding: 12px; margin-top: 12px;
     text-align: center; color: var(--muted); font-size: 14px;
   }
-  .setup details.more { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
-  .setup details.more summary { padding: 12.2px 0; font-size: 14px; color: var(--muted); cursor: pointer; }
   .setup .list { display: grid; gap: 6px; margin-top: 10px; }
   .setup button.item { text-align: left; width: 100%; }  .setup .item + .item { margin-top: 0; }
-  .setup .list.trips { margin: 0; }
   .setup .section { margin: 20px 0 6px; }
   .setup .list .section-head { margin: 8px 0 0; font-weight: 600; }
   /* A tag longer than the line (South Station's CR lines) wraps inside instead of widening the page. */
   .setup .item .conn { color: var(--muted); font-size: 13px; margin-left: 4px; display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .setup button.item.has-dist { display: flex; align-items: baseline; gap: 8px; }
   .setup .item.has-dist .main { flex: 1; min-width: 0; }
-  /* Seven 44 px buttons don't fit a 320 px card in one row: 4 + 3 there, one row from ~360 px. */
-  .auto-bell .toggle.days { flex-wrap: wrap; margin-top: 4px; }
-  .auto-bell .toggle.days button { flex: 1 1 60px; min-width: 0; min-height: 44px; padding: 10px 0; }
-  .auto-bell .hint { font-size: 14px; margin-top: 8px; }
   .setup .item .dist { color: var(--muted); font-size: 14px; white-space: nowrap; }
   .setup button.link { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; }
-  .leg-routes { display: flex; flex-wrap: wrap; gap: 0 14px; margin: -2px 0 6px; }
-  .leg-routes .check { margin: 0; }
-  .trip-row { display: flex; gap: 6px; }
-  .trip-row .item { flex: 1; min-width: 0; padding: 10px 12px; }
-  .trip-row .item .muted { margin: 2px 0 0; overflow-wrap: anywhere; }
   .muted { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
   .msg { font-size: 13px; margin-top: 6px; white-space: pre-wrap; }
   .msg.err { color: var(--red); }
+  /* Setup's grouped rows (2026-12-31): a card of rows under a small title, on the list, its
+     sub-screens and the trip editor. */
+  .group { background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
+  .group-head { display: flex; justify-content: space-between; align-items: flex-end; min-height: 44px; padding: 0 6px 0 14px; font-size: 13px; color: var(--muted); }
+  .group + .group-head { margin-top: -12px; } /* the group's margin: the head's own height spaces it */
+  .group-head > span { padding-bottom: 6px; }
+  .setup .group-head button.link {
+    align-items: flex-end; justify-content: flex-end; min-width: 44px; height: 44px; padding: 0 8px 6px;
+    color: var(--accent-text); font-size: 14px; font-weight: 600; text-decoration: none;
+  }
+  .group-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 14px; }
+  .setup button.group-row { width: 100%; border: 0; border-radius: 0; background: none; text-align: left; font-size: 16px; }
+  .setup button.group-row:not(:disabled):active { transform: none; }
+  .setup .group > * + *, .setup .group > * + button.group-row, .leg-routes > * { border-top: 1px solid var(--border); }
+  /* Rows touch: no invisible hit areas (they would overlap the neighbors); the buttons are 44 px. */
+  .setup .group button::before { content: none; }
+  .setup .group button { min-height: 44px; }
+  .setup .group :focus-visible { outline-offset: -2px; } /* the group clips */
+  .row-label { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  button.group-row > .row-label { flex-basis: auto; }
+  .row-value { color: var(--muted); text-align: right; min-width: 0; }
+  .perm-off { color: var(--amber); font-weight: 600; }
+  .group .go { padding-left: 0; }
+  .setup button.group-row.add { margin: 0; font-weight: 600; }
+  .setup button.group-row.danger { justify-content: center; text-align: center; color: var(--red); font-weight: 600; }
+  .group-note { margin: -4px 14px 12px; font-size: 13px; }
+  .setup .group > .push-hint { margin: 0; padding: 0 14px 10px; border-top: 0; }
+  .setup .group > .legs-empty { margin: 10px 14px; border: 1px dashed var(--border); }
+  .setup .perm-row button { padding: 4px 16px; }
+  /* Trips and legs: the row's main part, then (edit mode) the arrows and delete. */
+  .setup .trip-row, .setup .leg-row { gap: 0; padding: 0; }
+  .trip-row .item, .setup .leg-row .leg-item { flex: 1; min-width: 0; display: flex; align-items: center; text-align: left; padding: 8px 14px; }
+  .setup .group .trip-row > button.item, .setup .group .leg-row > button.item { border: 0; border-radius: 0; background: none; font-size: 16px; }
+  .setup .group .trip-row > button.item:not(:disabled):active, .setup .group .leg-row > button.item:not(:disabled):active { transform: none; }
+  .trip-main, .leg-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .trip-main .muted, .leg-text .muted { margin: 0; }
+  .leg-text > * { display: block; }
+  .setup .group .trip-row > button:not(.item), .setup .group .leg-row > button:not(.item) {
+    flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+    padding: 0; border: 0; background: none; font-size: 18px;
+  }
+  .setup .group button[aria-disabled="true"] { opacity: .35; }
+  .setup button svg.icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .leg-routes > .group-row { padding-left: 28px; }
+  /* The number control: − value +. */
+  .num { flex: none; display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+  .setup .group .num button { width: 44px; height: 44px; padding: 0; border: 0; background: none; font-size: 20px; }
+  .setup .num input { width: 64px; padding: 0; border: 0; background: transparent; text-align: center; font-weight: 600; }
+  /* Inputs in rows: plain, right-aligned (the trip name left); times in a filled box. */
+  .setup .group-row > input[type=text] { flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: transparent; text-align: right; }
+  .setup .group-row > input.trip-name { text-align: left; }
+  .setup .group-row > input[type=time] { flex: none; width: 128px; border: 0; background: var(--badge); text-align: center; }
+  .setup .group-row > input[type=time]::-webkit-date-and-time-value { text-align: center; }
+  .setup .group-row.stack { flex-direction: column; align-items: stretch; padding-bottom: 10px; }
+  .group-row.stack > .row-label { flex: none; }
+  .row-note { font-size: 13px; color: var(--muted); }
+  .setup .group-row.stack > input { width: 100%; }
+  /* A switch: a checkbox drawn as iOS's. */
+  .setup input[role=switch] {
+    flex: none; position: relative; appearance: none; -webkit-appearance: none; width: 51px; height: 31px; margin: 0; padding: 0;
+    border: 1px solid var(--muted); border-radius: 16px; background: var(--fill); cursor: pointer;
+  }
+  .setup input[role=switch]::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 25px; height: 25px; border-radius: 50%;
+    background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3);
+  }
+  .setup input[role=switch]:checked { border-color: var(--green); background: var(--green); }
+  .setup input[role=switch]:checked::after { transform: translateX(20px); }
+  /* Checkmark rows: a checkbox or radio drawn as a check at the right. */
+  .setup .check-row input {
+    order: 1; flex: none; appearance: none; -webkit-appearance: none; width: 22px; height: 22px; margin: 0; padding: 0;
+    border: 0; background: none;
+  }
+  .setup .check-row input::after {
+    content: ''; display: block; width: 8px; height: 15px; margin: 1px auto 0; transform: rotate(45deg);
+    border: solid transparent; border-width: 0 2.5px 2.5px 0;
+  }
+  .setup .check-row input:checked::after { border-color: var(--accent-text); }
+  .check-row, .group label.group-row { cursor: pointer; }
   /* The route map (DESIGN.md "Route map"): the 🗺 sheet and setup's inline maps. Marks are sized
      in pixels (scaled by the view in script); lines keep their width while zooming. */
   .map-sheet {

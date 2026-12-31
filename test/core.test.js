@@ -10,7 +10,7 @@ import {
   railNetwork, networkStation, railStopsFrom, searchStations, reachableFrom, legBetween, trimRoutes, planRoutes, planToForm, transitNetwork, planTrips, pointEnds, timedOptions, optionSteps, transferText, shownMinutes, rideMinutes, widgetNextRide, optionKey, nextWeekday, optionToForm, defaultTransferMinutes,
   boardingRefetchDue, RIDE_BOARDING_REFETCH_MS, RIDE_BOARDING_REFETCH_FOR_MS,
   reverseTrip, returnName, nearestStop, windowLabel, shortRouteLabel, labelLegs,
-  validAutoBell, bostonMs, autoBellNext, autoBellHeadsUps, autoBellRetryAt, autoBellRow, autoBellLabel, autoBellTrips,
+  validAutoBell, bostonMs, autoBellNext, autoBellHeadsUps, autoBellRetryAt, autoBellRow, autoBellLabel, autoBellTrips, autoBellSummary, clampNumber, stepNumber, permissionsSummary,
   MBTA_PROXY_PATHS, CACHE_CLASSES, proxyRequestError, mbtaCacheKey, NEARBY_ME_DEGREES, shapesQuery, rideStopsQuery, tripStopsQuery, tripStopCount, tripStopShares, withStopShares, legAtError, stopSharesError, stopCountTrip, stopCountText, rideLine,
   legQuery, predictionQuery, rowsFromDocs, reminderStep, reminderText, reminderPollMs, headsUpsDue, HEADS_UP_MINS, remHeadsUps, UPDATE_MIN, testPushText,
   lineLabel, toward, vehicleArrow, withoutArrived, stopConnections, groupConnections, rowConnections,
@@ -4373,4 +4373,51 @@ test('"Got off" is something the server must hear of: not told until sent', () =
   assert.equal('rideId' in followState('home', off), false);
   assert.equal(rideTold({ ...off, alert: { id: 'ride-1', sync: `${syncLegs(off.ride)}|true|null|0` } }), true);
   assert.equal(syncLegs(ride), 'b1,o1'); // without it, as before: rides already sent aren't sent again
+});
+
+test('clampNumber: typed text as a whole number in range', () => {
+  assert.equal(clampNumber('7', 0, 120), 7);
+  assert.equal(clampNumber('7 min', 0, 120), 7);
+  assert.equal(clampNumber('99', 1, 8), 8);
+  assert.equal(clampNumber('0', 1, 8), 1);
+  assert.equal(clampNumber('-3', 0, 60), 0);
+  assert.equal(clampNumber('2,5', 0, 60), 3);
+  assert.equal(clampNumber('2.4', 0, 60), 2);
+  assert.equal(clampNumber('', 0, 60), null);
+  assert.equal(clampNumber('min', 0, 60), null);
+});
+
+test('stepNumber: one tap, from a fraction to the next whole number', () => {
+  assert.equal(stepNumber(5, 1, 0, 120), 6);
+  assert.equal(stepNumber(5, -1, 0, 120), 4);
+  assert.equal(stepNumber(2.5, 1, 0, 120), 3);
+  assert.equal(stepNumber(2.5, -1, 0, 120), 2);
+  assert.equal(stepNumber(0, -1, 0, 120), 0);
+  assert.equal(stepNumber(8, 1, 1, 8), 8);
+  assert.equal(stepNumber(200, -1, 0, 120), 120);
+  assert.equal(stepNumber(NaN, 1, 1, 8), 1);
+});
+
+test('permissionsSummary: off first, then not asked, else all on', () => {
+  const on = { notifications: 'authorized', liveActivities: true, location: 'always', precise: true };
+  const s = patch => permissionsSummary({ ...on, ...patch });
+  assert.deepEqual(s({}), { text: 'All on', off: false });
+  assert.deepEqual(s({ notifications: 'provisional', location: 'whenInUse' }), { text: 'All on', off: false });
+  assert.deepEqual(s({ notifications: 'denied' }), { text: 'Notifications off', off: true });
+  assert.deepEqual(s({ liveActivities: false }), { text: 'Live Activities off', off: true });
+  assert.deepEqual(s({ location: 'denied', precise: false }), { text: 'Location off', off: true });
+  assert.deepEqual(s({ precise: false }), { text: 'Precise Location off', off: true });
+  assert.deepEqual(s({ notifications: 'denied', location: 'denied' }), { text: '2 off', off: true });
+  assert.deepEqual(s({ notifications: 'denied', location: 'notDetermined' }), { text: 'Notifications off', off: true });
+  assert.deepEqual(s({ location: 'notDetermined', precise: false }), { text: 'Not set', off: false });
+  assert.deepEqual(s({ notifications: 'notDetermined' }), { text: 'Not set', off: false });
+});
+
+test('autoBellSummary: the Auto-bell row', () => {
+  assert.equal(autoBellSummary(undefined), 'Off');
+  assert.equal(autoBellSummary({ days: [], arriveBy: '09:00' }), 'Off');
+  assert.equal(autoBellSummary({ days: [5, 4, 3, 2, 1], arriveBy: '09:00' }), 'Weekdays, 9:00am');
+  assert.equal(autoBellSummary({ days: [6, 0], arriveBy: '09:00' }), 'Weekends, 9:00am');
+  assert.equal(autoBellSummary({ days: [0, 1, 2, 3, 4, 5, 6], arriveBy: '00:05' }), 'Every day, 12:05am');
+  assert.equal(autoBellSummary({ days: [4, 2], arriveBy: '10:00' }), 'Tue Thu, 10:00am');
 });

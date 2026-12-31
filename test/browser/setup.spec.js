@@ -1,7 +1,7 @@
 // Setup: first run, adding a trip through the pickers (recorded route and stop lists), and the
 // Undo toasts (discarded edits, removed leg, deleted trip, import), export.
 import { test, expect } from '@playwright/test';
-import { openApp, CONFIG } from './helpers.js';
+import { openApp, openSetupPage, CONFIG } from './helpers.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -52,26 +52,24 @@ test('first run: build a trip with the pickers, save it, and see its rows', asyn
   await expect(page.locator('.empty .big-btn')).toBeVisible();
   await startFirstTrip(page);
   await expect(button(page, 'Cancel')).toBeVisible();
-  // An empty trip says what to do first; Save waits for a leg; the settings sit under "More".
+  // An empty trip says what to do first; Save waits for a leg; "When to show" is a row under Options.
   await expect(setup(page).locator('.legs-empty')).toContainText('No legs yet. Add the bus or train you take first.');
   await expect(button(page, 'Save')).toBeDisabled();
   await expect(button(page, '+ Add transit leg')).toHaveClass(/primary/);
-  await expect(setup(page).getByLabel('Show automatically')).toBeHidden();
-  await setup(page).locator('details.more summary').click();
-  await setup(page).getByLabel('Show automatically').selectOption('window');
-  await expect(setup(page).getByLabel('Shown from')).toBeVisible();
-  // A change right after opening, before the 'toggle' event (it fires asynchronously), keeps "More" open.
-  await setup(page).locator('details.more summary').click(); // close
-  await expect(setup(page).getByLabel('Show automatically')).toBeHidden();
-  await page.evaluate(() => new Promise(r => setTimeout(r, 50))); // the close's 'toggle' runs
-  await page.evaluate(() => {
-    document.querySelector('#setup details.more summary').click();
-    const select = document.querySelector('#setup details.more select');
-    select.value = 'never';
-    select.dispatchEvent(new Event('change'));
-  });
-  await expect(setup(page).getByLabel('Show automatically')).toBeVisible();
-  await setup(page).getByLabel('Show automatically').selectOption('never');
+  const when = setup(page).locator('#trip-when');
+  await expect(when).toContainText('When chosen');
+  await when.click();
+  await expect(setup(page).getByLabel('Never (only when chosen)')).toBeChecked();
+  await expect(setup(page).getByLabel('From')).toHaveCount(0);
+  await setup(page).getByLabel('During a time window').check();
+  await expect(setup(page).getByLabel('From')).toHaveValue('06:00');
+  await expect(setup(page).getByLabel('Until')).toHaveValue('12:00');
+  await button(page, 'Back').click();
+  await expect(when).toContainText('6:00am–12:00pm');
+  await when.click();
+  await setup(page).getByLabel('Never (only when chosen)').check();
+  await expect(setup(page).getByLabel('From')).toHaveCount(0);
+  await button(page, 'Back').click();
   await button(page, '+ Add transit leg').click();
   await setup(page).locator('#picker-search').fill('132');
   await setup(page).locator('.item', { hasText: 'Bus 132' }).click();
@@ -100,7 +98,7 @@ test('first run: build a trip with the pickers, save it, and see its rows', asyn
   await expect(setup(page).locator('.item', { hasText: 'Malden Center' }).locator('.conn')).toHaveText(['Orange', 'CR Haverhill']);
   await expect(setup(page).locator('.item', { hasText: 'Pond St @ Stone Zoo' }).locator('.conn')).toHaveCount(0);
   await setup(page).locator('.item', { hasText: 'Washington St opp Oak Grove Sta' }).click();
-  await expect(setup(page)).toContainText('Main St @ South St → Washington St opp Oak Grove Sta');
+  await expect(setup(page)).toContainText('Main St @ South St to Washington St opp Oak Grove Sta');
   await expect(setup(page).locator('.legs-empty')).toHaveCount(0);
   await expect(button(page, 'Save')).toBeEnabled();
   await expect(button(page, '+ Add transit leg')).toHaveClass(/accent/);
@@ -129,7 +127,7 @@ test('boarding at the end of a line asks for no direction', async ({ page }) => 
   await expect(setup(page).locator('.item', { hasText: 'Haymarket' }).locator('.conn')).toHaveText('Green D/E');
   await expect(setup(page).locator('.item', { hasText: 'Wellington' }).locator('.conn')).toHaveCount(0);
   await setup(page).locator('.item', { hasText: 'Wellington' }).click();
-  await expect(setup(page)).toContainText('toward Forest Hills · Oak Grove → Wellington');
+  await expect(setup(page)).toContainText('toward Forest Hills Oak Grove to Wellington');
 });
 
 test('the next leg lists the stations and routes near the transfer; a route boards at the nearest stop', async ({ page }) => {
@@ -162,7 +160,7 @@ test('after the Orange Line to Oak Grove, the next leg lists the buses there; el
   await setup(page).locator('.item.station', { hasText: /^State/ }).first().click();
   await setup(page).locator('#picker-search').fill('Oak Grove');
   await setup(page).locator('.item', { hasText: 'Oak Grove' }).first().click();
-  await expect(setup(page)).toContainText('· State → Oak Grove');
+  await expect(setup(page)).toContainText('State to Oak Grove');
   // Past the Orange Line, Oak Grove has the Haverhill Line; its buses are one tap away (no
   // Orange, no Oak Grove station there).
   await button(page, '+ Add transit leg').click();
@@ -187,8 +185,7 @@ test('station-first: from a station to any station reachable without a transfer'
   await expect(setup(page).locator('.section-head')).toHaveText(['Orange toward Forest Hills', 'CR Haverhill toward Haverhill', 'CR Haverhill toward North Station']);
   await setup(page).locator('#picker-search').fill('Downtown');
   await setup(page).locator('.item', { hasText: 'Downtown Crossing' }).click();
-  await expect(setup(page)).toContainText('Orange toward Forest Hills · Oak Grove → Downtown Crossing');
-  await expect(setup(page).locator('.leg-item .leg-title')).toHaveText(['Leg 1']);
+  await expect(setup(page)).toContainText('Orange toward Forest Hills Oak Grove to Downtown Crossing');
   // The next leg starts from Downtown Crossing: one tap to Park Street on the Red Line.
   await button(page, '+ Add transit leg').click();
   await expect(setup(page).locator('.muted').first()).toHaveText('From Downtown Crossing · Change');
@@ -272,7 +269,7 @@ test('station-first takes every line that makes the ride; the editor trims them'
   await expect(setup(page).locator('.item', { hasText: 'Kenmore' })).toContainText('Kenmore · Green B/C/D');
   await expect(setup(page).locator('.item', { hasText: 'Copley' })).toContainText('Copley · Green (any)');
   await setup(page).locator('.item', { hasText: 'Park Street' }).first().click();
-  await expect(setup(page)).toContainText('Green B/C/D/E toward Boston College · Government Center → Park Street');
+  await expect(setup(page)).toContainText('Green B/C/D/E toward Boston College Government Center to Park Street');
   await setup(page).getByRole('checkbox', { name: 'Take Green D' }).click(); // re-renders without it
   await expect(setup(page)).toContainText('Green B/C/E toward');
   await button(page, 'Save').click();
@@ -323,7 +320,7 @@ test('a leg can take any route between its stops (Green branches)', async ({ pag
   for (const box of await boxes.all()) await expect(box.locator('input')).toBeChecked();
   await boxes.nth(1).locator('input').uncheck();
   await button(page, 'Done').click();
-  await expect(setup(page)).toContainText('Green B/C/E toward Boston College · Government Center → Park Street');
+  await expect(setup(page)).toContainText('Green B/C/E toward Boston College Government Center to Park Street');
   await button(page, 'Save').click();
   await expect(setup(page).locator('.trip-row')).toHaveCount(1);
   const leg = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:config')).trips[0].legs.find(l => l.kind === 'transit'));
@@ -345,11 +342,10 @@ test('Cancel discards edits with Undo; without edits there is no toast', async (
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Changed name');
 });
 
-test('a saved trip with a time window opens with "More" open; removing every leg brings back the hint', async ({ page }) => {
+test('a saved trip shows its time window on the "When to show" row; removing every leg brings back the hint', async ({ page }) => {
   await openSetup(page);
   await setup(page).locator('.trip-row .item').first().click();
-  await expect(setup(page).locator('details.more')).toHaveAttribute('open', '');
-  await expect(setup(page).getByLabel('Show automatically')).toHaveValue('window');
+  await expect(setup(page).locator('#trip-when')).toContainText('midnight–12:00pm');
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Home to office'); // a saved name is kept
   for (let i = 0; i < 2; i++) {
     await setup(page).getByRole('button', { name: 'Change leg 1' }).click();
@@ -364,11 +360,13 @@ test('legs: tap to change (Remove leg is in there, with Undo), ↑↓ to reorder
   await setup(page).locator('.trip-row .item').first().click();
   const legs = setup(page).locator('.leg-row');
   await expect(legs).toHaveCount(2);
+  await button(page, 'Edit legs').click();
   await expect(setup(page).getByRole('button', { name: 'Move leg 1 up' })).toBeDisabled();
   await expect(setup(page).getByRole('button', { name: 'Move leg 2 down' })).toBeDisabled();
   await setup(page).getByRole('button', { name: 'Move leg 1 down' }).click();
   await expect(legs.locator('.leg-text')).toHaveText([/^Orange/, /^Bus 132/]);
   await setup(page).getByRole('button', { name: 'Move leg 2 up' }).click();
+  await button(page, 'Done editing legs').click();
   // A new leg's picker has nothing to remove.
   await button(page, '+ Add transit leg').click();
   await expect(button(page, 'Remove leg')).toHaveCount(0);
@@ -380,7 +378,7 @@ test('legs: tap to change (Remove leg is in there, with Undo), ↑↓ to reorder
   await expect(toast(page)).toContainText('Leg removed');
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(legs).toHaveCount(2);
-  await expect(setup(page).getByLabel('Minutes to transfer')).toHaveValue('5');
+  await expect(setup(page).getByLabel('Transfer to leg 2', { exact: true })).toHaveValue('5 min');
 });
 
 test('Delete removes the trip at once, with Undo; a later save hides the toast', async ({ page }) => {
@@ -472,12 +470,14 @@ test('Reset deletes all trips and saved data after a confirm, keeping the API ke
     localStorage.setItem('t-minus:trip-override', JSON.stringify({ id: 'office', setAt: Date.now() }));
     localStorage.setItem('t-minus:last-trip', JSON.stringify('office'));
   });
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'data');
   const reset = button(page, 'Delete all trips and settings');
   // Cancelled: nothing changes.
   page.answerDialog = d => d.dismiss();
   await reset.click();
+  await button(page, 'Back').click();
   await expect(setup(page).locator('.trip-row')).toHaveCount(2);
+  await openSetupPage(page, 'data');
   let asked = null;
   page.answerDialog = d => { asked = d.message(); d.accept(); };
   await reset.click();
@@ -493,6 +493,7 @@ test('no trips: Import trips opens setup with the import box; the empty list sha
   await openApp(page, { time: '07:00', config: null, waitForRows: false });
   await page.locator('.empty .secondary-btn').click();
   await expect(page.locator('#setup-io')).toBeVisible();
+  await button(page, 'Back').click();
   await expect(setup(page).locator('.legs-empty')).toHaveText(/^No trips yet\. Plan your commute, and T-Minus tells you when to leave\./);
   // Done with nothing set up: back to the empty state.
   await page.locator('#setup-done').click();
@@ -500,42 +501,54 @@ test('no trips: Import trips opens setup with the import box; the empty list sha
   await page.locator('.empty .secondary-btn').click();
   await setup(page).locator('textarea').fill(JSON.stringify(CONFIG));
   await button(page, 'Load').click();
+  await expect(setup(page).locator('.msg')).toHaveText('Imported 2 trips.');
+  await button(page, 'Back').click();
   await expect(setup(page).locator('.trip-row .item b')).toHaveText(['Home to office', 'Office to home']);
 });
 
 test('Import over existing trips can be undone, settings included', async ({ page }) => {
   await openSetup(page);
-  const departures = setup(page).getByLabel('Departures shown (1-8)');
-  await expect(departures).toHaveValue('4');
+  const departures = setup(page).getByLabel('Departures shown', { exact: true });
+  const rideValue = async value => {
+    await openSetupPage(page, 'ride');
+    await expect(departures).toHaveValue(value);
+    await button(page, 'Back').click();
+  };
+  await rideValue('4');
+  await openSetupPage(page, 'data');
   await button(page, 'Import').click();
   await setup(page).locator('textarea').fill(JSON.stringify({ ...CONFIG, trips: [CONFIG.trips[0]], departureCount: 6 }));
   await button(page, 'Load').click();
   await expect(toast(page)).toContainText('Trips replaced');
+  await button(page, 'Back').click();
   expect(await tripNames(page)).toEqual(['Home to office']);
-  await expect(departures).toHaveValue('6');
+  await rideValue('6');
   // The pasted trip's id isn't kept: imported trips get new ones.
   const ids = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:config')).trips.map(t => t.id));
   expect(ids).toHaveLength(1);
   expect(ids[0]).toMatch(/^t[0-9a-z]{8}$/);
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(setup(page).locator('.trip-row')).toHaveCount(2);
-  await expect(departures).toHaveValue('4');
+  await rideValue('4');
   expect(await storedNames(page)).toEqual(['Home to office', 'Office to home']);
 });
 
-test('Keep screen on while riding: on by default, Done saves it off, reopening shows it off', async ({ page }) => {
+test('Screen on while riding: on by default, saved off at once, reopening shows it off', async ({ page }) => {
   await openSetup(page);
-  const box = setup(page).getByLabel('Keep screen on while riding');
+  await openSetupPage(page, 'ride');
+  const box = setup(page).getByRole('switch', { name: 'Screen on while riding' });
   await expect(box).toBeChecked();
   await box.uncheck();
-  await button(page, 'Done').click();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:config')).wakeRiding)).toBe(false);
-  await page.locator('#open-setup').click();
-  await expect(setup(page).getByLabel('Keep screen on while riding')).not.toBeChecked();
+  await button(page, 'Back').click();
+  await page.locator('#setup-done').click();
+  await openSetupPage(page, 'ride');
+  await expect(box).not.toBeChecked();
 });
 
 test('Export shows the saved config; Done leaves setup and hides a pending toast', async ({ page }) => {
   await openSetup(page);
+  await openSetupPage(page, 'data');
   await button(page, 'Export').click();
   const text = await setup(page).locator('textarea').inputValue();
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:config')));
@@ -543,6 +556,7 @@ test('Export shows the saved config; Done leaves setup and hides a pending toast
   expect(stored.trips.map(t => t.id)).toEqual(['home', 'office']);
   expect(JSON.parse(text)).toEqual({ ...stored, trips: stored.trips.map(({ id: _, ...t }) => t) });
   expect(text).not.toContain('"id"');
+  await button(page, 'Back').click();
 
   await setup(page).locator('.trip-row .item').first().click();
   await setup(page).getByLabel('Trip name').fill('x');

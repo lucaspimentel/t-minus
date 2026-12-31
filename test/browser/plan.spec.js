@@ -50,13 +50,13 @@ test('setup: auto-route lists the ways between two stations and opens the pick i
   await expect(options(page)).toHaveCount(1);
   await expect(lines(page, 0)).toHaveText(['8 stops', /^Orange$/]);
   await pickStation(page, 'to', 'kendall', 'Kendall/MIT');
-  await setup(page).getByLabel('Minutes from last stop').fill('7');
+  await setup(page).getByLabel('Walk from last stop', { exact: true }).fill('7');
   await pickOption(page);
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Oak Grove → Kendall/MIT');
-  await expect(setup(page).getByLabel('Minutes to first stop')).toHaveValue('5');
-  await expect(setup(page).getByLabel('Minutes from last stop')).toHaveValue('7');
-  await expect(setup(page).getByLabel('Minutes to transfer')).toHaveValue('3');
-  await expect(setup(page).locator('.leg-item')).toHaveText([/Orange.*Oak Grove → Downtown Crossing/, /Red.*Downtown Crossing → Kendall\/MIT/]);
+  await expect(setup(page).getByLabel('Walk to first stop', { exact: true })).toHaveValue('5 min');
+  await expect(setup(page).getByLabel('Walk from last stop', { exact: true })).toHaveValue('7 min');
+  await expect(setup(page).getByLabel('Transfer to leg 2', { exact: true })).toHaveValue('3 min');
+  await expect(setup(page).locator('.leg-item')).toHaveText([/Orange.*Oak Grove to Downtown Crossing/, /Red.*Downtown Crossing to Kendall\/MIT/]);
   await button(page, 'Save').click();
   await expect(setup(page).locator('.trip-row .item b')).toHaveText(['Home to office', 'Office to home', 'Oak Grove → Kendall/MIT']);
   const trip = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:config')).trips[2]);

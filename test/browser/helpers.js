@@ -1,6 +1,7 @@
 // Shared setup for the browser specs: a commute config, a matching fake MBTA scenario, and
 // helpers to open the app at a given time and move the page clock.
 import { readFileSync } from 'node:fs';
+import { expect } from '@playwright/test';
 import { fakeMbta, series } from './fake-mbta.js';
 
 // The unit tests' commute (bus 132 + Orange Line both ways), with the labels and colors
@@ -225,3 +226,72 @@ export const cssColor = (page, v) => page.evaluate(v => {
 // A row's state bar as its computed box-shadow (app.css .row: a 3 px inset shadow); NO_BAR: none.
 export const stateBar = color => `${color} 3px 0px 0px 0px inset`;
 export const NO_BAR = stateBar('rgba(0, 0, 0, 0)');
+
+// Setup's sub-screens ('ride', 'permissions', 'data', 'developer'), opening setup if it's closed.
+export async function openSetupPage(page, id) {
+  if (await page.locator('#setup').isHidden()) await page.locator('#open-setup').click();
+  await page.locator(`#setup-${id}`).click();
+}
+// A number control's input ("Walk to first stop"); exact: its buttons' names contain the label.
+export const numberInput = (page, name) => page.locator('#setup').getByLabel(name, { exact: true });
+
+// The Push API with a subscription already made, and the push server's address (unreachable):
+// what setup needs to offer Auto-bell. An init script.
+export const AUTO_BELL_STUB = () => {
+  localStorage.setItem('t-minus:push-server', JSON.stringify('https://push.test'));
+  Object.defineProperty(window.Notification, 'permission', { configurable: true, get: () => 'granted' });
+  const sub = { endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } };
+  const pushManager = { getSubscription: async () => ({ toJSON: () => sub }), subscribe: async () => ({ toJSON: () => sub }) };
+  Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', { get: () => Promise.resolve({ pushManager }) });
+};
+
+// Walks setup's screens from the main screen (with `AUTO_BELL_STUB` and CONFIG's trips),
+// calling `check(name)` on each: for the accessibility and layout specs.
+export async function walkSetup(page, check) {
+  await page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+  const setup = page.locator('#setup');
+  const button = name => setup.getByRole('button', { name, exact: true });
+  const back = () => button('Back').click();
+  await page.locator('#open-setup').click();
+  await button('Edit trips').click();
+  await expect(button('Delete Home to office')).toBeVisible();
+  await check('trip list, edit mode');
+  await button('Done editing trips').click();
+  await openSetupPage(page, 'ride');
+  await expect(numberInput(page, 'Departures shown')).toHaveValue('4');
+  await check('Ride settings');
+  await back();
+  await openSetupPage(page, 'data');
+  await button('Import').click();
+  await expect(page.locator('#setup-io')).toBeVisible();
+  await check('Data, import box');
+  await back();
+  await openSetupPage(page, 'developer');
+  await expect(button('Reload app')).toBeVisible();
+  await check('Developer');
+  await back();
+  await setup.locator('.trip-row .item').first().click();
+  await expect(setup.locator('.leg-item').first()).toContainText('toward');
+  await check('trip editor');
+  await button('Edit legs').click();
+  await expect(button('Remove leg 1')).toBeVisible();
+  await check('trip editor, legs edit mode');
+  await button('Done editing legs').click();
+  await setup.locator('#trip-when').click();
+  await expect(setup.getByLabel('Until')).toBeVisible();
+  await check('When to show, a window');
+  await back();
+  await setup.locator('#trip-timing').click();
+  await expect(setup.getByRole('radio').first()).toBeChecked();
+  await check('Leave-by based on');
+  await back();
+  await setup.locator('#trip-autobell').click();
+  await setup.getByLabel('Mon').check();
+  await expect(setup.getByLabel('Arrive by')).toHaveValue('09:00');
+  await check('Auto-bell');
+  await back();
+  await button('Cancel').click();
+  await button('+ Plan a trip').click();
+  await expect(numberInput(page, 'Walk to first stop')).toHaveValue('5 min');
+  await check('planner');
+}

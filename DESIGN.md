@@ -193,8 +193,8 @@ A trip is walk/transfer minutes around one or more transit legs (`tripShape`):
 `walkBefore` (before the first transit leg), `transfers[i]` (between transit legs `i` and
 `i+1`; a missing transfer leg counts as 0), `walkAfter` (after the last transit leg).
 Despite the name, a `walk` leg is any time spent getting to or from the stops (walking, a
-ride, etc.); setup labels them "Minutes to first stop" and "Minutes from last stop" (and a
-transfer leg "Minutes to transfer").
+ride, etc.); setup labels them "Walk to first stop" and "Walk from last stop" (and a transfer
+leg "Transfer", or "Transfer to leg N").
 
 ### The leave-by is a whole minute
 
@@ -583,8 +583,8 @@ estimate: "since" only once arrival is recorded, by the tap, the geofence or GPS
 Screen stays on (Screen Wake Lock, `keepAwake`) while the app is open and any upcoming row is
 within `wakeMinutes` (default 10, 0 = off) of its leave-by, until its last chance. While a
 ride is tracked (`keepAwakeRiding`, 2026-10-19): the whole time on a vehicle and during
-transfers, not on the final walk; setup's "Keep screen on while riding" (`wakeRiding`, default
-on) turns it off, independently of `wakeMinutes`. (Before: only the last 2 min before a drop-off
+transfers, not on the final walk; "Screen on while riding" in setup's Ride settings
+(`wakeRiding`, default on) turns it off, independently of `wakeMinutes`. (Before: only the last 2 min before a drop-off
 or a transfer departure, which rarely helped, since the screen had usually auto-locked by then
 and a locked screen pauses the page.) The app must be on screen when the ride starts. The OS
 releases the lock while the page is hidden; it is re-requested on the next render (and on a
@@ -1296,12 +1296,36 @@ maps (the sheet, the planner's options, the trip editor).
 
 - Opened from the gear button, and automatically on first run (no valid config). Polling
   pauses while it is open.
-- List screen: one row per saved trip (name, time window, route chain like
-  "● Bus 132 → ● Orange") with ↑/↓ to reorder, "+ Plan a trip", then a Settings card (departures
-  shown, minutes early at the stop, minutes to keep the screen on before leave-by, API key; in the
-  iOS app, Permissions at its end: "Permissions in setup"), Export/Import, and "Reload app" (reloads the
-  page, e.g. to pick up a new version in the installed PWA). Done saves changed app-wide
-  fields and closes setup; it is disabled until a trip has been saved.
+- List screen (2026-12-31; before, one long form with every setting on it): "Setup" and Done,
+  which only closes setup (nothing is left to save), then two groups of rows.
+  - **Trips:** a row per saved trip (name, time window or "Near first stop", route chain like
+    "● Bus 132 → ● Orange", the auto-bell line, ›), then "+ Plan a trip" as the group's last row.
+    "Edit" in the group's header (then "Done") puts ↑/↓ and a delete button (trash; "Trip deleted
+    · Undo") on each row instead of opening it. Edit mode ends on leaving the list.
+  - **More:** rows with a chevron: Ride settings, Permissions (iOS app only; value "All on",
+    amber "Location off" or "2 off", or "Not set"; "Permissions in setup"), Data ("Export,
+    import, reset"), Developer.
+- Sub-screens (a Back button; no swipe):
+  - **Ride settings:** Departures shown (1-8), Early at the stop (0-60 min), Screen on before
+    leave-by (0-120 min, 0 = "Off"), "Screen on while riding" (a switch) and "Your name" (for
+    shared rides).
+  - **Data:** Export (once a trip is saved), Import (with its text box), and "Delete all trips and
+    settings" (see Reset).
+  - **Developer:** MBTA API key, "Reload app" (reloads the page, e.g. to pick up a new version in
+    the installed PWA), then "Send test notification in 10 s", "Pending notifications" and
+    "Boarding log", then the Server card and the Simulator.
+  - Back from Pending notifications and the Boarding log returns to Developer. The list, the
+    editor and Developer keep their scroll position.
+- **Settings save at once** (app-wide fields, `saveSettings`): each change is stored immediately.
+  A typed field (a number, the name, the API key) commits when it loses focus, and also before
+  any change of screen, on Done, and when the page is hidden, so a tap on Back while it is
+  focused keeps what was typed (`commitDrafts`). A save that changes a setting hides a pending
+  Undo toast, and the auto-bells are sent 1 s after the last such change, without asking for
+  notifications (`onSave`'s `settings`).
+- **Number control:** "− value +" (44 px each). The value can be tapped and typed (numeric
+  keyboard); typed and stepped values are kept within the field's range (`clampNumber`,
+  `stepNumber`), an emptied field keeps its value, and ↑/↓ keys step it. Focus stays on the
+  control through redraws.
 - One planner for every new trip (2026-10-28; before: "+ Add trip (auto-route)" and "+ Add trip
   (manual)" in setup, "Set up a trip" opening the manual editor on first run, and "Go somewhere
   else…" as a second, timed mode): titled "Plan a trip", opened from setup's "+ Plan a trip"
@@ -1327,12 +1351,11 @@ maps (the sheet, the planner's options, the trip editor).
   transfers or fewer." (e.g. Mattapan to Wonderland needs 3). "Save trip" opens the trip
   editor (`planToForm`: "Oak Grove → Kendall/MIT", 3 min to change within a station, no time
   window) to review and save.
-- Trip screen (tap a row, "Save trip" in the planner, or "Build it by hand"): name, "Show automatically" (During a time window,
-  with from/until fields / When I'm near its first stop / Never (only when chosen)), time to the first stop
-  and from the last stop, transit legs with a transfer time between them, "Add return trip",
-  "Delete trip" (also for the only trip: the config keeps `trips: []` and the settings). Cancel
-  discards the edits; Save checks and stores the whole config right away, then returns to the
-  list (a new trip from a planner opened on the main screen: to the main screen).
+- Trip screen (tap a row, "Save trip" in the planner, or "Build it by hand"): groups of rows,
+  "Add return trip" and "Delete trip" last (saved trips only; "Delete trip" also for the only
+  trip: the config keeps `trips: []` and the settings). Cancel discards the edits; Save checks
+  and stores the whole config right away, then returns to the list (a new trip from a planner
+  opened on the main screen: to the main screen).
 - No trips (none saved, or the last one deleted): one home base, the main screen's empty state:
   "No trips set up yet", the help line (`NO_TRIPS_HELP`: "Plan your commute, and T-Minus tells
   you when to leave."), a full-width "Plan a trip" (44 px) and "Import trips" (a secondary button: the card
@@ -1343,7 +1366,7 @@ maps (the sheet, the planner's options, the trip editor).
   |---|---|
   | First launch; launch with `trips: []`; Reset | the empty main screen |
   | "Plan a trip" | the planner; its Cancel returns to the empty main screen |
-  | "Import trips" | the setup list with the import box open |
+  | "Import trips" | setup's Data screen with the import box open |
   | Deleting the last trip (in setup) | the setup list: "No trips yet. " + the help line, an orange "+ Plan a trip" |
   | Done with no trips | the empty main screen (settings alone are saved as `trips: []`) |
 - Reordering and deleting trips also save right away.
@@ -1351,7 +1374,7 @@ maps (the sheet, the planner's options, the trip editor).
   "Searching places…", "Checking stops…" while saving, …) show the pull-to-refresh ring before the
   text (`waitLine`; hidden from screen readers; still and faded with reduced motion). Button labels
   ("Deleting…", "Finding your location…") and the main screen's status line stay plain.
-- Reset (last section of setup): "Delete all trips and settings" asks to confirm ("Delete all
+- Reset (setup's Data screen): "Delete all trips and settings" asks to confirm ("Delete all
   trips and settings?", no Undo), cancels pending reminders on the push server, removes every
   `t-minus:*` key except the API key (kept as `{ trips: [], apiKey }`), and reloads to
   the empty main screen. It also ends the rides' stop alerts, a live share, and removes the phone's
@@ -1362,25 +1385,26 @@ maps (the sheet, the planner's options, the trip editor).
   return to the app until they get through (nothing is sent from the page that reloads).
 - Undo toasts (the main screen's bottom toast, 5 s): Cancel with edits → "Edits discarded ·
   Undo" (reopens the editor with the form; messages and pickers not restored; a generated
-  return trip counts as edited); Delete trip (no confirm dialog) → "Trip deleted · Undo";
-  ✕ on a leg → "Leg removed · Undo" (while that editor is open); Import over existing trips →
-  "Trips replaced · Undo" (trips and settings). Any later save, and leaving setup, hides the
-  toast. Undo restores trips and settings, not a cleared "Leaving now" / tracking state.
-- Trip editor order: name, time to first stop, the legs, "+ Add transit leg", time from last
-  stop, then a "More: when to show, leave-by time" group (`<details>`, closed for a new trip,
-  open when the trip has a window, `near`, or a pinned timing leg) with "Show automatically"
-  and "Leave-by time is based on". A trip with no legs shows a dashed box "No legs yet. Add
-  the bus or train you take first." with a filled accent "+ Add transit leg", and Save is
-  disabled until a leg exists; with legs, the add button has an accent outline. A new trip's
+  return trip counts as edited); Delete trip (no confirm dialog; in the editor or the list's
+  edit mode) → "Trip deleted · Undo"; removing a leg → "Leg removed · Undo" (while that editor
+  is open; it puts the leg back and keeps walks changed since); Import over existing trips →
+  "Trips replaced · Undo" (trips and settings). Any later save (a changed setting included),
+  and leaving setup, hides the toast. Undo restores trips and settings, not a cleared "Leaving now" / tracking state.
+- Trip editor order: a Name group; a Route group ("Walk to first stop", each leg as a row (dot,
+  "Bus 132 toward Malden Center", board stop, "to <drop-off>", ›), "Transfer" between legs,
+  "Walk from last stop", "+ Add transit leg"); the route map; an Options group of rows that open
+  sub-screens, with their value on the right: "When to show", "Leave-by based on" (2+ legs),
+  "Auto-bell" (where available); then "Add return trip" / "Delete trip". A sub-screen edits the
+  form only: the trip's Save stores it and Cancel discards it. "When to show" has During a time
+  window (with From / Until), When I'm near its first stop, and Never (only when chosen). A trip
+  with no legs shows a dashed box "No legs yet. Add the bus or train you take first." with a
+  filled accent "+ Add transit leg", and Save is disabled until a leg exists. A new trip's
   name is suggested from its stops ("Oak Grove → State", first board stop → last drop-off)
   until one is typed; an empty name saves as "Trip N". Generated names all use " → " (this
   suggestion, and auto-route and one-off trips via `optionToForm`); saved names are not migrated.
-- Trips and legs share one pattern: tap the item (a muted › hints at it) to edit it, ↑↓ on
-  its right (dimmed on the first and last). Deleting is inside: "Delete trip" in the trip
-  editor, "Remove leg" in a leg's "Change leg" screen (both with Undo). In the trip editor
-  each transit leg is its own box ("Leg 1", summary); a leg on several routes has its route
-  checkboxes under the box; transfer times sit between the boxes and the walk times before
-  the first and after the last.
+- Legs: tap the row to edit it. "Edit" in the Route group's header (then "Done") puts ↑/↓ and a
+  delete button on each leg instead; "Remove leg" is also in the "Change leg" screen. A leg on
+  several routes has its route checkmarks ("Take Green-B") as rows directly under it.
 - The editor works on a form model (`tripToForm` / `formToTrip` in `core.js`) and writes
   canonical legs back, omitting zero-minute walks and transfers.
 - Leg picker: the header, context line, and search box stick together at the top while the
@@ -1468,7 +1492,7 @@ maps (the sheet, the planner's options, the trip editor).
   unavailable location shows "Location is off for this app." / "Couldn't get your location."
   under the button and leaves the list as is. Back from the nearby list returns to the plain
   first-leg list.
-- "Leave-by time is based on": per trip with 2+ legs, "Automatic (currently <route>)" (the
+- "Leave-by based on": per trip with 2+ legs, "Automatic (currently <route>)" (the
   app's live choice) or a pinned leg (`timingLeg`). Moving or removing legs keeps the pin on
   the same leg.
 - "Add return trip" (`reverseTrip`): opens a new trip, saved after the original, with legs
@@ -1826,13 +1850,13 @@ service on Railway (`server/`), which also serves the app (see Hosting).
     two foreground actions, `yes` ("Yes") and `missed` ("Missed it"); the PushNotifications
     plugin's `pushNotificationActionPerformed` applies the answer (switching to the bell's
     trip). Web push has no actions: tapping opens the app, where the bar asks.
-- **Test notification:** setup ends with a "Notifications" section and one button, "Send test
+- **Test notification:** setup's Developer screen has a "Notifications" group with "Send test
   notification in 10 s" (hidden without `SERVER_API`; disabled with the Home Screen hint
   without push). It subscribes like the bell, posts to `POST /test-push`, and toasts "Test
   notification in 10 s. Lock the phone to check." The server sends "Test notification" / "Push
   works. Sent 7:41am." from its loop (so up to 5 s late); it keeps pending tests in memory only
   (lost on restart), one per subscription, at most 100.
-- **Pending notifications (debug, 2026-10-13):** a second button in setup's Notifications section
+- **Pending notifications (debug, 2026-10-13):** a second row in that group
   (no request until opened; disabled without push) opens a screen (Back, ↻; loaded on open and ↻
   only):
   - **On the server · checked 7:24am:** a card per reminder or followed ride for this phone
@@ -2585,8 +2609,10 @@ getting off (`core.js` "Boarding from location", `BoardingLocation.swift`). The 
 
 ### Permissions in setup (2026-11-10, build 58)
 
-The iOS app shows its permissions at the end of setup's Settings card, below a divider, under
-"Permissions" (`setup.js` `permissionsBlock`; the PWA shows none of it):
+The iOS app shows its permissions on their own setup screen, "Permissions" under More (the PWA
+shows none of it). The row on the list says "All on"; in amber what is off ("Location off"), or
+"2 off" when several are; else "Not set" when one has not been asked yet
+(`permissionsSummary`).
 
 - **Rows:** Notifications (On, Off, or "Allow" while iOS hasn't asked: the bell's prompt and
   registration, so the first bell won't ask again), Live Activities (On / Off), Location (Always,
@@ -2603,7 +2629,7 @@ The iOS app shows its permissions at the end of setup's Settings card, below a d
 - **States:** `TMinus.permissionsStatus()` → `{ notifications: 'authorized' | 'denied' |
   'notDetermined' | 'provisional', liveActivities, location, precise }`, read when setup opens and
   on return to the app (from iOS Settings: the rows, the boarding setting and the bell's
-  permission update). A build without it hides the section.
+  permission update). A build without it has no Permissions row.
 - **"Settings" on toasts:** a toast whose error is "notifications are off for this app in
   Settings" (the bell, the test notification, stop alerts, auto-bell) offers "Settings" instead of
   Retry, and the route map's locate refused shows "Location is off for T-Minus · Settings" (the
@@ -2844,15 +2870,17 @@ would miss them; and the loop routes (F6, F7, F10) don't fit two directions.
 
 A trip can be belled automatically on chosen weekdays: "arrive by 10:00am on Tue and Thu".
 
-- **Setup:** the trip editor's Auto-bell card (shown where the bell can notify: the server and
-  push): seven day buttons (Monday first) and "Arrive by". No days: off. Saved as the trip's
+- **Setup:** the trip editor's Auto-bell sub-screen (its Options row is shown where the bell can
+  notify: the server and push): a checklist of the seven days (Monday first) and "Arrive by". No
+  days: off. Saved as the trip's
   `autoBell: { days: [2, 4] (0 = Sunday), arriveBy: "HH:MM" }` (`validAutoBell`). Setup's trip
   list adds "🔔 Tue Thu · by 10:00am" (`autoBellLabel`). Return trips don't copy it.
 - **To the server:** `PUT /api/auto-bells { subscription, startToken?, stopSlackMinutes, trips:
   [{ tripRef, tripName, trip, autoBell }] }` (`autoBellTrips`; `tripRef`: the trip's id; at most 10), the phone's whole set
   (empty: none; Reset keeps the marker so the empty list still goes). The app sends it when it changes (stored as `t-minus:auto-bells`, with the
-  subscription and the start token) and at least daily, at launch and on return; from setup's
-  Save it may ask for notifications. Stored per phone in the `auto_bells` table; a trip sent
+  subscription and the start token) and at least daily, at launch and on return, and 1 s after a
+  changed setting in setup (the stop slack); from setup's Save of a trip it may ask for
+  notifications. Stored per phone in the `auto_bells` table; a trip sent
   again with the same id keeps the day it last belled (`lastDate`; a row from before trip ids,
   with `index`, by its name), and its lookup (`pending`, done or failing) while its trip, days,
   time and stop slack are unchanged (the daily resend costs no MBTA request); otherwise the lookup
@@ -2907,7 +2935,7 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   arrived). Rows without the bell have no Share; walking without the bell none either. While a link is
   live the button is green and reads "Sharing"; its tap opens a sheet (title "Sharing this trip until
   30 min after you arrive": "Share link again" (the same link), "Stop sharing", Cancel). The first share
-  asks for "Your name" (optional; `shareName` in the config, also in setup's Settings; a blank name
+  asks for "Your name" (optional; `shareName` in the config, also in setup's Ride settings; a blank name
   is kept: asked once; up to 40 characters, emoji sequences fine, no control characters: the dialog
   refuses them, and a saved name that isn't valid is dropped at load, not the trips). One share at a time: sharing again (any trip) ends the device's other link
   (`replaced`, once the new share is accepted: a refused POST leaves the live one). Hidden in the simulator (its server is in the page: a link to it can't be opened).
@@ -3015,7 +3043,8 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
 - Unit tests: `npm test` (runs `node --test test/*.test.js`; Node 24+): the pure logic in
   `core.js`.
 - Browser tests: `npm run test:browser` (Playwright, Chromium only, phone viewport, New York time):
-  `test/browser/*.spec.js` cover the main list, en route / ride card, setup, the planner,
+  `test/browser/*.spec.js` cover the main list, en route / ride card, setup (and its screens:
+  `setup-screens.spec.js`), the planner,
   commuter rail, the route map, notifications and stop alerts, auto-bell, the MBTA proxy, RUM,
   the iOS app's web side, pull-to-refresh, the update check, accessibility (axe), and the
   service worker fallbacks. The app runs as is, served by `test/browser/server.mjs` (which can also
@@ -3036,7 +3065,7 @@ share sheet gets only the URL (`https://…/r/<id>`); the page says the rest.
   `.map-title`); hidden, `aria-hidden`, SVG and `.sr-only` elements; `.step.stop`, a reveal toggle for
   an ellipsized name, not an action. Touch targets under 44 px that have room get an invisible
   `::before` hit area no taller than the gaps around them; the rest are 44 px tall (ride bar, fields,
-  checkboxes, links); the seven auto-bell days wrap 4 + 3 at 320 px. `#rows` is a one-column grid
+  checkboxes, links); `#rows` is a one-column grid
   with `minmax(0, 1fr)`, so a long stop name in an expanded timeline can't widen the list (it did at
   320 px). This is WebKit's emulation, not iOS Safari, with other fonts: checking on the phone via
   staging stays the final check.
@@ -3224,7 +3253,8 @@ as From/To and buses as legs (built 2026-10-11; decided the same day):
   "Show nearby stops and stations" (renamed from "Show nearby" in phase 3, in both pickers) works as on a first leg (stations, then routes, with
   distances; a route's stops nearest first). The rest is phase 1's: "Save trip" opens
   the pick in the trip editor (`optionToForm`: the walk's minutes as the transfer), "See
-  departures" makes a one-off trip. The walk fields read "Minutes to first stop" / "from last stop".
+  departures" makes a one-off trip. The walk fields read "Walk to first stop" / "Walk from last
+  stop".
 - **Without the server** (unreachable, an error, or no push server configured): phase 1's
   rail-only search plans between two stations, and a bus stop says "Needs the T-Minus server.".
 - Not in phase 2: addresses (phase 3, below), ferry (commuter rail since 2026-11-01: route

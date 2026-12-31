@@ -82,8 +82,8 @@ test('setup: a route\'s stop to a station; the pick opens in the editor with the
   expect(calls).toEqual(['?from=15982%2C25996&to=place-state&now=1&wb=5&wa=5&slack=1']); // both sides: the server picks
   await pickOption(page);
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Main St @ South St → State');
-  await expect(setup(page).getByLabel('Minutes to transfer')).toHaveValue('3');
-  await expect(setup(page).locator('.leg-item')).toHaveText([/Bus 132.*Main St @ South St → Washington St/, /Orange.*Oak Grove → State/]);
+  await expect(setup(page).getByLabel('Transfer to leg 2', { exact: true })).toHaveValue('3 min');
+  await expect(setup(page).locator('.leg-item')).toHaveText([/Bus 132.*Main St @ South St to Washington St/, /Orange.*Oak Grove to State/]);
   await button(page, 'Save').click();
   await expect(setup(page).locator('.trip-row .item b')).toHaveText(['Home to office', 'Office to home', 'Main St @ South St → State']);
 });

@@ -2,7 +2,7 @@
 // focus kept across the once-a-second redraw, and the screen-reader announcements (#announce).
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute, cancelTrip, seedCancelled, tripOf } from './helpers.js';
+import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute, cancelTrip, seedCancelled, tripOf, openSetupPage, walkSetup, AUTO_BELL_STUB } from './helpers.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });
@@ -74,6 +74,16 @@ for (const scheme of ['light', 'dark']) {
     await page.locator('#setup').getByRole('button', { name: '+ Add transit leg', exact: true }).click();
     await page.locator('#picker-search').fill('132');
     expect(await violations(page)).toEqual([]);
+  });
+}
+
+for (const scheme of ['light', 'dark']) {
+  test(`axe finds nothing on setup's screens and the editor's sub-screens (${scheme})`, async ({ page }) => {
+    test.slow();
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.addInitScript(AUTO_BELL_STUB);
+    await openApp(page, { time: '07:00' });
+    await walkSetup(page, async name => expect(await violations(page), name).toEqual([]));
   });
 }
 
@@ -172,7 +182,7 @@ for (const scheme of ['light', 'dark']) {
   test(`axe finds nothing on the simulator: setup's card (both sources), the SIM bar collapsed and open with its pushes (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await openApp(page, { time: '07:00' });
-    await page.locator('#open-setup').click();
+    await openSetupPage(page, 'developer');
     const setup = page.locator('#setup');
     await setup.getByRole('button', { name: 'Simulator', exact: true }).click();
     await expect(setup.getByLabel('Ride (that day’s schedules)')).toBeVisible();

@@ -4,7 +4,7 @@
 // Orange 7:56 → 8:11, a 10-min walk: arrive 8:21.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, hopTo, frozen, at, commute, CONFIG, cancelTrip, tripOf } from './helpers.js';
+import { openApp, tick, tickTo, hopTo, frozen, at, commute, CONFIG, cancelTrip, tripOf, openSetupPage } from './helpers.js';
 import { series } from './fake-mbta.js';
 
 test.beforeEach(({ page }) => {
@@ -107,8 +107,8 @@ test('the first share asks for the name; the share sheet gets only the link; Sha
   await page.locator('#share-again').click();
   expect(await page.evaluate(() => window.sharedWith.map(d => d.url))).toEqual([url, url]);
   // Setup has the name.
-  await page.locator('#open-setup').click();
-  await expect(page.getByLabel('Your name (optional, for shared rides)')).toHaveValue('Lucas');
+  await openSetupPage(page, 'ride');
+  await expect(page.locator('#setup').getByLabel('Your name')).toHaveValue('Lucas');
 });
 
 test('the recipient\'s page: the name, Live, the arrival, the phase, the map; never the trip name; no storage or location', async ({ page, context }) => {
@@ -709,7 +709,7 @@ test('Reset ends the live share and removes the auto-bells on the server, again 
 
   // The server is down for the reset: nothing gets through, and what the next launch needs is kept.
   down = true;
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'data');
   page.once('dialog', d => d.accept());
   await page.getByRole('button', { name: 'Delete all trips and settings' }).click();
   await page.locator('.empty .big-btn').waitFor();

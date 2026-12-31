@@ -45,13 +45,20 @@ test('setup: Tue and Thu by 10:00am saves the auto-bell, sends it to the server,
   await page.locator('#open-setup').click();
   const setup = page.locator('#setup');
   await setup.locator('.trip-row .item').first().click();
-  const card = setup.locator('.card.auto-bell');
-  await expect(card.locator('.hint')).toHaveText('Bells the last ride that gets you there by then, an hour before you need to leave. No days: off.');
-  await expect(card.getByRole('button', { name: 'Tue' })).toHaveAttribute('aria-pressed', 'false');
-  await card.getByRole('button', { name: 'Tue' }).click();
-  await card.getByRole('button', { name: 'Thu' }).click();
-  await expect(card.getByRole('button', { name: 'Thu' })).toHaveAttribute('aria-pressed', 'true');
-  await card.getByLabel('Arrive by').fill('10:00');
+  const row = setup.locator('#trip-autobell');
+  await expect(row).toContainText('Off');
+  await row.click();
+  await expect(setup.locator('.group-note')).toHaveText('Bells the last ride that gets you there by then, an hour before you need to leave. No days: off.');
+  await expect(setup.getByLabel('Tue')).not.toBeChecked();
+  await setup.getByLabel('Tue').check();
+  await expect(setup.getByLabel('Arrive by')).toHaveValue('09:00'); // the first day sets a time
+  await setup.getByLabel('Thu').check();
+  await setup.getByLabel('Arrive by').fill('10:00');
+  // An emptied time keeps the old one.
+  await setup.getByLabel('Arrive by').fill('');
+  await expect(setup.getByLabel('Arrive by')).toHaveValue('10:00');
+  await setup.getByRole('button', { name: 'Back' }).click();
+  await expect(row).toContainText('Tue Thu, 10:00am');
   await setup.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(setup.locator('.trip-row').first()).toContainText('🔔 Tue Thu · by 10:00am');
   await expect(setup.locator('.trip-row').nth(1)).not.toContainText('🔔');

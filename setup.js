@@ -1,14 +1,16 @@
-// Full-screen setup view: a list of trips, one trip's editor at a time, and the leg picker
+// Full-screen setup view: a list of trips and rows leading to sub-screens (Ride settings,
+// Permissions, Data, Developer), one trip's editor (with its own sub-screens) and the leg picker
 // (station-first for subway and light rail, route-first for buses; the direction follows from
-// the stops picked). Each trip is saved on its own. Pure helpers live in core.js; this module owns the DOM
+// the stops picked). Each trip is saved on its own, and each setting as it changes. Pure helpers live in core.js; this module owns the DOM
 // and the setup-time requests.
 import {
   validateConfig, checkStops, stopQueries, stopsKey, locateLegs, tripLabel, tripToForm, formToTrip, routeLabel, routeEnds, shortRouteLabel, labelLegs,
   searchRoutes, searchStops, boardGroups, dropOffGroups, stopPairs, alightGroups, railConnections, stopConnections, groupConnections, rowConnections, servesInOrder, commonLabel, legRoutes,
   railNetwork, networkStation, railStopsFrom, searchStations, reachableFrom, legBetween, trimRoutes, planRoutes, planToForm, optionToForm, optionKey, stopCountText, optionSteps, sourceText, formatTime, distanceMeters, defaultTransferMinutes, departureCount, stopSlackMinutes, wakeMinutes, wakeRiding,
   reverseTrip, sameLegsAs, newTripId, withTripIds, withoutTripIds, nearestStop, windowLabel, autoBellLabel, AUTO_BELL_DAYS, dayName, withoutArrived, lineLabel, NO_TRIPS_HELP, EXCLUDED_ROUTES,
+  autoBellSummary, clampNumber, stepNumber, permissionsSummary, shareNameOk, MAX_DEPARTURE_COUNT,
   scheduleWindow, formatDistance, routeDistances, byDistance, NEARBY_ME_METERS, NEARBY_ME_DEGREES, trimStopsDoc, isStale,
-} from './core.js?v=11db538e18';
+} from './core.js?v=3ec0048a87';
 
 const ROUTE_LIMIT = 60;
 const PLACE_MIN_CHARS = 3; // auto-route's place search: the server's minimum
@@ -70,7 +72,6 @@ function h(tag, props = {}, ...children) {
 
 // A new trip has no name until its legs suggest one (tripScreen); Save falls back to "Trip N".
 const emptyTrip = () => ({ name: '', window: null, near: false, timingLeg: null, walkBefore: 5, walkAfter: 5, transit: [] });
-const numberValue = v => (v === '' ? NaN : Number(v));
 // `wait`: a message shown while something runs ("Checking stops…"), drawn as a waiting line.
 const info = (text, wait = false) => ({ text, err: false, wait });
 const errs = list => list.map(text => ({ text, err: true }));
@@ -78,10 +79,30 @@ const errs = list => list.map(text => ({ text, err: true }));
 const waitLine = (text, cls = 'muted') => h('div', { class: `${cls} wait` }, h('span', { class: 'wait-ring', 'aria-hidden': 'true' }), text);
 const message = m => (m.wait ? waitLine(m.text, 'msg') : h('div', { class: m.err ? 'msg err' : 'msg' }, m.text));
 
+// A line icon in the text color (the edit mode's delete button).
+function trashIcon() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of [['viewBox', '0 0 24 24'], ['aria-hidden', 'true'], ['class', 'icon']]) svg.setAttribute(k, v);
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('d', 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3');
+  svg.append(path);
+  return svg;
+}
+const chevron = () => h('span', { class: 'go', 'aria-hidden': 'true' }, '›');
+
+// Setup's grouped rows: a card of rows, and a small title over it with an optional text button.
+const group = (props, ...children) => h('div', { ...props, class: props.class ? `group ${props.class}` : 'group' }, ...children);
+const groupHead = (title, button = null) => h('div', { class: 'group-head' }, h('span', {}, title), button);
+// A row that opens another screen: the label, a value on the right, a chevron.
+const navRow = ({ id, label, value = null, off = false, onclick }) => h('button', { type: 'button', class: 'group-row', id, 'data-focus': id, onclick },
+  h('span', { class: 'row-label' }, label), ' ', value && h('span', { class: off ? 'row-value perm-off' : 'row-value' }, value), chevron());
+
 // Radius for next-leg suggestions, in degrees (~300 m).
 const NEARBY_RADIUS = 0.003;
 
-// `onSave(config, warning)` stores a config and keeps setup open; `onClose()` leaves setup.
+// `onSave(config, warning, { settings })` stores a config and keeps setup open (`settings`: one
+// app-wide setting changed, the trips didn't); `onClose()` leaves setup.
 // `timingFor(i)` returns the timing leg the app currently uses for saved trip i (or null).
 // `toast(text, action, onAction)` / `hideToast()`: the app's Undo toast.
 // `testPush`: { supported, send() } for "Send test notification" (null: no push server).
@@ -89,7 +110,7 @@ const NEARBY_RADIUS = 0.003;
 // push server); load() resolves to { now, entries, log } from the server (entries null without a
 // push subscription) and `local`, the app's own copies ({ id, kind, tripName, leaveBy? }); in the
 // iOS app also `token` (its APNs device token, or null) and `appLog` ([{ at, source, message }]).
-// `startImport`: open on the list with the import box (the main screen's "Import trips").
+// `startImport`: open on Data with the import box (the main screen's "Import trips").
 // `onReset(apiKey)`: "Delete all trips and settings" (after a confirm); the app reloads.
 // `plan`: open on the planner ("Plan a trip" on the main screen); its Cancel, and Save or Cancel in
 // a trip it starts, close setup. `onOneOff(trip)`: an option's "See departures", handed back as a
@@ -97,7 +118,7 @@ const NEARBY_RADIUS = 0.003;
 // `note` a toast for the main screen.
 // `planApi(path, params)`: the T-Minus server's /stops and /plan (buses); null: rail only, in the browser.
 // `permissions` (the iOS app, a build with them; else null): { get(), allowNotifications(),
-// allowLocation() → Promise<state | null>, openSettings() } for the Settings card's Permissions,
+// allowLocation() → Promise<state | null>, openSettings() } for the Permissions screen,
 // state: { notifications: 'authorized' | 'denied' | 'notDetermined' | 'provisional', liveActivities,
 // location: 'notDetermined' | 'whenInUse' | 'always' | 'denied', precise } (null: hidden).
 // `boardingLog` (a build with boarding from location; else null): () → Promise<[{ at, line }]>,
@@ -111,14 +132,16 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     wakeRiding: cfg ? wakeRiding(cfg) : true,
     apiKey: cfg?.apiKey ?? '',
   });
-  const app = appFields(saved); // list-screen fields, saved by Done
-  let shareName = saved?.shareName ?? ''; // "Your name", for shared rides (unset until asked or typed here)
+  // The app-wide settings as saved; `shareName` is "Your name", for shared rides (unset in a saved
+  // config until asked or typed here).
+  const settings = () => ({ ...appFields(saved), shareName: saved?.shareName ?? '' });
   const savedTrips = () => saved?.trips ?? [];
   // The trip being edited: `idx` is its saved index (null for a new trip, inserted at `insertAt`).
   // `initial`: the form as opened (JSON), to tell whether Cancel discards edits (null: always).
+  // `sub`: the open sub-screen (null | 'when' | 'timing' | 'autobell'); `legsEdit`: edit mode.
   const editor = (idx, insertAt, form, messages = []) => {
     form.autoBell ??= { days: [], arriveBy: '' };
-    return { idx, insertAt, form, messages, initial: JSON.stringify(form) };
+    return { idx, insertAt, form, messages, initial: JSON.stringify(form), sub: null, legsEdit: false };
   };
   // `editing.origin`: where a new trip's Save and Cancel go back to ('main': close setup).
   let editing = null;
@@ -144,8 +167,117 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // (index), presets ([{ id, name }] once loaded), preset (index), busy }.
   let sim = null;
   let serverBusy = false; // Developer › Server: a switch in flight (the app reloads on the other host)
+  // The open sub-screen of the list: null | 'ride' | 'permissions' | 'data' | 'developer' (Pending
+  // notifications and the Boarding log open from 'developer').
+  let page = startImport ? 'data' : null;
+  let tripsEdit = false; // the trip list's edit mode
   let listMessages = [];
+  let dataMessages = []; // Data: import progress and errors
   let busy = false;
+  let closed = false; // after close(): late answers must not draw into the shared root
+
+  // ---------- drafts ----------
+
+  // Typed text not yet committed (key: the field's data-focus → { text, commit }). Committed when
+  // the field loses focus and before anything that leaves the screen or reads the values: a tap
+  // doesn't reliably blur a field on iOS, and WebKit fires no blur for a removed one.
+  const drafts = new Map();
+  let rendering = false; // inside render's replaceChildren: its blurs and focuses are not the user's
+  let focusNext = null; // the data-focus to focus after the next render
+  const focusEl = key => root.querySelector(`[data-focus="${CSS.escape(key)}"]`);
+
+  function commitField(key) {
+    const d = drafts.get(key);
+    if (!d) return;
+    drafts.delete(key); // first: a commit can lead back here
+    d.commit(d.text);
+    focusEl(key)?.sync?.(); // in place: never a redraw, which would swallow the tap that blurred it
+  }
+  function commitDrafts() { for (const key of [...drafts.keys()]) commitField(key); }
+  // Every navigation: commit what's typed, change the state, draw.
+  function go(change) {
+    commitDrafts();
+    change();
+    render();
+  }
+
+  // An input whose typed text is a draft until committed. `show(focused)`: what it holds without
+  // a draft. `input.sync()` sets it again in place.
+  function draftInput(key, { show, commit, onfocus = null, onkeydown = null, sync = null, ...attrs }) {
+    const input = h('input', {
+      ...attrs,
+      'data-focus': key,
+      oninput: e => { drafts.set(key, { text: e.target.value, commit }); },
+      onfocus: () => { if (!rendering) onfocus?.(input); },
+      onblur: () => { if (rendering) return; commitField(key); input.sync(); },
+      onkeydown: e => { if (e.key === 'Enter') input.blur(); else onkeydown?.(e); },
+    });
+    input.sync = () => {
+      input.value = drafts.get(key)?.text ?? show(document.activeElement === input);
+      sync?.();
+    };
+    input.value = drafts.get(key)?.text ?? show(false);
+    return input;
+  }
+
+  // "− value +". The value is one input: "5 min" at rest, only the digits while focused, typed
+  // text clamped to the range. `get`/`set`: the value; `zero`: how 0 reads ("Off"). A stored
+  // value out of range (imported) stays until changed. Buttons and typing update in place.
+  function numberControl({ key, label, name = label, get, set, min, max, unit = 'min', zero = null }) {
+    const id = `num:${key}`;
+    const format = v => (zero != null && v === 0 ? zero : unit ? `${v} ${unit}` : String(v));
+    const status = h('span', { class: 'sr-only', role: 'status' });
+    const apply = v => { if (v != null && v !== get()) set(v); };
+    const step = delta => {
+      commitField(id); // typed, then stepped
+      apply(stepNumber(get(), delta, min, max));
+      input.sync();
+      status.textContent = format(get());
+    };
+    const button = (delta, text, verb, suffix) => h('button', {
+      type: 'button', 'aria-label': `${verb} ${name}`, 'data-focus': `${id}:${suffix}`, onclick: () => step(delta),
+    }, text);
+    const minus = button(-1, '−', 'Decrease', '-');
+    const plus = button(1, '+', 'Increase', '+');
+    let justFocused = false;
+    const input = draftInput(id, {
+      type: 'text', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off', 'aria-label': name,
+      show: focused => (focused ? String(get()) : format(get())),
+      commit: text => apply(clampNumber(text, min, max)),
+      onfocus: el => { el.value = drafts.get(id)?.text ?? String(get()); el.select(); justFocused = true; },
+      onkeydown: e => {
+        const delta = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+        if (!delta) return;
+        e.preventDefault();
+        step(delta);
+      },
+      sync: () => {
+        minus.setAttribute('aria-disabled', String(get() <= min));
+        plus.setAttribute('aria-disabled', String(get() >= max));
+      },
+    });
+    // The click that focuses keeps the selection.
+    input.addEventListener('mouseup', e => { if (justFocused) e.preventDefault(); justFocused = false; });
+    input.sync();
+    return h('div', { class: 'num' }, minus, input, plus, status);
+  }
+  const numberRow = opts => h('div', { class: 'group-row' }, h('span', { class: 'row-label' }, opts.label), numberControl(opts));
+
+  // A checkmark row (a native checkbox or radio).
+  const checkRow = ({ type = 'checkbox', label, lead = null, checked, focus, name = null, ariaLabel = null, onchange }) => h('label', { class: 'group-row check-row' },
+    h('input', { type, name, checked, 'aria-label': ariaLabel, 'data-focus': focus, onchange }),
+    h('span', { class: 'row-label' }, lead, label));
+
+  // A time input that keeps its value when emptied (the rows that show it would read broken).
+  function timeRow(label, focus, get, set) {
+    return h('label', { class: 'group-row' }, h('span', { class: 'row-label' }, label),
+      h('input', {
+        type: 'time', value: get(), 'data-focus': focus,
+        oninput: e => { if (e.target.value !== '' || get() === '') set(e.target.value); },
+        onchange: e => { if (e.target.value === '') e.target.value = get(); },
+      }));
+  }
+
 
   const loadRoutes = () => (routesPromise ??= keptCopy(ROUTES_KEY, SAVED_TTL, () => api('/routes', {
     'filter[type]': '0,1,2,3',
@@ -197,7 +329,6 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   }
 
   const routeById = id => routes?.find(r => r.id === id);
-  const routeName = id => (routeById(id) ? routeLabel(routeById(id)) : id);
   // Colored dot plus short label ("● Bus 132"), from the route list or the leg's stored look.
   const dot = color => color && h('span', { class: 'dot', style: `background:#${color}` });
   const shortName = id => (routeById(id) ? shortRouteLabel(routeById(id)) : id);
@@ -247,19 +378,26 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   }
 
   // Every save refreshes the legs' stored labels and colors when the route list is loaded.
-  function persist(cfg, warning = null) {
+  // `settings`: one app-wide setting changed (the list's messages stay).
+  function persist(cfg, warning = null, { settings: onlySettings = false } = {}) {
     hideToast(); // a later save makes a pending Undo stale
     if (routes) cfg = labelLegs(cfg, routes);
     cfg = locateLegs(cfg, stopDocs); // first-stop coordinates for "near" trips
     cfg = withTripIds(cfg).cfg; // every saved trip has an id (new ones get theirs in saveTrip)
     saved = cfg;
-    onSave(cfg, warning);
-    listMessages = warning ? [info(warning)] : [];
+    onSave(cfg, warning, { settings: onlySettings });
+    if (!onlySettings) listMessages = warning ? [info(warning)] : [];
   }
 
-  function numberField(label, value, set, attrs = {}) {
-    return h('label', { class: 'field' }, label,
-      h('input', { type: 'number', inputmode: 'numeric', min: '0', value: String(value), oninput: e => set(numberValue(e.target.value)), ...attrs }));
+  // Saves a changed app-wide setting at once. False (and a toast) when the config rejects it.
+  function saveSettings(patch) {
+    const now = settings();
+    if (Object.entries(patch).every(([k, v]) => now[k] === v)) return true;
+    const cfg = { trips: [], ...saved, ...appFields(saved), ...patch }; // settings alone are fine
+    const errors = validateConfig(cfg);
+    if (errors.length) { toast(errors[0]); return false; }
+    persist(cfg, null, { settings: true });
+    return true;
   }
 
   function moveItem(list, i, delta) {
@@ -272,25 +410,30 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // ---------- list screen ----------
 
   function openTrip(idx) {
-    editing = editor(idx, idx, tripToForm(savedTrips()[idx]));
-    listMessages = [];
-    render();
+    hideToast(); // a pending Undo would shift the index being edited
+    go(() => {
+      editing = editor(idx, idx, tripToForm(savedTrips()[idx]));
+      listMessages = [];
+    });
   }
 
   function planTrip() {
-    planner = newPlanner('setup');
-    listMessages = [];
-    loadRailNetwork().then(render).catch(() => {});
-    render();
+    go(() => {
+      planner = newPlanner('setup');
+      listMessages = [];
+      loadRailNetwork().then(render).catch(() => {});
+    });
   }
 
   // "Build it by hand" (in the planner): an empty trip, back to where the planner was opened.
   function addTrip(origin) {
-    const n = savedTrips().length;
-    planner = null;
-    editing = { ...editor(null, n, emptyTrip(n)), origin };
-    listMessages = [];
-    render();
+    hideToast();
+    go(() => {
+      const n = savedTrips().length;
+      planner = null;
+      editing = { ...editor(null, n, emptyTrip(n)), origin };
+      listMessages = [];
+    });
   }
 
   function moveTrip(i, delta) {
@@ -300,22 +443,23 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     render();
   }
 
-  // Saves the app-wide fields (if changed) and leaves setup.
+  // Deletes saved trip `idx`; returns the Undo (the trips only: settings changed since are kept).
+  function removeTrip(idx) {
+    const prev = savedTrips();
+    persist({ ...saved, trips: prev.filter((_, i) => i !== idx) });
+    return () => { persist({ ...saved, trips: prev }); render(); };
+  }
+
+  // Leaves setup (every change is saved already).
   function done() {
-    const nameChanged = shareName.trim() !== (saved?.shareName ?? '');
-    const cfg = { trips: [], ...saved, ...app, apiKey: app.apiKey.trim(), ...(nameChanged && { shareName: shareName.trim() }) }; // settings alone are fine
-    const errors = validateConfig(cfg);
-    if (errors.length) { listMessages = errs(errors); return render(); }
-    const before = appFields(saved);
-    if (cfg.departureCount !== before.departureCount || cfg.stopSlackMinutes !== before.stopSlackMinutes || cfg.wakeMinutes !== before.wakeMinutes || nameChanged || cfg.wakeRiding !== before.wakeRiding || cfg.apiKey !== before.apiKey) {
-      persist(cfg);
-    }
+    commitDrafts();
     onClose();
   }
 
   let ioArea = startImport ? { mode: 'import', text: '' } : null; // { mode: 'export' | 'import', text }
 
   async function exportConfig() {
+    commitDrafts();
     const text = JSON.stringify(withoutTripIds(saved), null, 2); // ids stay on this phone
     try {
       await navigator.clipboard.writeText(text);
@@ -329,26 +473,27 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // Replaces every trip (and the app-wide fields it sets) after the same checks as Save.
   async function importConfig(text) {
     let cfg;
-    try { cfg = JSON.parse(text); } catch (e) { listMessages = errs([`Invalid JSON: ${e.message}`]); return render(); }
-    if (cfg && typeof cfg === 'object' && !cfg.apiKey && app.apiKey.trim()) cfg = { ...cfg, apiKey: app.apiKey.trim() };
+    try { cfg = JSON.parse(text); } catch (e) { dataMessages = errs([`Invalid JSON: ${e.message}`]); return render(); }
+    const key = settings().apiKey.trim();
+    if (cfg && typeof cfg === 'object' && !cfg.apiKey && key) cfg = { ...cfg, apiKey: key };
     if (Array.isArray(cfg?.trips)) cfg = withTripIds(withoutTripIds(cfg)).cfg; // imported trips get new ids
     const prev = savedTrips().length ? saved : null; // first run: nothing to undo
     busy = true;
-    listMessages = [info('Checking stops…', true)];
+    dataMessages = [info('Checking stops…', true)];
     render();
     const errors = await checkAndPersist(cfg);
     busy = false;
-    if (errors.length) { listMessages = errs(errors); return render(); }
-    Object.assign(app, appFields(cfg));
+    if (errors.length) { dataMessages = errs(errors); return render(); }
     ioArea = null;
-    listMessages = [info(`Imported ${cfg.trips.length} trip${cfg.trips.length === 1 ? '' : 's'}.`), ...listMessages];
+    // A stop-check warning (persist's list message) is shown here instead.
+    dataMessages = [info(`Imported ${cfg.trips.length} trip${cfg.trips.length === 1 ? '' : 's'}.`), ...listMessages];
+    listMessages = [];
     loadNames();
     render();
     if (prev) {
       toast('Trips replaced', 'Undo', () => {
         persist(prev);
-        Object.assign(app, appFields(prev));
-        listMessages = [];
+        dataMessages = [];
         ioArea = null;
         loadNames();
         render();
@@ -359,16 +504,39 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   function tripRow(t, i, n) {
     const transit = t.legs.filter(l => l.kind === 'transit');
     const chain = transit.length ? transit.flatMap((l, j) => [j > 0 && ' → ', ...routeTag(l)]) : ['No transit legs'];
-    return h('div', { class: 'trip-row' },
-      h('button', { type: 'button', class: 'item', onclick: () => openTrip(i) },
-        h('div', { class: 'trip-main' },
-          h('b', {}, t.name),
-          h('div', { class: 'muted' }, `${t.near ? 'Near first stop' : windowLabel(t.window)} · `, ...chain),
-          autoBell && autoBellLabel(t.autoBell) && h('div', { class: 'muted' }, autoBellLabel(t.autoBell))),
-        h('span', { class: 'go' }, '›')),
-      h('button', { type: 'button', 'aria-label': `Move ${t.name} up`, disabled: i === 0, onclick: () => moveTrip(i, -1) }, '↑'),
-      h('button', { type: 'button', 'aria-label': `Move ${t.name} down`, disabled: i === n - 1, onclick: () => moveTrip(i, 1) }, '↓'));
+    const main = h('div', { class: 'trip-main' },
+      h('b', {}, t.name), ' ',
+      h('div', { class: 'muted' }, t.near ? 'Near first stop' : windowLabel(t.window)), ' ',
+      h('div', { class: 'muted' }, ...chain),
+      autoBell && autoBellLabel(t.autoBell) && h('div', { class: 'muted' }, ' ', autoBellLabel(t.autoBell)));
+    if (!tripsEdit) {
+      return h('div', { class: 'trip-row group-row' },
+        h('button', { type: 'button', class: 'item', 'data-focus': `trip:${t.id}:open`, onclick: () => openTrip(i) }, main, chevron()));
+    }
+    const arrow = (delta, way, glyph, end) => h('button', {
+      type: 'button', 'aria-label': `Move ${t.name} ${way}`, 'data-focus': `trip:${t.id}:${way}`,
+      'aria-disabled': String(end), onclick: () => { if (!end) moveTrip(i, delta); },
+    }, glyph);
+    return h('div', { class: 'trip-row group-row' },
+      h('div', { class: 'item' }, main),
+      arrow(-1, 'up', '↑', i === 0),
+      arrow(1, 'down', '↓', i === n - 1),
+      h('button', {
+        type: 'button', class: 'danger', 'aria-label': `Delete ${t.name}`, 'data-focus': `trip:${t.id}:delete`,
+        onclick: () => {
+          const undo = removeTrip(i);
+          if (!savedTrips().length) tripsEdit = false;
+          focusNext = savedTrips().length ? 'edit:trips' : 'plan-trip';
+          render();
+          toast('Trip deleted', 'Undo', undo);
+        },
+      }, trashIcon()));
   }
+
+  // The text button that turns a group's edit mode on and off.
+  const editToggle = (what, on, onclick) => h('button', {
+    type: 'button', class: 'link', 'aria-label': on ? `Done editing ${what}` : `Edit ${what}`, 'data-focus': `edit:${what}`, onclick,
+  }, on ? 'Done' : 'Edit');
 
   // ---------- Boarding from location (the iOS app) ----------
 
@@ -387,26 +555,24 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   }
   // One row: the label, then the state (amber when off) or an Allow button.
   function permRow(label, value, { off = false, button = null } = {}) {
-    return h('div', { class: 'perm-row' }, h('span', {}, label), button ?? h('span', { class: off ? 'perm-off' : 'muted' }, value));
+    return h('div', { class: 'perm-row group-row' }, h('span', { class: 'row-label' }, label), button ?? h('span', { class: off ? 'row-value perm-off' : 'row-value' }, value));
   }
   function permissionsBlock() {
     const p = perms;
-    const allowBtn = (kind, label) => h('button', { type: 'button', id: `allow-${kind}`, 'aria-label': `Allow ${label}`, disabled: permBusy, onclick: () => allow(kind) }, 'Allow');
+    const allowBtn = (kind, label) => h('button', { type: 'button', id: `allow-${kind}`, 'aria-label': `Allow ${label}`, 'data-focus': `allow-${kind}`, disabled: permBusy, onclick: () => allow(kind) }, 'Allow');
     const n = p.notifications;
     const loc = p.location;
     const located = loc === 'always' || loc === 'whenInUse';
-    return h('div', { class: 'perms', id: 'permissions' },
-      h('div', { class: 'perms-head' }, 'Permissions'),
+    return group({ id: 'permissions' },
       permRow('Notifications', n === 'denied' ? 'Off' : 'On', { off: n === 'denied', button: n === 'notDetermined' ? allowBtn('notifications', 'notifications') : null }),
       permRow('Live Activities', p.liveActivities ? 'On' : 'Off', { off: !p.liveActivities }),
       permRow('Location', { always: 'Always', whenInUse: 'While Using', denied: 'Off' }[loc], { off: loc === 'denied', button: loc === 'notDetermined' ? allowBtn('location', 'location') : null }),
       h('div', { class: 'push-hint', id: 'location-hint' }, locationHint(loc)),
       permRow('Precise Location', located ? (p.precise ? 'On' : 'Off') : '—', { off: located && !p.precise }),
-      h('button', { type: 'button', class: 'perm-settings', onclick: () => permissions.openSettings() }, h('span', {}, 'iOS Settings'), h('span', { 'aria-hidden': 'true' }, '›')));
+      h('button', { type: 'button', class: 'perm-settings group-row', 'data-focus': 'ios-settings', onclick: () => permissions.openSettings() }, h('span', { class: 'row-label' }, 'iOS Settings'), chevron()));
   }
   function openBoardingLog() {
-    boardingLog = { lines: null, error: null };
-    render();
+    go(() => { boardingLog = { lines: null, error: null }; });
     const b = boardingLog;
     loadBoardingLog().then(lines => { if (boardingLog === b) b.lines = lines; }, e => { if (boardingLog === b) b.error = e.message || String(e); })
       .finally(() => { if (boardingLog === b) render(); });
@@ -418,7 +584,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     const text = () => lines.map(l => `${new Date(l.at).toISOString()} ${l.line}`).join('\n');
     return [
       h('div', { class: 'setup-head' },
-        h('button', { type: 'button', onclick: () => { boardingLog = null; render(); } }, 'Back'),
+        h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(() => { boardingLog = null; }) }, 'Back'),
         h('b', {}, 'Boarding log'),
         h('button', { type: 'button', disabled: !lines.length, onclick: () => navigator.clipboard.writeText(text()).then(() => toast('Copied'), () => toast("Couldn't copy")) }, 'Copy')),
       b.error ? h('div', { class: 'msg err' }, `Couldn't load: ${b.error}`)
@@ -447,7 +613,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     const trips = savedTrips();
     const s = sim;
     const toggle = (label, items, value, set) => h('div', { class: 'toggle sim-toggle', role: 'group', 'aria-label': label },
-      items.map(([v, text]) => h('button', { type: 'button', 'aria-pressed': String(value === v), onclick: () => { set(v); render(); } }, text)));
+      items.map(([v, text]) => h('button', { type: 'button', 'aria-pressed': String(value === v), 'data-focus': `sim:${label}:${v}`, onclick: () => { set(v); render(); } }, text)));
     const body = [];
     if (s.source === 'trip') {
       const key = `${s.trip}|${s.date}`;
@@ -460,25 +626,26 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       }
       body.push(
         h('label', { class: 'field' }, 'Trip',
-          h('select', { onchange: e => { s.trip = Number(e.target.value); render(); } },
+          h('select', { 'data-focus': 'sim:trip', onchange: e => { s.trip = Number(e.target.value); render(); } },
             trips.map((t, i) => h('option', { value: String(i), selected: i === s.trip }, t.name)))),
         h('label', { class: 'field' }, 'Date',
-          h('input', { type: 'date', value: s.date, onchange: e => { s.date = e.target.value; render(); } })),
+          h('input', { type: 'date', value: s.date, 'data-focus': 'sim:date', onchange: e => { s.date = e.target.value; render(); } })),
         s.rides?.loading ? waitLine('Loading that day’s rides…', 'msg')
           : s.rides?.error ? h('div', { class: 'msg err' }, `Couldn't load the rides: ${s.rides.error}`, ' ', h('button', { type: 'button', onclick: () => { s.rides = null; render(); } }, 'Retry'))
             : s.rides && !s.rides.list.length ? h('div', { class: 'msg' }, 'No rides that day.')
               : s.rides && h('label', { class: 'field' }, 'Ride (that day’s schedules)',
-                h('select', { onchange: e => { s.ride = Number(e.target.value); } },
+                h('select', { 'data-focus': 'sim:ride', onchange: e => { s.ride = Number(e.target.value); } },
                   s.rides.list.map((r, i) => h('option', { value: String(i), selected: i === s.ride }, r.label)))),
         h('div', { class: 'field' }, 'Start', toggle('Start', [['before', '15 min before leave-by'], ['at', 'At leave-by']], s.start, v => { s.start = v; })),
       );
     } else {
       body.push(h('label', { class: 'field' }, 'Preset',
-        h('select', { onchange: e => { s.preset = Number(e.target.value); } },
+        h('select', { 'data-focus': 'sim:preset', onchange: e => { s.preset = Number(e.target.value); } },
           s.presets.map((p, i) => h('option', { value: String(i), selected: i === s.preset }, p.name)))));
     }
     const ready = s.source === 'trip' ? !!s.rides?.list?.[s.ride] : !!s.presets[s.preset];
     const start = () => {
+      commitDrafts();
       s.busy = true;
       render();
       const opts = s.source === 'trip'
@@ -491,7 +658,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       h('div', { class: 'sim-hint' }, 'Play a ride on a fake clock with fake data. Your trips, bells and pushes are untouched.'),
       trips.length ? toggle('Source', [['trip', 'Saved trip'], ['preset', 'Test preset']], s.source, v => { s.source = v; }) : null,
       ...body,
-      h('button', { type: 'button', class: 'primary', disabled: !ready || s.busy, onclick: start }, s.busy ? 'Starting…' : 'Start simulator'));
+      h('button', { type: 'button', class: 'primary', 'data-focus': 'sim:start', disabled: !ready || s.busy, onclick: start }, s.busy ? 'Starting…' : 'Start simulator'));
   }
 
   // ---------- Pending notifications (debug) ----------
@@ -506,6 +673,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       .finally(() => { if (pending !== p) return; p.loading = false; render(); });
   }
   function openPending() {
+    commitDrafts();
     pending = {};
     loadPending();
   }
@@ -538,7 +706,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   function pendingScreen() {
     const p = pending;
     const head = h('div', { class: 'setup-head' },
-      h('button', { type: 'button', onclick: () => { pending = null; render(); } }, 'Back'),
+      h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(() => { pending = null; }) }, 'Back'),
       h('b', {}, 'Pending notifications'),
       h('button', { type: 'button', 'aria-label': 'Refresh', disabled: !!p.loading, onclick: loadPending }, '↻'));
     if (!p.data) {
@@ -609,6 +777,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   function serverCard(server) {
     const pick = staging => {
       if (staging === server.staging || serverBusy) return;
+      commitDrafts();
       serverBusy = true;
       render();
       server.set(staging).catch(e => { serverBusy = false; toast(`Couldn't switch: ${e.message}`); render(); });
@@ -622,59 +791,111 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   }
 
   function listScreen() {
-    const server = serverSwitch?.() ?? null;
     const trips = savedTrips();
+    const planRow = (cls, label = '+ Plan a trip') => h('button', { type: 'button', class: cls, 'data-focus': 'plan-trip', onclick: planTrip }, label);
+    const perm = perms && permissionsSummary(perms);
+    const nav = (id, label, value, off) => navRow({ id: `setup-${id}`, label, value, off, onclick: () => go(() => { page = id; }) });
     return [
       h('div', { class: 'setup-head' },
         h('span'),
         h('b', {}, 'Setup'),
-        h('button', { type: 'button', class: 'primary', id: 'setup-done', disabled: busy, onclick: done }, 'Done')),
+        h('button', { type: 'button', class: 'primary', id: 'setup-done', 'data-focus': 'done', disabled: busy, onclick: done }, 'Done')),
       ...listMessages.map(message),
-      h('div', { class: 'list trips' }, trips.map((t, i) => tripRow(t, i, trips.length))),
+      groupHead('Trips', trips.length > 0 && editToggle('trips', tripsEdit, () => go(() => { tripsEdit = !tripsEdit; }))),
       // No trips (the last one deleted): the add button stands out, as in an empty trip's legs.
       trips.length
-        ? h('button', { type: 'button', class: 'add', onclick: planTrip }, '+ Plan a trip')
-        : h('div', { class: 'legs-empty' }, `No trips yet. ${NO_TRIPS_HELP}`,
-          h('button', { type: 'button', class: 'primary add', onclick: planTrip }, '+ Plan a trip')),
-      h('div', { class: 'muted section' }, 'Settings'),
-      h('div', { class: 'card' },
-        numberField('Departures shown (1-8)', app.departureCount, v => { app.departureCount = v; }, { min: '1', max: '8' }),
-        numberField('Minutes early at the stop', app.stopSlackMinutes, v => { app.stopSlackMinutes = v; }),
-        numberField('Keep screen on before leave-by (min, 0 = off)', app.wakeMinutes, v => { app.wakeMinutes = v; }),
-        h('label', { class: 'check' },
-          h('input', { type: 'checkbox', checked: app.wakeRiding, onchange: e => { app.wakeRiding = e.target.checked; } }),
-          'Keep screen on while riding'),
-        h('label', { class: 'field' }, 'Your name (optional, for shared rides)',
-          h('input', { type: 'text', maxlength: '40', autocomplete: 'given-name', value: shareName, oninput: e => { shareName = e.target.value; } })),
-        h('label', { class: 'field' }, 'MBTA API key (optional)',
-          // Masked so the key isn't exposed on screen (or in screenshots).
-          h('input', { type: 'password', autocomplete: 'off', spellcheck: false, placeholder: 'Used only when the T-Minus server is unreachable', value: app.apiKey, oninput: e => { app.apiKey = e.target.value; } })),
-        perms && permissionsBlock()),
-      h('div', { class: 'btns io' },
-        saved && h('button', { type: 'button', onclick: exportConfig }, 'Export'),
-        h('button', { type: 'button', onclick: () => { ioArea = { mode: 'import', text: '' }; render(); } }, 'Import'),
+        ? group({ class: 'trips' }, ...trips.map((t, i) => tripRow(t, i, trips.length)), planRow('group-row add accent'))
+        : h('div', { class: 'legs-empty' }, `No trips yet. ${NO_TRIPS_HELP}`, planRow('primary add')),
+      groupHead('More'),
+      group({},
+        nav('ride', 'Ride settings'),
+        perm && nav('permissions', 'Permissions', perm.text, perm.off),
+        nav('data', 'Data', 'Export, import, reset'),
+        nav('developer', 'Developer')),
+    ];
+  }
+
+  // A sub-screen's header: Back, the title.
+  const subHead = (title, back) => h('div', { class: 'setup-head' },
+    h('button', { type: 'button', 'data-focus': 'back', onclick: () => go(back) }, 'Back'), h('b', {}, title), h('span'));
+  const pageHead = title => subHead(title, () => { page = null; });
+
+  function rideScreen() {
+    const s = settings();
+    const number = (key, field, label, min, max, extra = {}) => numberRow({ key, label, min, max, get: () => settings()[field], set: v => saveSettings({ [field]: v }), ...extra });
+    const name = draftInput('name', {
+      type: 'text', maxlength: '40', autocomplete: 'given-name', placeholder: 'Optional', 'aria-label': 'Your name',
+      show: () => settings().shareName,
+      commit: text => {
+        const value = text.trim();
+        if (!shareNameOk(value)) toast("That name has characters that can't be used");
+        else saveSettings({ shareName: value });
+      },
+    });
+    return [
+      pageHead('Ride settings'),
+      group({},
+        number('departures', 'departureCount', 'Departures shown', 1, MAX_DEPARTURE_COUNT, { unit: '' }),
+        number('slack', 'stopSlackMinutes', 'Early at the stop', 0, 60),
+        number('wake', 'wakeMinutes', 'Screen on before leave-by', 0, 120, { zero: 'Off' }),
+        h('label', { class: 'group-row' }, h('span', { class: 'row-label' }, 'Screen on while riding'),
+          h('input', { type: 'checkbox', role: 'switch', checked: s.wakeRiding, 'data-focus': 'wake-riding', onchange: e => { saveSettings({ wakeRiding: e.target.checked }); } })),
+        h('label', { class: 'group-row' }, h('span', { class: 'row-label' }, 'Your name'), name)),
+      h('div', { class: 'muted group-note' }, 'Your name shows on rides you share.'),
+    ];
+  }
+
+  function permissionsScreen() {
+    return [pageHead('Permissions'), perms && permissionsBlock()];
+  }
+
+  function dataScreen() {
+    const action = (label, onclick, props = {}) => h('button', { type: 'button', class: 'group-row', 'data-focus': label, onclick, ...props }, label);
+    return [
+      pageHead('Data'),
+      ...dataMessages.map(message),
+      group({},
+        saved && action('Export', exportConfig),
+        action('Import', () => { ioArea = { mode: 'import', text: '' }; dataMessages = []; render(); })),
+      ioArea && h('div', { class: 'card io-card' },
+        ioArea.note && h('div', { class: 'msg' }, ioArea.note),
+        h('textarea', { id: 'setup-io', 'data-focus': 'io', 'aria-label': 'Trips config (JSON)', readOnly: ioArea.mode === 'export', value: ioArea.text, placeholder: 'Paste a trips config (JSON)', oninput: e => { ioArea.text = e.target.value; } }),
+        ioArea.mode === 'import' && h('button', { type: 'button', 'data-focus': 'load', disabled: busy, onclick: () => importConfig(ioArea.text) }, 'Load')),
+      onReset && group({ class: 'danger-group' }, action('Delete all trips and settings', () => {
+        commitDrafts();
+        if (confirm('Delete all trips and settings?')) onReset(settings().apiKey.trim());
+      }, { class: 'group-row danger' })),
+      onReset && h('div', { class: 'push-hint reset-note' }, 'Removes trips, settings and saved data. Keeps the MBTA API key.'),
+    ];
+  }
+
+  function developerScreen() {
+    const server = serverSwitch?.() ?? null;
+    const key = draftInput('api-key', {
+      // Masked so the key isn't exposed on screen (or in screenshots).
+      type: 'password', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'MBTA API key (optional)',
+      show: () => settings().apiKey,
+      commit: text => { saveSettings({ apiKey: text.trim() }); },
+    });
+    return [
+      pageHead('Developer'),
+      group({},
+        h('label', { class: 'group-row stack' }, h('span', { class: 'row-label' }, 'MBTA API key (optional)'), key,
+          h('span', { class: 'row-note' }, 'Used only when the T-Minus server is unreachable.')),
         // Reloads the page (the service worker is network-first, so this picks up a new version).
         // From the top: a reload from down here came up half unpainted in the iOS app (2026-11-17).
-        h('button', { type: 'button', onclick: () => { window.scrollTo(0, 0); location.reload(); } }, 'Reload app')),
-      ioArea && h('div', { class: 'card' },
-        ioArea.note && h('div', { class: 'msg' }, ioArea.note),
-        h('textarea', { id: 'setup-io', readOnly: ioArea.mode === 'export', value: ioArea.text, placeholder: 'Paste a trips config (JSON)', oninput: e => { ioArea.text = e.target.value; } }),
-        ioArea.mode === 'import' && h('button', { type: 'button', disabled: busy, onclick: () => importConfig(ioArea.text) }, 'Load')),
-      testPush && h('div', { class: 'muted section' }, 'Notifications'),
-      testPush && h('div', { class: 'btns' },
-        h('button', { type: 'button', disabled: !testPush.supported, onclick: () => testPush.send() }, 'Send test notification in 10 s'),
-        pushDebug && h('button', { type: 'button', disabled: !pushDebug.supported, onclick: openPending }, 'Pending notifications'),
-        loadBoardingLog && h('button', { type: 'button', onclick: openBoardingLog }, 'Boarding log')),
-      testPush && !testPush.supported && h('div', { class: 'push-hint' }, 'Add to Home Screen to get notifications.'),
-      (simulator || server) && h('div', { class: 'muted section' }, 'Developer'),
+        h('button', { type: 'button', class: 'group-row', 'data-focus': 'reload', onclick: () => { commitDrafts(); window.scrollTo(0, 0); location.reload(); } }, 'Reload app')),
+      testPush && groupHead('Notifications'),
+      testPush && group({},
+        h('button', { type: 'button', class: 'group-row', 'data-focus': 'test-push', disabled: !testPush.supported, onclick: () => testPush.send() }, 'Send test notification in 10 s'),
+        !testPush.supported && h('div', { class: 'push-hint' }, 'Add to Home Screen to get notifications.'),
+        pushDebug && h('button', { type: 'button', class: 'group-row', 'data-focus': 'pending', disabled: !pushDebug.supported, onclick: openPending }, h('span', { class: 'row-label' }, 'Pending notifications'), chevron()),
+        loadBoardingLog && h('button', { type: 'button', class: 'group-row', 'data-focus': 'boarding-log', onclick: openBoardingLog }, h('span', { class: 'row-label' }, 'Boarding log'), chevron())),
+      (simulator || server) && groupHead('Testing'),
       server && serverCard(server),
-      simulator && !sim && !simulator.active && h('div', { class: 'btns' }, h('button', { type: 'button', 'aria-expanded': 'false', onclick: () => { sim = 'open'; render(); } }, 'Simulator')),
+      simulator && !sim && !simulator.active && group({},
+        h('button', { type: 'button', class: 'group-row', 'data-focus': 'simulator', 'aria-expanded': 'false', onclick: () => { sim = 'open'; render(); } }, 'Simulator')),
       simulator && (sim || simulator.active) && simCard(),
-      onReset && h('div', { class: 'muted section' }, 'Reset'),
-      onReset && h('div', { class: 'btns' }, h('button', { type: 'button', class: 'danger', onclick: () => {
-        if (confirm('Delete all trips and settings?')) onReset(app.apiKey.trim() || saved?.apiKey || '');
-      } }, 'Delete all trips and settings')),
-      onReset && h('div', { class: 'push-hint reset-note' }, 'Removes trips, settings and saved data. Keeps the MBTA API key.'),
     ];
   }
 
@@ -710,9 +931,10 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // From or To: the leg picker in plan mode (`planField`): stations, routes then a stop, or
   // Show nearby; the pick returns to the planner.
   function openPlanPicker(key) {
-    picker = { legIdx: null, planField: key, step: 'search', query: '' };
-    loadRoutes().then(r => { routes = r; render(); }).catch(e => { if (picker) picker.error = e.message || String(e); render(); });
-    render();
+    go(() => {
+      picker = { legIdx: null, planField: key, step: 'search', query: '' };
+      loadRoutes().then(r => { routes = r; render(); }).catch(e => { if (picker) picker.error = e.message || String(e); render(); });
+    });
   }
   function pickPlace(place) {
     const key = picker.planField;
@@ -745,13 +967,13 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
 
   // Live times from now (the server times up to 8 candidates), for "See departures"; a saved trip
   // keeps only the route.
-  const planQuery = p => ({ from: p.from.id, to: p.to.id, now: 1, wb: p.walkBefore, wa: p.walkAfter, slack: app.stopSlackMinutes });
+  const planQuery = p => ({ from: p.from.id, to: p.to.id, now: 1, wb: p.walkBefore, wa: p.walkAfter, slack: settings().stopSlackMinutes });
   const timedFields = r => ({ ...(r.timed && { timed: true }), ...(r.none && { none: true }), ...(r.timedError && { timedError: true }) });
 
   function plannerScreen() {
     const p = planner;
     const head = h('div', { class: 'setup-head' },
-      h('button', { type: 'button', onclick: () => { if (p.origin === 'main') onClose(); else { planner = null; render(); } } }, 'Cancel'),
+      h('button', { type: 'button', 'data-focus': 'cancel', onclick: () => { if (p.origin === 'main') onClose(); else go(() => { planner = null; }); } }, 'Cancel'),
       h('b', {}, 'Plan a trip'), h('span'));
     if (!railNet) {
       loadRailNetwork().then(render).catch(e => { listMessages = errs([`Couldn't load stations: ${e.message || e}`]); render(); });
@@ -759,12 +981,13 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     }
     if (!routes) loadRoutes().then(rs => { routes = rs; render(); }).catch(() => {});
     const field = (key, label) => h('div', { class: 'field' }, label,
-      h('button', { type: 'button', class: 'item', id: `plan-${key}`, onclick: () => openPlanPicker(key) },
+      h('button', { type: 'button', class: 'item', id: `plan-${key}`, 'data-focus': `plan-${key}`, onclick: () => openPlanPicker(key) },
         ...(p[key] ? [h('span', { class: 'main' }, p[key].name, ' '), ...placeTags(p[key]), h('span', { class: 'change' }, 'Change')] : ['Choose a stop or station'])));
     // A point end's walk is the option's own; otherwise the field's.
     const walks = o => [p.from.point ? o.walkBefore ?? 0 : p.walkBefore, p.to.point ? o.walkAfter ?? 0 : p.walkAfter];
     // `action`: 'departures' (a one-off on the main screen) or 'save' (the trip editor, prefilled).
     const pick = (o, action) => {
+      commitDrafts(); // a typed walk
       const plan = p.plan;
       const [wb, wa] = walks(o);
       // Your location has no name of its own: the trip is named from the first (or last) stop.
@@ -776,11 +999,13 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
         loadRoutes().then(rs => { routes = rs; }).catch(() => {}).finally(() => onOneOff((routes ? labelLegs(cfg, routes) : cfg).trips[0]));
         return;
       }
-      planner = null;
-      const n = savedTrips().length;
-      editing = { ...editor(null, n, form), origin: p.origin };
-      editing.initial = null; // Cancel asks before dropping a planned trip
-      render();
+      hideToast();
+      go(() => {
+        planner = null;
+        const n = savedTrips().length;
+        editing = { ...editor(null, n, form), origin: p.origin };
+        editing.initial = null; // Cancel asks before dropping a planned trip
+      });
     };
     const lineOf = id => railNet.lines.find(l => l.id === id);
     const stationName = id => networkStation(railNet, id)?.name ?? id;
@@ -813,7 +1038,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
         const end = id => { const st = railNet && networkStation(railNet, id); return st ? { lat: st.lat, lon: st.lon, name: st.name } : null; };
         card.append(routeMap?.(o.legs.map((l, i) => ({ route: l.route, direction_id: l.direction_id, stop: l.stop, alight: l.alight, color: tags[i].color, label: tags[i].label })),
           { start: p.from.point ? { ...p.from.point, name: p.from.name } : null, end: p.to.point ? { ...p.to.point, name: p.to.name } : null, points: o.legs.map(l => ({ board: end(l.stop), alight: end(l.alight) })), static: true }, `option:${k}`) ?? '');
-        card.append(timeline?.(optionSteps(o, { walkBefore: wb, walkAfter: wa, slack: app.stopSlackMinutes, legs }), `option:${k}`) ?? '',
+        card.append(timeline?.(optionSteps(o, { walkBefore: wb, walkAfter: wa, slack: settings().stopSlackMinutes, legs }), `option:${k}`) ?? '',
           h('div', { class: 'row-foot' },
             o.arrive != null && h('button', { type: 'button', class: 'track-btn', 'data-focus': `pick:${k}:departures`, onclick: e => { e.stopPropagation(); pick(o, 'departures'); } }, 'See departures'),
             h('button', { type: 'button', class: 'track-btn', 'data-focus': `pick:${k}:save`, onclick: e => { e.stopPropagation(); pick(o, 'save'); } }, 'Save trip'),
@@ -834,11 +1059,11 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     return [head,
       h('div', { class: 'card' },
         field('from', 'From'),
-        field('to', 'To'),
-        // A point end's walks come with each option.
-        (!p.from?.point || !p.to?.point) && h('div', { class: 'field-pair' },
-          !p.from?.point && numberField('Minutes to first stop', p.walkBefore, v => { p.walkBefore = v; }),
-          !p.to?.point && numberField('Minutes from last stop', p.walkAfter, v => { p.walkAfter = v; }))),
+        field('to', 'To')),
+      // A point end's walks come with each option. Changing a walk doesn't re-query or redraw.
+      (!p.from?.point || !p.to?.point) && group({},
+        !p.from?.point && numberRow({ key: 'plan:before', label: 'Walk to first stop', min: 0, max: 60, get: () => p.walkBefore, set: v => { p.walkBefore = v; } }),
+        !p.to?.point && numberRow({ key: 'plan:after', label: 'Walk from last stop', min: 0, max: 60, get: () => p.walkAfter, set: v => { p.walkAfter = v; } })),
       ...optionList,
       h('div', { class: 'muted section by-hand' }, 'No good way? ',
         h('button', { type: 'button', class: 'link', onclick: () => addTrip(p.origin) }, 'Build it by hand'))];
@@ -847,6 +1072,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // ---------- trip screen ----------
 
   async function saveTrip() {
+    commitDrafts();
     const pos = editing.idx ?? editing.insertAt;
     if (!editing.form.name.trim()) editing.form.name = `Trip ${pos + 1}`;
     // A new trip gets an id; an edited one keeps its own.
@@ -855,7 +1081,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     const trips = [...savedTrips()];
     if (editing.idx != null) trips[pos] = trip; else trips.splice(pos, 0, trip);
     const dup = sameLegsAs(trips, trip); // saved all the same, with a note
-    const base = saved ?? { ...app, apiKey: app.apiKey.trim() };
+    const base = saved ?? appFields(saved);
     busy = true;
     editing.messages = [info('Checking stops…', true)];
     render();
@@ -876,16 +1102,16 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   }
 
   function deleteTrip() {
-    const { idx } = editing;
-    const prev = saved;
-    persist({ ...saved, trips: savedTrips().filter((_, i) => i !== idx) });
+    commitDrafts();
+    const undo = removeTrip(editing.idx);
     editing = null;
     render();
-    toast('Trip deleted', 'Undo', () => { persist(prev); render(); });
+    toast('Trip deleted', 'Undo', undo);
   }
 
   // Cancel in the editor: edits are discarded, with Undo when there were any.
   function cancelEdit() {
+    commitDrafts(); // before comparing
     // With no trips there is no list to go back to (back to the main screen's empty state), nor
     // from a trip planned on the main screen.
     if (!savedTrips().length || editing.origin === 'main') { editing = null; return onClose(); }
@@ -895,10 +1121,12 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     render();
     if (changed) {
       toast('Edits discarded', 'Undo', () => {
-        editing = { idx, insertAt, form, initial, messages: [] };
-        picker = null;
-        loadNames();
-        render();
+        go(() => {
+          editing = { idx, insertAt, form, initial, messages: [], sub: null, legsEdit: false };
+          picker = planner = pending = boardingLog = null;
+          page = null;
+          loadNames();
+        });
       });
     }
   }
@@ -907,6 +1135,8 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // served in the other direction (the stop across the street is), so each stop missing from
   // the new direction's list is replaced by that list's nearest stop.
   async function addReturnTrip() {
+    commitDrafts();
+    hideToast();
     const { idx, form, suggested } = editing;
     const back = tripToForm(reverseTrip(formToTrip(form)));
     // A name from the stops is suggested again from the reversed (maybe replaced) stops.
@@ -928,7 +1158,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       }
     } catch { /* offline: keep the reversed ids; Save's stop check reports them */ }
     editing = {
-      idx: null, insertAt: idx + 1, form: back, initial: null, // a generated draft: Cancel offers Undo
+      idx: null, insertAt: idx + 1, form: back, initial: null, sub: null, legsEdit: false, // a generated draft: Cancel offers Undo
       messages: [info(`Return trip for "${form.name}".` +
         (replaced.length ? ` Matched stops across the street: ${replaced.join('; ')}.` : '') + ' Review it, then Save.')],
     };
@@ -944,7 +1174,11 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   }
 
   function legSummary(l) {
-    return [...routeTag(l), ` toward ${destination(l.route, l.direction_id)} · ${stopName(l.route, l.direction_id, l.stop)} → ${stopName(l.route, l.direction_id, l.alight)}`];
+    return [
+      h('b', { class: 'leg-name' }, ...routeTag(l), ` toward ${destination(l.route, l.direction_id)}`), ' ',
+      h('span', { class: 'muted' }, stopName(l.route, l.direction_id, l.stop)), ' ',
+      h('span', { class: 'muted' }, `to ${stopName(l.route, l.direction_id, l.alight)}`),
+    ];
   }
 
   // Choosing "near" asks for location now (the iOS prompt), not later on the main screen.
@@ -957,14 +1191,89 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     }, { maximumAge: 5 * 60_000, timeout: 10_000 });
   }
 
-  // Removes leg j of the trip being edited (from its "Change leg" screen), with Undo.
+  // Removes leg j of the trip being edited (from its "Change leg" screen or edit mode), with Undo.
+  // Undo puts that leg (and its timing pin) back and keeps edits made since.
   function removeLeg(j) {
-    const ed = editing, t = ed.form, before = structuredClone(t);
-    if (t.timingLeg === j) t.timingLeg = null; else if (t.timingLeg > j) t.timingLeg--;
+    commitDrafts();
+    const ed = editing, t = ed.form;
+    const leg = t.transit[j];
+    const pinned = t.timingLeg === j;
+    if (pinned) t.timingLeg = null; else if (t.timingLeg > j) t.timingLeg--;
     t.transit.splice(j, 1);
+    if (!picker) focusNext = t.transit.length ? 'edit:legs' : 'add-leg';
     picker = null;
+    if (!t.transit.length) ed.legsEdit = false;
     render();
-    toast('Leg removed', 'Undo', () => { if (editing === ed) { ed.form = before; render(); } });
+    toast('Leg removed', 'Undo', () => {
+      if (editing !== ed) return;
+      commitDrafts();
+      const i = Math.min(j, t.transit.length);
+      if (Number.isInteger(t.timingLeg) && t.timingLeg >= i) t.timingLeg++;
+      t.transit.splice(i, 0, leg);
+      if (pinned) t.timingLeg = i;
+      render();
+    });
+  }
+
+  // The leg whose departure sets the leave-by when none is pinned: the one the app uses now.
+  const automaticLeg = () => {
+    const current = editing.idx != null ? timingFor(editing.idx) : null;
+    return current != null ? editing.form.transit[current] : null;
+  };
+  const openSub = sub => go(() => { editing.sub = sub; });
+  const editorMessages = () => editing.messages.map(message);
+
+  // The route group: the walk, each leg (with its route checkmarks) and transfer, the walk.
+  function routeRows(t) {
+    const edit = editing.legsEdit;
+    const walk = (key, label, field) => numberRow({ key, label, min: 0, max: 120, get: () => t[field], set: v => { t[field] = v; } });
+    // Moving or removing legs keeps a pinned timing leg on the same leg (or unpins it).
+    const moveLeg = (j, delta) => {
+      const k = j + delta;
+      if (k < 0 || k >= t.transit.length) return;
+      commitDrafts();
+      if (t.timingLeg === j) t.timingLeg = k; else if (t.timingLeg === k) t.timingLeg = j;
+      moveItem(t.transit, j, delta);
+      focusNext = `leg:${k}:${delta < 0 ? 'up' : 'down'}`;
+      render();
+    };
+    const legRow = (l, j) => {
+      const text = h('div', { class: 'leg-text' }, legSummary(l));
+      if (!edit) {
+        // Named with its visible text in order ("Change leg 1, Bus 132 toward …").
+        return h('div', { class: 'leg-row group-row' },
+          h('button', { type: 'button', class: 'item leg-item', 'data-focus': `leg:${j}:open`, 'aria-label': `Change leg ${j + 1}, ${text.textContent}`, onclick: () => openPicker(j) }, text, chevron()));
+      }
+      const arrow = (delta, way, glyph, end) => h('button', {
+        type: 'button', 'aria-label': `Move leg ${j + 1} ${way}`, 'data-focus': `leg:${j}:${way}`,
+        'aria-disabled': String(end), onclick: () => { if (!end) moveLeg(j, delta); },
+      }, glyph);
+      return h('div', { class: 'leg-row group-row' },
+        h('div', { class: 'leg-item' }, text),
+        arrow(-1, 'up', '↑', j === 0),
+        arrow(1, 'down', '↓', j === t.transit.length - 1),
+        h('button', { type: 'button', class: 'danger', 'aria-label': `Remove leg ${j + 1}`, 'data-focus': `leg:${j}:delete`, onclick: () => removeLeg(j) }, trashIcon()));
+    };
+    // A leg on several routes: each can be dropped (one always stays).
+    const routeChecks = (l, j) => l.also?.length > 0 && h('div', { class: 'leg-routes' }, ...legRoutes(l).map(r => checkRow({
+      label: shortName(r), lead: dot(routeById(r)?.attributes?.color), checked: true, ariaLabel: `Take ${shortName(r)}`, focus: `route:${j}:${r}`,
+      onchange: () => {
+        Object.assign(l, trimRoutes(l, legRoutes(l).filter(x => x !== r)));
+        if (!l.also.length) delete l.also;
+        render();
+      },
+    })));
+    const addLeg = cls => h('button', { type: 'button', class: cls, 'data-focus': 'add-leg', onclick: () => openPicker(null) }, '+ Add transit leg');
+    return group({ class: 'route' },
+      walk('walkBefore', 'Walk to first stop', 'walkBefore'),
+      ...t.transit.flatMap((l, j) => [
+        j > 0 && numberRow({ key: `transfer:${j}`, label: 'Transfer', name: `Transfer to leg ${j + 1}`, min: 0, max: 120, get: () => l.transferBefore, set: v => { l.transferBefore = v; } }),
+        legRow(l, j),
+        routeChecks(l, j),
+      ]),
+      !t.transit.length && h('div', { class: 'legs-empty' }, 'No legs yet. Add the bus or train you take first.', addLeg('primary add')),
+      walk('walkAfter', 'Walk from last stop', 'walkAfter'),
+      t.transit.length > 0 && addLeg('group-row add accent'));
   }
 
   function tripScreen() {
@@ -972,7 +1281,40 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     // Name from the stops ("Wyoming Ave @ Fellsway E → State") until one is typed.
     const suggestion = stopSuggestion(t);
     if (!t.name || t.name === editing.suggested) { t.name = suggestion; editing.suggested = suggestion; }
-    editing.moreOpen ??= !!(t.window || t.near || Number.isInteger(t.timingLeg));
+    const isSaved = editing.idx != null;
+    const pinned = Number.isInteger(t.timingLeg) ? t.transit[t.timingLeg] : null;
+    const options = [
+      navRow({ id: 'trip-when', label: 'When to show', value: t.near ? 'Near first stop' : windowLabel(t.window), onclick: () => openSub('when') }),
+      t.transit.length > 1 && navRow({ id: 'trip-timing', label: 'Leave-by based on', value: pinned ? shortName(pinned.route) : 'Automatic', onclick: () => openSub('timing') }),
+      // Auto-bell (where the bell can notify).
+      autoBell && navRow({ id: 'trip-autobell', label: 'Auto-bell', value: autoBellSummary(t.autoBell), onclick: () => openSub('autobell') }),
+    ];
+    return [
+      h('div', { class: 'setup-head' },
+        h('button', { type: 'button', 'data-focus': 'cancel', onclick: cancelEdit }, 'Cancel'),
+        h('b', {}, isSaved ? 'Edit trip' : 'New trip'),
+        h('button', { type: 'button', class: 'primary', id: 'setup-save', 'data-focus': 'save', disabled: busy || !t.transit.length, onclick: saveTrip }, 'Save')),
+      ...editorMessages(),
+      groupHead('Name'),
+      group({},
+        h('div', { class: 'group-row' },
+          h('input', { type: 'text', class: 'trip-name', 'aria-label': 'Trip name', 'data-focus': 'trip-name', value: t.name, placeholder: 'Name (suggested from your stops)', oninput: e => { t.name = e.target.value; } }))),
+      groupHead('Route', t.transit.length > 0 && editToggle('legs', editing.legsEdit, () => go(() => { editing.legsEdit = !editing.legsEdit; }))),
+      routeRows(t),
+      t.transit.length > 0 && routeMap?.(t.transit.map(l => ({ ...l, color: l.color ?? routeById(l.route)?.attributes?.color ?? null })), { static: true }, 'editor'),
+      groupHead('Options'),
+      group({}, ...options),
+      isSaved && group({ class: 'trip-actions' },
+        t.transit.length > 0 && h('button', { type: 'button', class: 'group-row add accent', 'data-focus': 'return', onclick: addReturnTrip }, 'Add return trip'),
+        h('button', { type: 'button', class: 'group-row danger', 'data-focus': 'delete', onclick: deleteTrip }, 'Delete trip')),
+    ];
+  }
+
+  // The editor's sub-screens change the form only: Save stores it, Cancel discards it.
+  const editorHead = title => subHead(title, () => { editing.sub = null; });
+
+  function whenScreen() {
+    const t = editing.form;
     const mode = t.window ? 'window' : t.near ? 'near' : 'never';
     const setMode = m => {
       t.window = m === 'window' ? (t.window ?? { from: '06:00', to: '12:00' }) : null;
@@ -980,98 +1322,47 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
       if (t.near) askLocation();
       render();
     };
-    const timeInput = key => h('input', {
-      type: 'time',
-      value: t.window?.[key] === '24:00' ? '00:00' : (t.window?.[key] ?? ''),
-      oninput: e => { t.window = { ...t.window, [key]: e.target.value }; },
-    });
-    // Moving or removing legs keeps a pinned timing leg on the same leg (or unpins it).
-    const moveLeg = (j, delta) => {
-      const k = j + delta;
-      if (k < 0 || k >= t.transit.length) return;
-      if (t.timingLeg === j) t.timingLeg = k; else if (t.timingLeg === k) t.timingLeg = j;
-      moveItem(t.transit, j, delta);
-      render();
-    };
-    const legButton = (j, text) => h('button', { type: 'button', class: 'item leg-item', 'aria-label': `Change leg ${j + 1}, ${text.textContent}`, onclick: () => openPicker(j) },
-      h('div', { class: 'leg-main' }, h('div', { class: 'leg-title' }, `Leg ${j + 1}`), ' ', text),
-      h('span', { class: 'go', 'aria-hidden': 'true' }, '›'));
-    const legs = t.transit.flatMap((l, j) => [
-      j > 0 && numberField('Minutes to transfer', l.transferBefore, v => { l.transferBefore = v; }),
-      // Each leg in its own box, like the trip list: tap to change it (Remove leg is in there),
-      // ↑↓ on the right. Transfer and walk times sit between and around the boxes.
-      // Named with its visible text in order ("Change leg 1, Bus 132 toward …"); the space
-      // between the divs keeps "Leg 1" apart from the summary in the button's text.
-      h('div', { class: 'leg-row' },
-        legButton(j, h('div', { class: 'leg-text' }, legSummary(l))),
-        h('button', { type: 'button', 'aria-label': `Move leg ${j + 1} up`, disabled: j === 0, onclick: () => moveLeg(j, -1) }, '↑'),
-        h('button', { type: 'button', 'aria-label': `Move leg ${j + 1} down`, disabled: j === t.transit.length - 1, onclick: () => moveLeg(j, 1) }, '↓')),
-      // A leg on several routes: each can be dropped (one always stays).
-      l.also?.length > 0 && h('div', { class: 'leg-routes' }, ...legRoutes(l).map(r => h('label', { class: 'check' },
-        h('input', { type: 'checkbox', checked: true, 'aria-label': `Take ${shortName(r)}`, onchange: () => {
-          Object.assign(l, trimRoutes(l, legRoutes(l).filter(x => x !== r)));
-          if (!l.also.length) delete l.also;
-          render();
-        } }), dot(routeById(r)?.attributes?.color), shortName(r)))),
-    ]);
-    const current = editing.idx != null ? timingFor(editing.idx) : null;
-    const timing = t.transit.length > 1 && h('label', { class: 'field' }, 'Leave-by time is based on',
-      h('select', { onchange: e => { t.timingLeg = e.target.value === '' ? null : Number(e.target.value); } },
-        h('option', { value: '', selected: t.timingLeg == null },
-          `Automatic${current != null && t.transit[current] ? ` (currently ${routeName(t.transit[current].route)})` : ''}`),
-        ...t.transit.map((l, j) => h('option', { value: String(j), selected: t.timingLeg === j }, `${routeName(l.route)} (pinned)`))));
-    const isSaved = editing.idx != null;
-    // Auto-bell (where the bell can notify): the days and the arrive-by time. No days: off.
-    const ab = (t.autoBell ??= { days: [], arriveBy: '' });
-    const autoBellCard = autoBell && h('div', { class: 'card auto-bell' },
-      h('b', {}, 'Auto-bell'),
-      h('div', { class: 'field' }, 'Days',
-        h('div', { class: 'toggle days', role: 'group', 'aria-label': 'Auto-bell days' }, ...AUTO_BELL_DAYS.map(d => h('button', {
-          type: 'button', 'aria-pressed': String(ab.days.includes(d)),
-          onclick: () => {
-            ab.days = ab.days.includes(d) ? ab.days.filter(x => x !== d) : [...ab.days, d];
-            if (ab.days.length && !ab.arriveBy) ab.arriveBy = '09:00';
-            render();
-          },
-        }, dayName(d))))),
-      h('label', { class: 'field' }, 'Arrive by',
-        h('input', { type: 'time', value: ab.arriveBy, oninput: e => { ab.arriveBy = e.target.value; } })),
-      h('div', { class: 'muted hint' }, 'Bells the last ride that gets you there by then, an hour before you need to leave. No days: off.'));
+    const windowTime = (key, label) => timeRow(label, `time:${key}`,
+      () => (t.window?.[key] === '24:00' ? '00:00' : (t.window?.[key] ?? '')),
+      v => { t.window = { ...t.window, [key]: v }; });
     return [
-      h('div', { class: 'setup-head' },
-        h('button', { type: 'button', onclick: cancelEdit }, 'Cancel'),
-        h('b', {}, isSaved ? 'Edit trip' : 'New trip'),
-        h('button', { type: 'button', class: 'primary', id: 'setup-save', disabled: busy || !t.transit.length, onclick: saveTrip }, 'Save')),
-      ...editing.messages.map(message),
-      // Order: name, walk, legs (or what to do first), walk, then the less-used settings.
-      h('div', { class: 'card' },
-        h('label', { class: 'field' }, 'Trip name',
-          h('input', { type: 'text', value: t.name, placeholder: 'Name (suggested from your stops)', oninput: e => { t.name = e.target.value; } })),
-        numberField('Minutes to first stop', t.walkBefore, v => { t.walkBefore = v; }),
-        ...legs,
-        t.transit.length
-          ? h('button', { type: 'button', class: 'add accent', onclick: () => openPicker(null) }, '+ Add transit leg')
-          : h('div', { class: 'legs-empty' }, 'No legs yet. Add the bus or train you take first.',
-            h('button', { type: 'button', class: 'primary add', onclick: () => openPicker(null) }, '+ Add transit leg')),
-        t.transit.length > 0 && routeMap?.(t.transit.map(l => ({ ...l, color: l.color ?? routeById(l.route)?.attributes?.color ?? null })), { static: true }, 'editor'),
-        numberField('Minutes from last stop', t.walkAfter, v => { t.walkAfter = v; }),
-        // 'toggle' fires asynchronously, so a re-render right after opening (a change inside) would
-        // close it again; the summary click records the new state first.
-        h('details', { class: 'more', open: editing.moreOpen, ontoggle: e => { if (editing) editing.moreOpen = e.target.open; } },
-          h('summary', { onclick: e => { editing.moreOpen = !e.currentTarget.parentNode.open; } }, 'More: when to show, leave-by time'),
-          h('label', { class: 'field' }, 'Show automatically',
-            h('select', { onchange: e => setMode(e.target.value) },
-              h('option', { value: 'window', selected: mode === 'window' }, 'During a time window'),
-              h('option', { value: 'near', selected: mode === 'near' }, "When I'm near its first stop"),
-              h('option', { value: 'never', selected: mode === 'never' }, 'Never (only when chosen)'))),
-          mode === 'window' && h('div', { class: 'row2' },
-            h('label', { class: 'field' }, 'Shown from', timeInput('from')),
-            h('label', { class: 'field' }, 'until', timeInput('to'))),
-          timing)),
-      autoBellCard,
-      isSaved && h('div', { class: 'btns trip-btns' },
-        t.transit.length > 0 && h('button', { type: 'button', onclick: addReturnTrip }, 'Add return trip'),
-        h('button', { type: 'button', class: 'danger', onclick: deleteTrip }, 'Delete trip')),
+      editorHead('When to show'),
+      ...editorMessages(),
+      group({}, ...[['window', 'During a time window'], ['near', "When I'm near its first stop"], ['never', 'Never (only when chosen)']]
+        .map(([m, label]) => checkRow({ type: 'radio', name: 'when', label, checked: mode === m, focus: `when:${m}`, onchange: () => setMode(m) }))),
+      mode === 'window' && group({}, windowTime('from', 'From'), windowTime('to', 'Until')),
+    ];
+  }
+
+  function timingScreen() {
+    const t = editing.form;
+    const auto = automaticLeg();
+    const row = (value, label, lead) => checkRow({
+      type: 'radio', name: 'timing', label, lead, checked: (t.timingLeg ?? null) === value, focus: `timing:${value ?? 'auto'}`,
+      onchange: () => { t.timingLeg = value; render(); },
+    });
+    return [
+      editorHead('Leave-by based on'),
+      group({},
+        row(null, `Automatic${auto ? ` (currently ${shortName(auto.route)})` : ''}`),
+        ...t.transit.map((l, j) => row(j, shortName(l.route), dot(routeById(l.route)?.attributes?.color ?? l.color)))),
+    ];
+  }
+
+  function autoBellScreen() {
+    const ab = (editing.form.autoBell ??= { days: [], arriveBy: '' });
+    return [
+      editorHead('Auto-bell'),
+      group({ class: 'auto-bell' }, ...AUTO_BELL_DAYS.map(d => checkRow({
+        label: dayName(d), checked: ab.days.includes(d), focus: `day:${d}`,
+        onchange: () => {
+          ab.days = ab.days.includes(d) ? ab.days.filter(x => x !== d) : [...ab.days, d];
+          if (ab.days.length && !ab.arriveBy) ab.arriveBy = '09:00';
+          render();
+        },
+      }))),
+      group({}, timeRow('Arrive by', 'time:arrive', () => ab.arriveBy, v => { ab.arriveBy = v; })),
+      h('div', { class: 'muted group-note' }, 'Bells the last ride that gets you there by then, an hour before you need to leave. No days: off.'),
     ];
   }
 
@@ -1080,6 +1371,8 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // One search for stations and routes. A later leg whose previous one ended at a rail station
   // opens straight on the drop-off list from that station ("Change" leads to the search).
   function openPicker(legIdx) {
+    commitDrafts();
+    hideToast(); // a pending Undo would shift the legs being changed
     picker = { legIdx, step: 'search', query: '' };
     loadRoutes().then(r => { routes = r; render(); }).catch(e => { if (picker) picker.error = e.message || String(e); render(); });
     const prev = legIdx == null ? editing.form.transit.at(-1) : null;
@@ -1508,30 +1801,74 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     return [h('div', { class: 'picker-top' }, head, context, search), list, remove];
   }
 
-  // The list keeps its scroll position while a trip is open, and a trip keeps its own while a
-  // picker is open; opening a trip and each picker step start at the top.
+  // The list, a trip and Developer keep their scroll position while something they opened is up;
+  // everything else (and each picker step) starts at the top.
   let shown = null;
-  const scrollY = { list: 0, trip: 0 };
+  const scrollY = { list: 0, trip: 0, 'page:developer': 0 };
+  const screenName = () => (picker ? `picker:${picker.step}` : editing ? (editing.sub ? `trip:${editing.sub}` : 'trip')
+    : planner ? 'plan' : pending ? 'pending' : boardingLog ? 'boarding-log' : page ? `page:${page}` : 'list');
+  const screenContent = () => (picker ? pickerScreen()
+    : editing ? ({ when: whenScreen, timing: timingScreen, autobell: autoBellScreen }[editing.sub] ?? tripScreen)()
+      : planner ? plannerScreen() : pending ? pendingScreen() : boardingLog ? boardingLogScreen()
+        : ({ ride: rideScreen, permissions: permissionsScreen, data: dataScreen, developer: developerScreen }[page] ?? listScreen)());
   function render() {
-    const screen = picker ? `picker:${picker.step}` : editing ? 'trip' : planner ? 'plan' : pending ? 'pending' : boardingLog ? 'boarding-log' : 'list';
-    if (screen !== shown && (shown === 'list' || shown === 'trip')) scrollY[shown] = window.scrollY;
-    root.replaceChildren(...(picker ? pickerScreen() : editing ? tripScreen() : planner ? plannerScreen() : pending ? pendingScreen() : boardingLog ? boardingLogScreen() : listScreen()).flat(2).filter(Boolean));
-    if (screen !== shown) {
-      const restore = screen === 'list' || (screen === 'trip' && shown?.startsWith('picker:'));
+    if (closed) return;
+    const screen = screenName();
+    const same = screen === shown;
+    if (!same) {
+      if (shown in scrollY) scrollY[shown] = window.scrollY;
+      // Edit mode and Data's box end with their screen.
+      if (shown === 'list') tripsEdit = false;
+      if (shown === 'trip' && editing) editing.legsEdit = false;
+      if (shown === 'page:data') { ioArea = null; dataMessages = []; }
+    }
+    // Focus survives the redraw: the same control (by data-focus), with its text selection.
+    const active = root.contains(document.activeElement) ? document.activeElement : null;
+    const focusKey = focusNext ?? (same && !picker ? active?.dataset.focus : null);
+    const selection = !focusNext && focusKey && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+    focusNext = null;
+    rendering = true;
+    try {
+      root.replaceChildren(...screenContent().flat(2).filter(Boolean));
+      // While stops are checked, nothing on the editor or Data can change what was captured.
+      if (busy && (editing || page === 'data')) for (const el of root.querySelectorAll('button, input, textarea')) el.disabled = true;
+      const target = focusKey ? focusEl(focusKey) : null;
+      if (target) {
+        target.focus({ preventScroll: true });
+        target.sync?.();
+        if (selection) target.setSelectionRange(...selection);
+      }
+    } finally {
+      rendering = false;
+    }
+    if (!same) {
+      const restore = screen === 'list' || (screen === 'trip' && /^(picker|trip):/.test(shown ?? ''))
+        || (screen === 'page:developer' && (shown === 'pending' || shown === 'boarding-log'));
       window.scrollTo(0, restore ? scrollY[screen] : 0);
     }
     shown = screen;
     if (picker && picker.step !== 'also') root.querySelector('#picker-search')?.focus({ preventScroll: true });
   }
 
+  // Put away or closed with a field still focused: what was typed is kept.
+  const onHide = () => { if (document.visibilityState === 'hidden') commitDrafts(); };
+  document.addEventListener('visibilitychange', onHide);
+  window.addEventListener('pagehide', commitDrafts);
+
   root.hidden = false;
   loadNames();
   render();
   permissions?.get().then(p => { perms = p; render(); }, () => {});
-  // Closing drops the planner and the pending list, so a late answer to a closed search never redraws over the next
-  // setup view (they share `root`).
+  // Closing drops the planner and the pending list, and stops rendering, so a late answer never
+  // redraws over the next setup view (they share `root`).
   return {
-    close() { planner = null; pending = null; boardingLog = null; permissions = null; loadBoardingLog = null; root.hidden = true; root.replaceChildren(); },
+    close() {
+      closed = true;
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', commitDrafts);
+      drafts.clear();
+      planner = null; pending = null; boardingLog = null; permissions = null; loadBoardingLog = null; root.hidden = true; root.replaceChildren();
+    },
     // Back in the app (e.g. from iOS Settings): the new states.
     refreshPermissions(p) { if (permissions && p) { perms = p; render(); } },
   };

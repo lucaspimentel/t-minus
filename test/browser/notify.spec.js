@@ -1,7 +1,7 @@
 // The bell: leave-time reminders through the push server (stubbed here at https://push.test;
 // Push API stubbed too). Home to office at 6:50: the 7:08 bus 132 means leave by 7:02.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, commute, at, cancelTrip, seedCancelled, tripOf } from './helpers.js';
+import { openApp, tick, tickTo, commute, at, cancelTrip, seedCancelled, tripOf, openSetupPage } from './helpers.js';
 
 const PUSH = 'https://push.test';
 
@@ -151,8 +151,7 @@ test('reminders from before the bell ("Notify me", no pin) are cancelled at load
 // Setup's "Send test notification in 10 s": the server sends it; nothing is stored here.
 const testButton = page => page.getByRole('button', { name: 'Send test notification in 10 s' });
 async function openSetupScreen(page) {
-  await page.locator('#open-setup').click();
-  await page.locator('#setup-done').waitFor();
+  await openSetupPage(page, 'developer');
 }
 
 test('setup sends a test notification through the server', async ({ page }) => {
@@ -180,7 +179,7 @@ test('setup test notification: absent without a push server', async ({ page }) =
   await page.addInitScript(pushStub(), { supported: true, server: '' });
   await openApp(page, { time: '06:50' });
   await openSetupScreen(page);
-  await expect(page.locator('#setup-done')).toBeVisible();
+  await expect(page.locator('#setup').getByRole('button', { name: 'Reload app' })).toBeVisible();
   await expect(testButton(page)).toHaveCount(0);
 });
 
@@ -189,7 +188,7 @@ test('Reset in setup cancels pending reminders on the server', async ({ page }) 
   await page.addInitScript(pushStub(), { supported: true, server: PUSH });
   await openApp(page, { time: '06:50' });
   await setReminder(page, firstRow(page));
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'data');
   page.once('dialog', d => d.accept());
   await page.getByRole('button', { name: 'Delete all trips and settings' }).click();
   await expect.poll(() => calls.some(c => c.method === 'DELETE' && c.path === '/reminders/r1')).toBe(true);

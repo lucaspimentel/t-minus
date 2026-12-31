@@ -21,7 +21,7 @@ test('setup: from North Station, the Haverhill Line is its own group; the leg sa
   await setup(page).locator('#picker-search').fill('Malden');
   // Malden Center is also on the Orange Line (listed first): the one in the Haverhill group.
   await setup(page).locator('.section-head:has-text("CR Haverhill") ~ .item', { hasText: 'Malden Center' }).first().click();
-  await expect(setup(page)).toContainText('CR Haverhill toward Haverhill · North Station → Malden Center');
+  await expect(setup(page)).toContainText('CR Haverhill toward Haverhill North Station to Malden Center');
 });
 
 test('rows: no train that skips the pickup; the expanded row shows the train, track, alert and flag stop', async ({ page }) => {

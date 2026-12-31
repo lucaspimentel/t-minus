@@ -2,7 +2,7 @@
 // https://push.test) next to the app's own copies, the sent log, Delete, Clear all.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, at } from './helpers.js';
+import { openApp, at, openSetupPage } from './helpers.js';
 
 const PUSH = 'https://push.test';
 
@@ -59,7 +59,7 @@ const setup = page => page.locator('#setup');
 const cards = page => setup(page).locator('.card.pn');
 
 async function openPending(page) {
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   await setup(page).getByRole('button', { name: 'Pending notifications' }).click();
 }
 

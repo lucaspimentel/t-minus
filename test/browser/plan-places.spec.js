@@ -69,8 +69,8 @@ test('setup: an address or place from the search; the plan walks from it; the pi
   await setup(page).locator('.list .item.place').click();
   await expect(setup(page).locator('#plan-from')).toHaveText(/^Fenway Park\s*· 4 Jersey Street, Boston\s*Change$/);
   // The address's walk comes with each option; the station end keeps its field.
-  await expect(setup(page).getByLabel('Minutes to first stop')).toHaveCount(0);
-  await expect(setup(page).getByLabel('Minutes from last stop')).toHaveValue('5');
+  await expect(setup(page).getByLabel('Walk to first stop', { exact: true })).toHaveCount(0);
+  await expect(setup(page).getByLabel('Walk from last stop', { exact: true })).toHaveValue('5 min');
   await pickStation(page, 'to', 'state', 'State');
   expect(calls.plan).toEqual(['?from=%4042.34646%2C-71.0971&to=place-state&now=1&wb=5&wa=5&slack=1']);
   await expect(lines(page, 0)).toHaveText(['~40 min', /^Bus 132\s*Orange$/]);
@@ -79,8 +79,8 @@ test('setup: an address or place from the search; the plan walks from it; the pi
   await expect(tl.locator('.step.walk')).toHaveText(['Walk 3 min', 'Walk 3 min to transfer', 'Walk 5 min']);
   await pickOption(page);
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Fenway Park → State');
-  await expect(setup(page).getByLabel('Minutes to first stop')).toHaveValue('3');
-  await expect(setup(page).getByLabel('Minutes from last stop')).toHaveValue('5');
+  await expect(setup(page).getByLabel('Walk to first stop', { exact: true })).toHaveValue('3 min');
+  await expect(setup(page).getByLabel('Walk from last stop', { exact: true })).toHaveValue('5 min');
 });
 
 test('place search down or empty says so; stations and routes still list', async ({ page }) => {
@@ -133,7 +133,7 @@ test('setup: Current location as To; the trip is named for its last stop', async
   await setup(page).locator('#plan-to').click();
   await setup(page).locator('#plan-here').click();
   await expect(setup(page).locator('#plan-to')).toHaveText(/^Current location\s*Change$/);
-  await expect(setup(page).getByLabel('Minutes from last stop')).toHaveCount(0);
+  await expect(setup(page).getByLabel('Walk from last stop', { exact: true })).toHaveCount(0);
   expect(calls.plan).toEqual(['?from=place-ogmnl&to=%4042.358%2C-71.0577&now=1&wb=5&wa=5&slack=1']);
   await pickOption(page);
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Oak Grove → State');
