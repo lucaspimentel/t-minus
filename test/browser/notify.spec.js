@@ -1,7 +1,7 @@
 // The bell: leave-time reminders through the push server (stubbed here at https://push.test;
 // Push API stubbed too). Home to office at 6:50: the 7:08 bus 132 means leave by 7:02.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, commute, at, cancelTrip, seedCancelled, tripOf } from './helpers.js';
+import { openApp, tick, tickTo, commute, at, cancelTrip, seedCancelled, tripOf, remindersStored } from './helpers.js';
 
 const PUSH = 'https://push.test';
 
@@ -66,6 +66,7 @@ test('the bell sets a reminder: Tracking on the button, a bell on the collapsed 
   await expect(on).toHaveText('Tracking');
   await expect(on).toHaveAttribute('aria-pressed', 'true');
   await expect(firstRow(page)).toHaveClass(/tracked/);
+  await expect.poll(() => remindersStored(page)).toBe(1);
   const post = calls.find(c => c.method === 'POST');
   expect(post.path).toBe('/reminders');
   expect(post.body).toMatchObject({ key: '132in-0708', timingIdx: 0, tripName: 'Home to office', leaveBy: Date.parse('2026-10-05T07:02:00-04:00'), stopSlackMinutes: 1 });
@@ -84,7 +85,7 @@ test('the bell sets a reminder: Tracking on the button, a bell on the collapsed 
   await bell(firstRow(page), 'Tracking').click();
   await expect(bell(firstRow(page))).toBeVisible();
   await expect(page.locator('.bell, .row.tracked')).toHaveCount(0);
-  expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/reminders/r1' });
+  await expect.poll(() => calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/reminders/r1' });
 });
 
 test('one bell at a time: another departure\'s bell cancels the first one\'s reminder', async ({ page }) => {
@@ -200,6 +201,7 @@ async function setReminder(page, row) {
   await bell(row).click();
   await expect(row.locator('.track-btn.on')).toBeVisible();
   await expect(row.locator('.summary .bell, .track-btn.on')).toHaveCount(1);
+  await expect.poll(() => remindersStored(page)).toBe(1);
 }
 const posted = calls => calls.some(c => c.method === 'POST' && c.path === '/reminders');
 
@@ -263,6 +265,7 @@ test('a cancelled belled ride: the bell goes off, the row stays muted, one DELET
   await firstRow(page).click();
   await bell(firstRow(page)).click();
   await expect(firstRow(page).locator('.track-btn.on')).toHaveText('Tracking');
+  await expect.poll(() => remindersStored(page)).toBe(1);
   // The server's way to know a cancellation before its first look (timed by another leg too).
   expect(calls.find(c => c.method === 'POST' && c.path === '/reminders').body.firstTrip).toBe('132in-0708');
   const bus = scenario.trips.find(t => t.id === '132in-0708');
@@ -331,7 +334,7 @@ async function reopened(page, time, { answer, hang = false, init = null } = {}) 
   await firstRow(page).click();
   await bell(firstRow(page)).click();
   await expect(firstRow(page).locator('.track-btn.on')).toHaveText('Tracking');
-  await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('t-minus:reminders') ?? '{}')).length)).toBe(1);
+  await expect.poll(() => remindersStored(page)).toBe(1);
   const url = page.url();
   await page.goto('/manifest.json');
   await page.clock.setSystemTime(at(time));
@@ -396,7 +399,7 @@ test('a belled trip that wasn\'t the one shown at launch: the server is asked wh
   await openApp(page, { time: '06:50' });
   await firstRow(page).click();
   await bell(firstRow(page)).click();
-  await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('t-minus:reminders') ?? '{}')).length)).toBe(1);
+  await expect.poll(() => remindersStored(page)).toBe(1);
   await page.locator('#toggle select').selectOption('1');
   const url = page.url();
   await page.goto('/manifest.json');

@@ -72,7 +72,7 @@ test('setup: an address or place from the search; the plan walks from it; the pi
   await expect(setup(page).getByLabel('Minutes to first stop')).toHaveCount(0);
   await expect(setup(page).getByLabel('Minutes from last stop')).toHaveValue('5');
   await pickStation(page, 'to', 'state', 'State');
-  expect(calls.plan).toEqual(['?from=%4042.34646%2C-71.0971&to=place-state&now=1&wb=5&wa=5&slack=1']);
+  await expect.poll(() => calls.plan).toEqual(['?from=%4042.34646%2C-71.0971&to=place-state&now=1&wb=5&wa=5&slack=1']);
   await expect(lines(page, 0)).toHaveText(['~40 min', /^Bus 132\s*Orange$/]);
   // The option's own walk from the place; the field's at the station.
   const tl = await expandOption(page);
@@ -114,7 +114,7 @@ test('main screen: Current location as From makes a one-off trip named from its 
   await setup(page).locator('#plan-here').click();
   await expect(setup(page).locator('#plan-from')).toHaveText(/^Current location\s*Change$/);
   await pickStation(page, 'to', 'state', 'State');
-  expect(calls.plan).toEqual([expect.stringMatching(/^\?from=%4042\.45031%2C-71\.07029&to=place-state&now=1&/)]); // timed from now
+  await expect.poll(() => calls.plan).toEqual([expect.stringMatching(/^\?from=%4042\.45031%2C-71\.07029&to=place-state&now=1&/)]); // timed from now
   await pickOption(page, 0, 'See departures');
   await expect(page.locator('#oneoff')).toBeVisible();
   const oneOff = await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:one-off')).trip);
@@ -134,7 +134,7 @@ test('setup: Current location as To; the trip is named for its last stop', async
   await setup(page).locator('#plan-here').click();
   await expect(setup(page).locator('#plan-to')).toHaveText(/^Current location\s*Change$/);
   await expect(setup(page).getByLabel('Minutes from last stop')).toHaveCount(0);
-  expect(calls.plan).toEqual(['?from=place-ogmnl&to=%4042.358%2C-71.0577&now=1&wb=5&wa=5&slack=1']);
+  await expect.poll(() => calls.plan).toEqual(['?from=place-ogmnl&to=%4042.358%2C-71.0577&now=1&wb=5&wa=5&slack=1']);
   await pickOption(page);
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Oak Grove → State');
 });
