@@ -5778,17 +5778,17 @@ const TOWN_OFFSETS = [[0, 0], ...[6, 12].flatMap(r => {
   const d = r * 0.7;
   return [[0, -r], [0, r], [r, 0], [-r, 0], [d, -d], [-d, -d], [d, d], [-d, d]];
 })];
-// How far names keep from the ridden line's middle: half its drawn width (5 px) plus the gap.
+// How far names and shields keep from the ridden line's middle: half its drawn width (5 px) plus the gap.
 const RIDE_CLEAR_PX = 5 / 2 + NAME_GAP_PX;
 
-// The part of the trip you ride, for the names to keep off: each leg but a bus line's faded ends
-// (`off`; finished legs stay) in pieces of up to 16 segments that share end points, with their
-// bounds (meters). Built once per model.
+// The part of the trip you ride, for the town names and the shields to keep off: each leg but a
+// bus line's faded ends (`off`; finished legs stay) in pieces of up to 16 segments that share end
+// points, with their bounds (meters). Built once per model.
 export function rideLines(model) {
   return (model?.legs ?? []).filter(leg => !leg.off).flatMap(leg => linePieces(leg.path));
 }
 // The ridden part's intermediate stops that are drawn (`shown`: stopsToShow's), as boxes (px) for
-// the town names to keep off. Main stops are in mapObstacles.
+// the town names and the shields to keep off. Main stops are in mapObstacles.
 export function rideStopBoxes(stops, shown, view, ppm) {
   return stops.filter((st, i) => shown.has(i) && !st.off && !st.major).map(st => {
     const cx = (st.x - view.x) * ppm, cy = (st.y - view.y) * ppm;
@@ -5807,13 +5807,16 @@ function segmentInBox(a, b, x0, x1, y0, y1) {
   }
   return true;
 }
-// Whether a name's box (px) comes within reach of the ridden line (`lines`: rideLines, meters).
+// Whether a box (px) comes within reach of the ridden line (`lines`: rideLines, meters).
 function onRideLine(lines, box, view, ppm) {
   const x0 = view.x + (box.x0 - RIDE_CLEAR_PX) / ppm, x1 = view.x + (box.x1 + RIDE_CLEAR_PX) / ppm;
   const y0 = view.y + (box.y0 - RIDE_CLEAR_PX) / ppm, y1 = view.y + (box.y1 + RIDE_CLEAR_PX) / ppm;
   return lines.some(l => l.x1 >= x0 && l.x0 <= x1 && l.y1 >= y0 && l.y0 <= y1
     && l.pts.some((p, i) => i > 0 && segmentInBox(l.pts[i - 1], p, x0, x1, y0, y1)));
 }
+// Whether a town's name or a shield (its box, px) keeps off the part of the trip you ride: its
+// line (`lines`: rideLines) and its drawn stops (`dots`: rideStopBoxes).
+const offRide = (box, { lines, dots }, view, ppm) => !dots.some(b => boxesTouch(b, box)) && !onRideLine(lines, box, view, ppm);
 
 // The base map names to draw in `view` (meters) on a `width` × `height` px map (2026-12-29:
 // DESIGN.md "Route map"). Which are candidates: Boston's neighborhoods only under `hoodSpan`
@@ -5850,7 +5853,7 @@ export function basemapNames(names, view, { width, height }, {
       const box = { x0: own.x0 + dx, x1: own.x1 + dx, y0: own.y0 + dy, y1: own.y1 + dy };
       if (!inside(box)) continue;
       if (placed.some(b => boxesTouch(b, box, NAME_APART_PX)) || obstacles.some(b => boxesTouch(b, box))) continue;
-      if (town && (dots.some(b => boxesTouch(b, box)) || onRideLine(lines, box, view, ppm))) continue;
+      if (town && !offRide(box, { lines, dots }, view, ppm)) continue;
       placed.push(box);
       shown.set(i, { dx, dy, box });
       break;
@@ -5887,17 +5890,19 @@ export function mapObstacles(model, view, ppm, selected = null) {
   return out;
 }
 // One frame's shields, placed one after another in `view` (meters) on a `width` × `height` px map:
-// each fully inside the map, off `taken` and off the ones before it. `px`: a candidate's point in
-// px; `free`: whether a box may be placed; `fill`: one shield per road of `list` where possible,
-// boxed by `boxOf`, first those whose kept candidate (`keptOf`) is still allowed, then the rest at
-// the allowed candidate nearest the view's middle; `okFor(road)` may refuse candidates; `put` gets
-// each answer. Null without a view or a size.
+// each fully inside the map, off `taken`, off the ones before it, and off the line you ride and
+// its drawn stops (`lines`, `dots`: offRide). `px`: a candidate's point in px; `free`: whether a
+// box may be placed; `fill`: one shield per road of `list` where possible, boxed by `boxOf`, first
+// those whose kept candidate (`keptOf`) is still allowed, then the rest at the allowed candidate
+// nearest the view's middle; `okFor(road)` may refuse candidates; `put` gets each answer. Null
+// without a view or a size.
 const SHIELD_MARGIN_PX = 4;
-function shieldPlacer(view, { width, height }, taken) {
+function shieldPlacer(view, { width, height }, { taken = [], lines = [], dots = [] }) {
   if (!view || !(width > 0) || !(height > 0)) return null;
   const ppm = width / view.w, placed = [...taken];
   const px = (r, i) => [(r.xy[2 * i] - view.x) * ppm, (r.xy[2 * i + 1] - view.y) * ppm];
-  const free = b => boxInMap(b, { width, height }, SHIELD_MARGIN_PX) && !placed.some(p => boxesTouch(p, b));
+  const free = b => boxInMap(b, { width, height }, SHIELD_MARGIN_PX) && !placed.some(p => boxesTouch(p, b))
+    && offRide(b, { lines, dots }, view, ppm);
   const fill = (list, { boxOf, keptOf, put, okFor = () => () => true }) => {
     const allowedFor = r => { const ok = okFor(r); return i => ok(i) && free(boxOf(r, ...px(r, i))); };
     const place = (r, i) => { placed.push(boxOf(r, ...px(r, i))); put(r, i); };
@@ -5915,13 +5920,15 @@ function shieldPlacer(view, { width, height }, taken) {
   return { ppm, placed, px, free, fill };
 }
 // The interstates' shields in `view` (meters) on a `width` × `height` px map: at most one per
-// road, fully inside the map, off the boxes in `taken` (names, stops, buttons: they win) and off
-// each other. A shield stays where it was (`kept`, the last answer) while that spot is visible
-// and free, so it doesn't slide along the road during a pan; otherwise it goes to the free
-// candidate nearest the view's middle. → Map(n → candidate index), without the roads that have none.
-export function roadShields(roads, view, size, { taken = [], kept = new Map() } = {}) {
+// road, fully inside the map, off the boxes in `taken` (names, stops, buttons: they win), off
+// each other, and off the line you ride and its drawn stops (`lines`, `dots`, as for
+// basemapNames). A shield stays where it was (`kept`, the last answer) while that spot is visible,
+// free and off the ride, so it doesn't slide along the road during a pan; otherwise it goes to the
+// such candidate nearest the view's middle. → Map(n → candidate index), without the roads that
+// have none.
+export function roadShields(roads, view, size, { kept = new Map(), ...off } = {}) {
   const out = new Map();
-  shieldPlacer(view, size, taken)?.fill(roads, {
+  shieldPlacer(view, size, off)?.fill(roads, {
     boxOf: (r, cx, cy) => shieldBox(r.n, cx, cy), keptOf: r => kept.get(r.n), put: (r, i) => out.set(r.n, i),
   });
   return out;
@@ -5953,16 +5960,18 @@ export function highwayBox(h, cx, cy) {
 }
 // Their shields in `view`, after the interstates' (`roads`, placed at `roadAt`, roadShields'
 // answer), which they never move: at most one per highway, inside the map, off `taken`, the
-// interstates' shields and each other, and never on an interstate line (`clear`). One exception:
-// while the interstate a highway shares a stretch with (`beside`) has its shield on that stretch,
-// the highway's sits directly beside it, right if free, else left, keeping its side while the
-// interstate's shield keeps its candidate. Otherwise, and for the rest, a spot on its own line:
-// the kept one while free, else the nearest to the view's middle. → Map(id → { x, y (meters),
+// interstates' shields and each other, off the line you ride and its drawn stops (`lines`, `dots`,
+// as for basemapNames), and never on an interstate line (`clear`). One exception: while the
+// interstate a highway shares a stretch with (`beside`) has its shield on that stretch, the
+// highway's sits directly beside it, right if free, else left (the same rule: off the ride too;
+// the interstate's shield never moves for it), keeping its side while the interstate's shield
+// keeps its candidate. Otherwise, and for the rest, a spot on its own line: the kept one while
+// free and off the ride, else the nearest such to the view's middle. → Map(id → { x, y (meters),
 // dx (px from there), i (the candidate; the interstate's when paired), side ('right' | 'left'
 // when paired, else null) }), without the highways that have none.
-export function highwayShields(highways, roads, roadAt, view, size, { taken = [], kept = new Map() } = {}) {
+export function highwayShields(highways, roads, roadAt, view, size, { kept = new Map(), ...off } = {}) {
   const out = new Map();
-  const placer = shieldPlacer(view, size, taken);
+  const placer = shieldPlacer(view, size, off);
   if (!placer) return out;
   const { ppm, placed, px, free, fill } = placer;
   const put = (h, r, i, dx, side) => out.set(h.id, { x: r.xy[2 * i], y: r.xy[2 * i + 1], dx, i, side });

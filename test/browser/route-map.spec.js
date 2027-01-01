@@ -1856,6 +1856,75 @@ test('a town name keeps off the buttons over the map and off the drawn stops of 
   expect(names.Dotted?.offset).not.toEqual([0, 0]); // moved, or left out
 });
 
+// The shields keep off the line you ride too (2027-01-01). The roads are placed by the map's own
+// geometry, as the towns above: 93 west to east and Route 2 south to north, each crossing your line
+// where its shield would go (the spot nearest the view's middle).
+test('the highways\' shields keep off the line you ride and its drawn stops, also once zoomed out', async ({ page }) => {
+  const base = { ...BASE, features: [], names: [] };
+  await serveBase(page, { base });
+  await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await openBaseMap(page);
+  await expect(page.locator('#map-credit')).toBeVisible();
+  await expect(legs(svg(page))).toHaveCount(2);
+  await tick(page, 500);
+  const geo = await svg(page).evaluate(s => {
+    const [x, y, w, h] = s.getAttribute('viewBox').split(' ').map(Number);
+    return { view: { x, y, w, h }, legs: [...s.querySelectorAll('polyline.map-leg:not(.off)')].map(l => [...l.points].map(p => ({ x: p.x, y: p.y }))) };
+  });
+  const { view } = geo, mx = view.x + view.w / 2, my = view.y + view.h / 2;
+  // Where your line crosses the view's middle, going down or across.
+  const crossing = (axis, at) => {
+    const other = axis === 'x' ? 'y' : 'x';
+    return geo.legs.flatMap(l => l.slice(1).flatMap((b, i) => {
+      const a = l[i], t = (at - a[axis]) / (b[axis] - a[axis]);
+      return t >= 0 && t <= 1 ? [a[other] + (b[other] - a[other]) * t] : [];
+    }))[0];
+  };
+  const y = crossing('x', mx), x = crossing('y', my);
+  expect(y).toBeDefined();
+  expect(x).toBeDefined();
+  const origin = busStop('25996'), proj = projector(origin.latitude, origin.longitude);
+  const road = (...pts) => encodePolyline(pts.map(p => proj.toLatLon(p)));
+  base.roads = [{ n: '93', p: [road({ x: mx - 20_000, y }, { x: mx, y }, { x: mx + 20_000, y })] }];
+  base.highways = [{ n: '2', k: 's', p: [road({ x, y: my - 30_000 }, { x, y: my }, { x, y: my + 30_000 })] }];
+  await page.reload();
+  await page.locator('.row').first().waitFor();
+  await openBaseMap(page);
+  await expect(svg(page)).toHaveAttribute('viewBox', `${view.x} ${view.y} ${view.w} ${view.h}`);
+  // The shields shown, and how near your line (its middle) and its drawn stops come to each, in px.
+  const shields = () => svg(page).evaluate(s => {
+    const line = [...s.querySelectorAll('polyline.map-leg:not(.off)')].flatMap(l => {
+      const m = l.getScreenCTM(), pts = [...l.points].map(p => p.matrixTransform(m));
+      return pts.slice(1).flatMap((b, i) => {
+        const a = pts[i], n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y)) || 1;
+        return Array.from({ length: n + 1 }, (_, k) => ({ x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n }));
+      });
+    });
+    const middle = r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+    const stops = [...s.querySelectorAll('.map-stop:not(.major):not(.off):not([display]) > circle:not(.map-hit)')].map(c => middle(c.getBoundingClientRect()));
+    return [...s.querySelectorAll('.map-shield:not([display])')].map(g => {
+      const r = g.querySelector('path, rect').getBoundingClientRect();
+      const gap = ps => Math.min(...ps.map(p => Math.hypot(Math.max(r.left - p.x, 0, p.x - r.right), Math.max(r.top - p.y, 0, p.y - r.bottom))));
+      return { road: g.dataset.road, line: gap(line), stop: gap(stops), stops: stops.length };
+    });
+  });
+  const check = async () => {
+    const got = await shields();
+    expect(got.map(g => g.road)).toEqual(['93', 's2']);
+    for (const g of got) {
+      expect(g.line, g.road).toBeGreaterThanOrEqual(4.5); // half its 5 px, and the gap
+      expect(g.stop, g.road).toBeGreaterThanOrEqual(7); // the stop's ±5 px box, and the gap
+    }
+    return got;
+  };
+  expect((await check())[0].stops).toBeGreaterThan(0);
+  // A kept spot that the line reaches as the map shrinks is left.
+  const box = await svg(page).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, 100); await check(); }
+  expect(await viewWidth(page)).toBeGreaterThan(view.w * 1.3);
+});
+
 test('a tapped stop\'s label makes a town name go, and tapping again brings it back', async ({ page }) => {
   await serveBase(page, { base: { ...BASE, names: [townAt('Everett', 42.4015, -71.0658)] } });
   await openApp(page, { map: true, time: '07:00', init: DENIED });

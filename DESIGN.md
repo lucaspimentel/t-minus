@@ -1141,8 +1141,12 @@ maps (the sheet, the planner's options, the trip editor).
   free, otherwise it moves along the road, or hides with no free spot. Names win over shields, where
   they are drawn (a moved town name where it moved to, 2026-12-29); so
   do the trip's main stops, the pins and their labels (`mapObstacles`), the corner buttons and the
-  title. Vehicles and your position don't move a shield (they'd make it jump). The faint Silver
-  Line is also gray, lighter than the interstates.
+  title. They also keep off the part of the trip you ride and its drawn intermediate stops, 2 px
+  clear, as the town names do (2027-01-01: I-93's sat under the Orange Line; every shield, here and
+  below): a kept spot the line comes to cover is left for the clear one nearest the middle, or the
+  shield hides and the road's line stays. They may sit under a bus line's faded ends and other
+  transit lines. Vehicles and your position don't move a shield (they'd make it jump). The faint
+  Silver Line is also gray, lighter than the interstates.
 - **Other highways** (2026-12-30): Routes 1, 2, 3, 24 and 128, gray 1.5 px lines (`--map-road`)
   beneath the interstates. US 1 from the Tobin Bridge to I-95/128 in Peabody (through Saugus; no
   Norwood side, no Rhode Island), US 3 from I-95 in Burlington to New Hampshire, MA 3 from I-93 in
@@ -1158,10 +1162,11 @@ maps (the sheet, the planner's options, the trip editor).
   every zoom, at most one per road in view. Priority: names, stops, pins, buttons and title; then
   the interstates' shields, which the new ones never move; then the new ones (`highwayShields`).
   A new shield never sits on an interstate line: with no clear spot in view it hides (its line
-  stays); it keeps its spot while that is visible and free. One exception, the 128 pair: while the
-  95 shield is on the shared stretch, 128 sits directly beside it, right if free, else left
-  (keeping that side while the 95 shield keeps its spot); it is placed first and wins over a kept
-  spot on 128's own line. With 95 elsewhere, hidden or with no room beside it, 128 goes on its own
+  stays); it keeps its spot while that is visible and free (off the line you ride too). One
+  exception, the 128 pair: while the 95 shield is on the shared stretch, 128 sits directly beside
+  it, right if free, else left ("free" includes off the line you ride, 2027-01-01; keeping that
+  side while the 95 shield keeps its spot); it is placed first and wins over a kept spot on 128's
+  own line. With 95 elsewhere, hidden or with no room beside it, 128 goes on its own
   Peabody-Gloucester line, or hides. 95 never moves for 128.
 - **Names** (2026-12-29: zoomed out, about 60 names crowded the map and hid the transit lines;
   placing was by area with a 2 px gap): towns, then neighborhoods, water and parks. Towns go from
@@ -1171,14 +1176,17 @@ maps (the sheet, the planner's options, the trip editor).
   every name placed before it, at every zoom, and off the trip's main stops, the pins, the tapped
   stop and their labels (`mapObstacles`: a town makes room on a tap). A town also keeps 2 px off
   the part of the trip you ride (the legs, finished ones too, drawn 5 px wide) and that part's
-  drawn intermediate stops; when its own point is taken, it tries 8 directions at 6 px, then at
-  12 px (up, down, right, left, then the diagonals), and is left out if none is free. Names may
+  drawn intermediate stops (the shields keep off the same line and stops, one test: `offRide`);
+  when its own point is taken, it tries 8 directions at 6 px, then at 12 px (up, down, right,
+  left, then the diagonals), and is left out if none is free. Names may
   still cross a bus line's faded ends and their stops, other transit lines, roads, vehicles and
   your position. A name whose own point puts it over the map's edge, a corner button or the title
   is left out without trying to move it, and a moved name keeps off those too. Placed again on
   every frame of a pan, pinch or glide, with no memory of earlier spots (if names prove jumpy, the
-  fallback is to choose the spots only when the map stops). A cached `basemap.json` without
-  populations orders towns by area, with no minimum. Other names are never moved, and may cross
+  fallback is to choose the spots only when the map stops). The shields' check of the ridden line
+  adds a few hundredths of a ms per frame on real rides (2027-01-01, sandbox CPU; 3-4 ms in all
+  for a line running on I-95 itself, 110 km across). A cached `basemap.json` without populations
+  orders towns by area, with no minimum. Other names are never moved, and may cross
   the ridden line and its intermediate stops.
   Boston's neighborhoods only (Cambridge's official ones are planning names).
   **Water and parks** (2026-11-19, mockups accepted): lakes, ponds, wide rivers, harbors and bays,

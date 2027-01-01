@@ -2,7 +2,7 @@
 // route map widget and the base map. No app state: callers pass in what varies.
 import {
   DOUBLE_TAP_MS, FOLLOW_SPANS, PIN_LABEL_X, TAP_SLOP_PX, TAP_ZOOM, areaRect, basemapLayers, basemapNames, mapObstacles, rideLines, rideStopBoxes, roadShields, highwayShields, shieldWidth, doubleTap, easeView, fitChoice, fitTap, flagStop, formatTime, glideAt, headingAtAlong, legTime, mapPoint, nextFollowLevel, panView, projector, rideFollowTarget, rideLine, routeMapModel, sameView, shownStops, sourceText, stopsToShow, toward, twoFingerTap, vehicleGlide, vehicleShown, viewAt, viewLimits, wheelZoom, wholeView, zoomView, zoomedOut,
-} from './core.js?v=a7591fb90a';
+} from './core.js?v=dfc159ca46';
 
 export function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -270,8 +270,9 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     vehicles: new Map(), rideShown: null,
     shieldAt: new Map(), // each interstate's shield spot (roadShields), kept across redraws
     highwayAt: new Map(), // the other highways' (highwayShields)
-    // What the names keep off (2026-12-29): the ridden line (rideLines, per model) and the
-    // indices of the stops drawn (stopsToShow, as apply() last set them).
+    // What the town names (2026-12-29) and the shields (2027-01-01) keep off: the ridden line
+    // (rideLines, per model) and the indices of the stops drawn (stopsToShow, as apply() last
+    // set them).
     rideLines: [], stopsShown: new Set(),
     // The two fits (2026-11-12): `fits` { trip, me }, the chosen `mode` ('first' | 'trip' | 'me';
     // `fit` is its view), a view state to restore on the next draw (`pending`, from the other
@@ -292,9 +293,8 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     if (!w.base || !w.view) return;
     const s = mpp(), dim = size(), ppm = 1 / s;
     const obstacles = mapObstacles(w.model, w.view, ppm, w.selected), covers = overlayBoxes(dim);
-    const shown = basemapNames(w.base.names, w.view, dim, {
-      obstacles, covers, lines: w.rideLines, dots: rideStopBoxes(w.model?.stops ?? [], w.stopsShown, w.view, ppm),
-    });
+    const ride = { lines: w.rideLines, dots: rideStopBoxes(w.model?.stops ?? [], w.stopsShown, w.view, ppm) };
+    const shown = basemapNames(w.base.names, w.view, dim, { obstacles, covers, ...ride });
     // A name may be drawn off its point (`dx`, `dy` in px); dataset.x/y stay the point's.
     w.base.marks.forEach((m, i) => {
       const at = shown.get(i);
@@ -302,7 +302,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
       m.removeAttribute('display');
       m.setAttribute('transform', `translate(${Number(m.dataset.x) + at.dx * s} ${Number(m.dataset.y) + at.dy * s}) scale(${s})`);
     });
-    placeShields(dim, s, [...[...shown.values()].map(o => o.box), ...obstacles, ...covers]);
+    placeShields(dim, s, { taken: [...[...shown.values()].map(o => o.box), ...obstacles, ...covers], ...ride });
   }
   // The buttons and the title over the map, in the SVG's px: names and shields keep off them. Measured again
   // after a drawing, a resize, or a button shown or hidden, not on every frame.
@@ -318,7 +318,7 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
     }
     return overlays.boxes;
   }
-  function placeShields(dim, s, taken) {
+  function placeShields(dim, s, off) {
     const { roads, shields, highways, highwayMarks } = w.base;
     // A mark at (x, y) meters, or hidden (`at` null).
     const put = (m, at) => {
@@ -327,12 +327,12 @@ export function mapWidget({ label, interactive = false, pan = interactive, focus
       m.dataset.x = at.x; m.dataset.y = at.y;
       m.setAttribute('transform', `translate(${at.x} ${at.y}) scale(${s})`);
     };
-    w.shieldAt = roadShields(roads, w.view, dim, { taken, kept: w.shieldAt });
+    w.shieldAt = roadShields(roads, w.view, dim, { ...off, kept: w.shieldAt });
     roads.forEach((r, k) => {
       const i = w.shieldAt.get(r.n);
       put(shields[k], i == null ? null : { x: r.xy[2 * i], y: r.xy[2 * i + 1] });
     });
-    w.highwayAt = highwayShields(highways, roads, w.shieldAt, w.view, dim, { taken, kept: w.highwayAt });
+    w.highwayAt = highwayShields(highways, roads, w.shieldAt, w.view, dim, { ...off, kept: w.highwayAt });
     highways.forEach((h, k) => {
       const m = highwayMarks[k], at = w.highwayAt.get(h.id);
       put(m, at && { x: at.x + at.dx * s, y: at.y });
