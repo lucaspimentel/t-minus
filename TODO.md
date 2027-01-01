@@ -45,11 +45,25 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 
 ## Setup bugs (2027-01-01, found in a code review with slowed MBTA answers)
 
-- "Add return trip" on a slow connection, then Cancel before it loads: the return trip should still
-  open afterwards (from reading the code, not reproduced). `addReturnTrip` in `setup.js` sets
-  `editing` after its `await`s without checking that the same trip is still open. Likely fix:
-  return there if `editing` is no longer the trip it started from, with a browser spec that holds
-  the `/stops` answers (`holdAnswers` in `setup.spec.js`).
+All need slow MBTA answers; each is an async continuation in `setup.js` that doesn't check what is
+open now. Reproduced by running `setup.js` on a fake DOM. Browser specs can hold the answers with
+`holdAnswers` (`setup.spec.js`).
+
+- Cancel during Save's "Checking stops…": says "Edits discarded" and throws (`saveTrip` uses `editing`
+  after `checkAndPersist`), but the edit is saved anyway; with another trip opened meanwhile, its
+  editor closes or shows the first trip's errors. Fix for the throws: keep `const ed = editing`, and
+  after `busy = false` return with a render if `editing !== ed`. To decide: disable Cancel while
+  checking, or have Cancel stop the save (check again before `persist`).
+- Closing setup while stop names load, then reopening it: the old view's `loadNames().then(render)`
+  draws over the new one and can replace an open editor. Fix: a `closed` flag set in `close()`,
+  checked first in `render`.
+- A route picked, then Back before its stops load: twice throws (`chooseRoute` sets `picker.error` on
+  null); once, in a new leg, the picker later jumps from "Add a leg" to "Where do you get off?".
+  Fix: in `chooseRoute`, keep the picker it opened and stop after the `await` (and in the `catch`)
+  if `picker` is another one.
+- A closed leg picker's "nearby" answer lands in the picker open now (the planner's "From", or
+  another trip's new leg): `done` in `openPicker` checks only `legIdx == null`. Fix (not tried):
+  remember which previous leg the picker's nearby is for, and compare it in `done`.
 
 ## iOS app (see `IOS.md`)
 

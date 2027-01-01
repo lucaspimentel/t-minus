@@ -925,6 +925,7 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
         }
       }
     } catch { /* offline: keep the reversed ids; Save's stop check reports them */ }
+    if (editing !== ed || picker) return; // canceled, saved, or a leg opened while it loaded
     // A name from the stops is suggested again from the reversed (maybe replaced) stops. Checked
     // only now: the suggestion to compare with needs the stop lists loaded above.
     if (!form.name.trim() || form.name === ed.suggested || form.name === stopSuggestion(form)) back.name = '';

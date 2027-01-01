@@ -28,7 +28,7 @@ async function startFirstTrip(page) {
   await button(page, 'Build it by hand').click();
 }
 
-// Holds the MBTA's answers to `path` until the returned function is called; `asked` counts them.
+// Holds the MBTA's answers to `path` until `release()`; `asked` counts them.
 async function holdAnswers(page, path) {
   let release;
   const released = new Promise(r => { release = r; });
@@ -468,6 +468,39 @@ test('Add return trip before the stop names load: the name is still suggested fr
   stops.release();
   await expect(setup(page).locator('.setup-head b')).toHaveText('New trip');
   await expect(setup(page).getByLabel('Trip name')).toHaveValue('Washington St @ Oak Grove Station → Main St @ South St');
+});
+
+// Every stop list (132 and Orange, both directions) is kept on the phone, so addReturnTrip has continued.
+async function stopsLoaded(page) {
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('t-minus:stops:')).length)).toBe(4);
+  await page.evaluate(() => new Promise(r => setTimeout(r)));
+}
+
+test('Add return trip, then Cancel before the stops load: the return trip does not open', async ({ page }) => {
+  await openApp(page, { time: '07:00' });
+  const stops = await holdAnswers(page, '/stops');
+  await page.locator('#open-setup').click();
+  await setup(page).locator('.trip-row .item').first().click();
+  await button(page, 'Add return trip').click();
+  await button(page, 'Cancel').click();
+  await expect(setup(page).locator('.trip-row')).toHaveCount(2);
+  stops.release();
+  await stopsLoaded(page);
+  await expect(setup(page).locator('.trip-row')).toHaveCount(2);
+});
+
+test('Add return trip, then a leg opened before the stops load: the picker stays on the original trip', async ({ page }) => {
+  await openApp(page, { time: '07:00' });
+  const stops = await holdAnswers(page, '/stops');
+  await page.locator('#open-setup').click();
+  await setup(page).locator('.trip-row .item').first().click();
+  await button(page, 'Add return trip').click();
+  await setup(page).getByRole('button', { name: 'Change leg 1' }).click();
+  stops.release();
+  await stopsLoaded(page);
+  await button(page, 'Back').click();
+  await expect(setup(page).locator('.setup-head b')).toHaveText('Edit trip');
+  await expect(setup(page).getByLabel('Trip name')).toHaveValue('Home to office');
 });
 
 test('the last trip can be deleted: settings stay, Done shows the empty main screen, setup reopens as first run', async ({ page }) => {
