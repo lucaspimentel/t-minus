@@ -35,29 +35,33 @@ test('↻ polls the map\'s vehicles once per leg, and the vehicle moves', async 
   mbta.scenario.vehicles[0] = vehicleAt('inside', '132in-0612', 20);
   await refreshBtn(page).click();
   await tick(page, 100);
-  expect(vehicleHits(mbta).length).toBe(before + 2); // the 132 and the Orange Line
+  await expect.poll(() => vehicleHits(mbta).length).toBe(before + 2); // the 132 and the Orange Line
   await expect.poll(() => page.locator('.main-map-item [data-vehicle="inside"]').getAttribute('transform')).not.toBe(was);
 });
 
 test('↻ within 5 s of a poll sends no vehicle request', async ({ page }) => {
   const mbta = await open(page);
   const before = vehicleHits(mbta).length;
+  const schedules = () => mbta.hits.filter(h => h.path === '/schedules').length;
+  const was = schedules();
   await refreshBtn(page).click();
   await tick(page, 100);
-  expect(mbta.hits.some(h => h.path === '/schedules')).toBe(true); // the data did refresh
+  await expect.poll(schedules).toBeGreaterThan(was); // the data did refresh
   expect(vehicleHits(mbta).length).toBe(before);
 });
 
 test('a ↻ poll restarts the 10 s timer', async ({ page }) => {
   const mbta = await open(page);
   await tick(page, 6000);
+  const before = vehicleHits(mbta).length;
   await refreshBtn(page).click();
   await tick(page, 100);
-  const after = vehicleHits(mbta).length;
+  await expect.poll(() => vehicleHits(mbta).length).toBe(before + 2);
+  const after = before + 2;
   await tick(page, 9000); // the old timer would have fired here
   expect(vehicleHits(mbta).length).toBe(after);
   await tick(page, 2000);
-  expect(vehicleHits(mbta).length).toBe(after + 2);
+  await expect.poll(() => vehicleHits(mbta).length).toBe(after + 2);
 });
 
 test('↻ keeps spinning until the vehicles answer', async ({ page }) => {
@@ -95,7 +99,7 @@ test('a pull-to-refresh polls the vehicles too', async ({ page }) => {
   const release = await drag(page, [200, row.y + 10], 200);
   await release();
   await tick(page, 200);
-  expect(vehicleHits(mbta).length).toBe(before + 2);
+  await expect.poll(() => vehicleHits(mbta).length).toBe(before + 2);
 });
 
 test('a failed vehicle poll adds an amber note and Retry; the next good poll clears it', async ({ page }) => {
@@ -160,8 +164,8 @@ test('Retry with only the map note showing refreshes the data and the vehicles a
   mbta.hits.length = 0; // a failed poll isn't cached: no 5 s wait
   await page.locator('#retry').click();
   await tick(page, 200);
-  expect(mbta.hits.some(h => h.path === '/predictions')).toBe(true);
-  expect(mbta.hits.some(h => h.path === '/schedules')).toBe(true);
-  expect(vehicleHits(mbta)).toHaveLength(2);
+  await expect.poll(() => mbta.hits.some(h => h.path === '/predictions')).toBe(true);
+  await expect.poll(() => mbta.hits.some(h => h.path === '/schedules')).toBe(true);
+  await expect.poll(() => vehicleHits(mbta)).toHaveLength(2);
   await expect(statusText(page)).not.toContainText('Map:');
 });

@@ -75,6 +75,9 @@ export async function openApp(page, { time = '07:00', date = MONDAY, config = CO
 // A trip of `commute()` the MBTA marks cancelled at both its stops (`patch`: other fields on top).
 export const cancelTrip = (t, patch = {}) => Object.assign(t, { live: true, cancelled: t.route === 'Orange' ? ['70036', '70022'] : ['25996', '5991'], ...patch });
 export const tripOf = (scenario, id) => scenario.trips.find(t => t.id === id);
+// How many of the bell's reminders the page keeps: 1 once its POST /reminders was sent and answered
+// ("Tracking" shows at the tap, before the request). For `expect.poll` (no Playwright import here).
+export const remindersStored = page => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('t-minus:reminders') ?? '{}')).length);
 // A belled ride cancelled earlier, as the page keeps it (core.js cancelledEntry); a reload keeps its changes.
 export const seedCancelled = (page, dep) => page.addInitScript(dep => {
   if (sessionStorage.getItem('seeded')) return;

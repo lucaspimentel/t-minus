@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   shapesQuery, decodePolyline, trimShapesDoc, pickPattern, projector, nearestOnPath, pointAtAlong, headingAtAlong, pathKey, trimPath, splitPath, isBusRoute, vehiclesOnStretch, pathHeading, zoomedOut, vehicleShown, ownVehicles, ZOOMED_OUT,
   fitView, viewLimits, areaRect, insideReach, wholeView, easeView, easeOut, nextFollowLevel, viewAt,
-  VEHICLE_GLIDE_MS, VEHICLE_GLIDE_MAX_METERS, vehicleGlide, glideAt, viewShiftPx, FOLLOW_SPANS, zoomView, panView, routeMapModel, mapPoint, stopListStretch, encodePolyline, basemapLayers, basemapNames, rideLines, rideStopBoxes, nameBox, nameBoxAt, shieldWidth, shieldBox, mapObstacles, roadShields, stopsToShow, proxyRequestError, distanceMeters,
+  VEHICLE_GLIDE_MS, VEHICLE_GLIDE_MAX_METERS, vehicleGlide, glideAt, viewShiftPx, FOLLOW_SPANS, zoomView, panView, routeMapModel, mapPoint, stopListStretch, encodePolyline, basemapLayers, basemapNames, rideLines, rideStopBoxes, nameBox, nameBoxAt, shieldWidth, shieldBox, mapObstacles, roadShields, highwayBox, highwayShields, stopsToShow, proxyRequestError, distanceMeters,
   placeLabel, PIN_BOX, PIN_LABEL_X, vehicleRouteLabel, ME_MIN, mapFits, firstFit, fitChoice, fitTap, sameView,
   TAP_SLOP_PX, DOUBLE_TAP_MS, DOUBLE_TAP_PX, TAP_ZOOM, TWO_FINGER_TAP_MS, doubleTap, twoFingerTap, wheelZoom,
   rideMarker, GPS_MAX_ACCURACY_METERS, RIDE_GPS_MAX_AGE_MS, RIDE_GPS_LINE_METERS, RIDE_GPS_VEHICLE_METERS, RIDE_GPS_HOLD_MS,
@@ -809,6 +809,7 @@ test('basemapLayers: a shield candidate is the same place whatever the map\'s or
   for (const i of [0, 200, ra.xy.length / 2 - 1]) assert.ok(distanceMeters(at(ra, a, i), at(rb, b, i)) < 1);
 });
 
+const boxesApart = (a, b) => a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0;
 test('roadShields: one per road nearest the middle, kept through a pan, moved when hidden or covered, off names and each other', () => {
   const size = { width: 300, height: 600 };
   const view = (w, cx = 0, cy = 0) => ({ x: cx - w / 2, y: cy - w, w, h: w * 2 });
@@ -836,7 +837,7 @@ test('roadShields: one per road nearest the middle, kept through a pan, moved wh
   // Two roads crossing at the middle: both shown, apart; the kept one keeps the spot.
   const both = roadsOf([NS, EW]);
   const box = (m, r) => shieldBox(r.n, (r.xy[2 * m.get(r.n)] - v.x) * 0.1, (r.xy[2 * m.get(r.n) + 1] - v.y) * 0.1);
-  const apart = m => { const [a, b] = both.map(r => box(m, r)); return a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0; };
+  const apart = m => boxesApart(...both.map(r => box(m, r)));
   const m1 = roadShields(both, v, size);
   assert.equal(m1.size, 2);
   assert.ok(apart(m1));
@@ -847,6 +848,293 @@ test('roadShields: one per road nearest the middle, kept through a pan, moved wh
   assert.equal(roadShields(roads, null, size).size, 0);
   assert.equal(roadShields(roads, v, { width: 0, height: 0 }).size, 0);
   assert.deepEqual([shieldWidth('93'), shieldWidth('495')], [19, 24]);
+});
+
+// The other highways (2026-12-30): the base map's `highways` and their shields.
+const layersOf = (roads, highways, o = { lat: 42.4, lon: -71.07 }) => basemapLayers({ v: 1, box: [-71.2, 42.3, -70.9, 42.5], roads, highways }, o);
+const HW_SIZE = { width: 300, height: 600 };
+const hwView = (w, cx = 0, cy = 0) => ({ x: cx - w / 2, y: cy - w, w, h: w * 2 });
+const north = (lon, from = 42.35, to = 42.45) => roadLine([[from, lon], [to, lon]]);
+// A shield's box (px) as highwayShields answered it.
+const hwBox = (h, at, v, width = HW_SIZE.width) => highwayBox(h, (at.x - v.x) * width / v.w + at.dx, (at.y - v.y) * width / v.w);
+const roadBox = (r, i, v, width = HW_SIZE.width) => shieldBox(r.n, (r.xy[2 * i] - v.x) * width / v.w, (r.xy[2 * i + 1] - v.y) * width / v.w);
+// The drawn lines of a base map's entries as segments in map meters, and whether one has a point
+// in a box (px).
+const segmentsOf = (list, o) => {
+  const proj = projector(o.lat, o.lon);
+  return list.flatMap(r => r.p).flatMap(enc => {
+    const pts = decodePolyline(enc).map(p => proj.toXY(p));
+    return pts.slice(1).map((b, i) => [pts[i], b]);
+  });
+};
+function crosses(segments, box, v, width = HW_SIZE.width) {
+  const ppm = width / v.w, x0 = v.x + box.x0 / ppm, x1 = v.x + box.x1 / ppm, y0 = v.y + box.y0 / ppm, y1 = v.y + box.y1 / ppm;
+  return segments.some(([a, b]) => {
+    if (Math.max(a.x, b.x) < x0 || Math.min(a.x, b.x) > x1 || Math.max(a.y, b.y) < y0 || Math.min(a.y, b.y) > y1) return false;
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[a.x - b.x, a.x - x0], [b.x - a.x, x1 - a.x], [a.y - b.y, a.y - y0], [b.y - a.y, y1 - a.y]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      if (p < 0) t0 = Math.max(t0, q / p); else t1 = Math.min(t1, q / p);
+    }
+    return t0 <= t1;
+  });
+}
+
+test('basemapLayers: highways by type and number; bad entries, a garbled shared stretch and older files', () => {
+  const p = [north(-71.06)];
+  const bad = [null, { n: 3, k: 'u', p }, { n: '3A', k: 'u', p }, { n: '1234', k: 's', p }, { n: '9', k: 'i', p }, { n: '9', p }, { n: '9', k: 's', p: 'x' }, { n: '9', k: 's', p: [7, '', roadLine([[42.4, -71]])] }];
+  const layers = layersOf([NS], [...bad, { n: '3', k: 'u', p }, { n: '3', k: 's', p }, { n: '3', k: 'u', p }]);
+  assert.deepEqual(layers.highways.map(h => [h.id, h.n, h.kind, h.beside]), [['u3', '3', 'us', null], ['s3', '3', 'state', null]]);
+  assert.match(layers.highways[0].d, /^M821 -?\d+L821 -?\d+$/);
+  assert.equal(layers.highways[0].clear.length, layers.highways[0].xy.length / 2);
+  // A shared stretch with an unknown road, no lines or garbled ones: the highway stays, unpaired.
+  for (const shared of [7, 'x', {}, { n: '95', p }, { n: '93' }, { n: '93', p: 'x' }, { n: '93', p: [null, ''] }]) {
+    const [h] = layersOf([NS], [{ n: '128', k: 's', p, shared }]).highways;
+    assert.deepEqual([h.id, h.beside], ['s128', null], JSON.stringify(shared));
+  }
+  const [h] = layersOf([NS], [{ n: '128', k: 's', p, shared: { n: '93', p: [north(-71.07, 42.39, 42.41)] } }]).highways;
+  assert.equal(h.beside.n, '93');
+  const on = [...h.beside.on];
+  assert.ok(on.filter(Boolean).length >= 20 && on.filter(Boolean).length <= 25, `${on.filter(Boolean).length}`);
+  assert.deepEqual([on[0], on[56], on.at(-1)], [0, 1, 0]);
+  // Without interstates everything is clear.
+  assert.ok(layersOf(undefined, [{ n: '2', k: 's', p }]).highways[0].clear.every(d => d === Infinity));
+  assert.deepEqual(layersOf([NS], undefined).highways, []);
+  const garbled = layersOf([NS], 'x');
+  assert.deepEqual([garbled.highways, garbled.roads.map(r => r.n)], [[], ['93']]);
+});
+
+test('basemapLayers: a highway candidate\'s distance to the nearest interstate', () => {
+  const [h] = layersOf([NS], [{ n: '2', k: 's', p: [roadLine([[42.4, -71.07], [42.4, -71.05]])] }]).highways;
+  assert.ok(h.clear[0] < 1);
+  assert.ok(Math.abs(h.clear[10] - 1000) < 2, `${h.clear[10]}`);
+  const [c] = layersOf([NS], [{ n: '2', k: 's', p: EW.p }]).highways;
+  assert.ok(Math.min(...c.clear) <= 50);
+  assert.ok(Math.abs(c.clear[0] - 4108) < 30, `${c.clear[0]}`);
+});
+
+test('highwayShields: two 3s, off the interstate, kept through a pan, moved when covered, off names and each other', () => {
+  const o = { lat: 42.4, lon: -71.07 }, v = hwView(3000); // 0.1 px/m, 6 km tall
+  const none = new Map();
+  const threes = layersOf([], [{ n: '3', k: 'u', p: [north(-71.078)] }, { n: '3', k: 's', p: [north(-71.062)] }]).highways;
+  const both = highwayShields(threes, [], none, v, HW_SIZE);
+  assert.deepEqual([...both.keys()], ['u3', 's3']);
+  assert.ok(boxesApart(hwBox(threes[0], both.get('u3'), v), hwBox(threes[1], both.get('s3'), v)));
+  assert.deepEqual([both.get('u3').dx, both.get('u3').side], [0, null]);
+  // Crossing an interstate at the middle: beside the line, not on it.
+  const layers = layersOf([NS], [{ n: '2', k: 's', p: EW.p }], o), [h] = layers.highways;
+  const roadAt = roadShields(layers.roads, v, HW_SIZE);
+  const first = highwayShields(layers.highways, layers.roads, roadAt, v, HW_SIZE);
+  const box = hwBox(h, first.get('s2'), v);
+  assert.ok(!crosses(segmentsOf([NS], o), box, v), JSON.stringify(box));
+  assert.ok(Math.abs((box.x0 + box.x1) / 2 - 150) < 40);
+  assert.ok(boxesApart(box, roadBox(layers.roads[0], roadAt.get('93'), v)));
+  // Only the crossing in view: none.
+  const stub = layersOf([NS], [{ n: '2', k: 's', p: [roadLine([[42.4, -71.071], [42.4, -71.069]])] }]);
+  assert.equal(highwayShields(stub.highways, stub.roads, new Map(), v, HW_SIZE).size, 0);
+  // Kept through a pan; moved when covered; all covered or out of view, none.
+  const pan = hwView(3000, 500, 0);
+  assert.deepEqual(highwayShields(layers.highways, layers.roads, roadShields(layers.roads, pan, HW_SIZE, { kept: roadAt }), pan, HW_SIZE, { kept: first }).get('s2'), first.get('s2'));
+  assert.notDeepEqual(highwayShields(layers.highways, layers.roads, roadAt, pan, HW_SIZE).get('s2'), first.get('s2'));
+  const name = { x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1 };
+  const moved = highwayShields(layers.highways, layers.roads, roadAt, v, HW_SIZE, { taken: [name], kept: first });
+  assert.notEqual(moved.get('s2').i, first.get('s2').i);
+  assert.ok(boxesApart(hwBox(h, moved.get('s2'), v), name));
+  assert.equal(highwayShields(layers.highways, layers.roads, roadAt, v, HW_SIZE, { taken: [{ x0: 0, x1: 300, y0: 0, y1: 600 }], kept: first }).size, 0);
+  assert.equal(highwayShields(layers.highways, layers.roads, new Map(), hwView(3000, 0, 9000), HW_SIZE, { kept: first }).size, 0);
+  // A kept index the file no longer has is ignored.
+  assert.deepEqual(highwayShields(layers.highways, layers.roads, roadAt, v, HW_SIZE, { kept: new Map([['s2', { side: null, i: 9999 }]]) }), first);
+  assert.equal(highwayShields(layers.highways, layers.roads, roadAt, null, HW_SIZE).size, 0);
+  assert.equal(highwayShields(layers.highways, layers.roads, roadAt, v, { width: 0, height: 0 }).size, 0);
+  assert.deepEqual(highwayBox({ kind: 'us', n: '3' }, 0, 0), shieldBox('3', 0, 0));
+  assert.deepEqual(highwayBox({ kind: 'state', n: '128' }, 0, 0), { x0: -13, x1: 13, y0: -8.5, y1: 8.5 });
+});
+
+test('highwayShields: 128 beside the 95 shield on their shared stretch, else on its own line', () => {
+  const I95 = { n: '95', p: NS.p };
+  const layers = layersOf([I95], [{ n: '128', k: 's', p: [north(-71.06, 42.39, 42.41)], shared: { n: '95', p: [north(-71.07, 42.38, 42.42)] } }]);
+  const { roads, highways } = layers, [r] = roads, [h] = highways, v = hwView(3000);
+  const roadAt = roadShields(roads, v, HW_SIZE), j = roadAt.get('95');
+  const at = (opts = {}, shields = roadAt, view = v) => highwayShields(highways, roads, shields, view, HW_SIZE, opts).get('s128');
+  const beside = (a, side) => {
+    assert.deepEqual([a.side, a.x, a.y, a.i], [side, r.xy[2 * a.i], r.xy[2 * a.i + 1], a.i]);
+    assert.equal(a.dx, side === 'right' ? 26.5 : -26.5);
+  };
+  const own = a => assert.deepEqual([a.side, a.dx, Math.round(a.x)], [null, 0, 821]);
+  const right = at();
+  beside(right, 'right');
+  assert.equal(right.i, j);
+  assert.ok(boxesApart(hwBox(h, right, v), roadBox(r, j, v)));
+  // The right side covered: left, and it stays left once the right frees up.
+  const onRight = { x0: 185, x1: 200, y0: 290, y1: 310 };
+  const left = at({ taken: [onRight], kept: new Map([['s128', right]]) });
+  beside(left, 'left');
+  beside(at({ kept: new Map([['s128', left]]) }), 'left');
+  // The 95 shield on another candidate of the stretch: right again.
+  beside(at({ kept: new Map([['s128', left]]) }, new Map([['95', j + 5]])), 'right');
+  // Off the shared stretch, hidden, or no room on either side: its own line.
+  const north95 = r.xy.length / 2 - 20;
+  assert.equal(h.beside.on[north95], 0);
+  own(at({ kept: new Map([['s128', right]]) }, new Map([['95', north95]])));
+  own(at({}, new Map()));
+  // In view, but past the end of the shared stretch: not beside it.
+  assert.equal(h.beside.on[j + 25], 0);
+  own(at({}, new Map([['95', j + 25]])));
+  // A kept pair's candidate is the 95's: it isn't taken for a spot of 128's own line.
+  assert.deepEqual(at({ kept: new Map([['s128', { ...right, i: 3 }]]) }, new Map()), at({}, new Map()));
+  const onLeft = { x0: 100, x1: 115, y0: 290, y1: 310 };
+  const spot = at({ taken: [onRight, onLeft] });
+  own(spot);
+  // The pair wins over a kept spot of its own.
+  beside(at({ kept: new Map([['s128', spot]]) }), 'right');
+  // Its own line out of view too: hidden.
+  const narrow = hwView(1000), narrowAt = roadShields(roads, narrow, HW_SIZE);
+  beside(at({}, narrowAt, narrow), 'right');
+  assert.equal(at({ taken: [{ x0: 185, x1: 200, y0: 290, y1: 310 }, onLeft] }, narrowAt, narrow), undefined);
+});
+
+test('highwayShields: the committed base map, over centers and zooms', async () => {
+  const { readFileSync } = await import('node:fs');
+  const base = JSON.parse(readFileSync(new URL('../basemap.json', import.meta.url), 'utf8'));
+  const o = { lat: 42.4, lon: -71.07 }, proj = projector(o.lat, o.lon);
+  const layers = basemapLayers(base, o), { roads, highways } = layers;
+  const without = basemapLayers({ ...base, highways: undefined }, o);
+  const segments = segmentsOf(base.roads, o);
+  const size = { width: 340, height: 700 };
+  const seen = new Set();
+  let paired = 0;
+  for (const km of [3, 10, 28, 60, 150]) {
+    for (let lat = 41.7; lat <= 42.75; lat += 0.15) {
+      for (let lon = -72.1; lon <= -70.6; lon += 0.15) {
+        const c = proj.toXY({ lat, lon }), w = km * 1000, v = { x: c.x - w / 2, y: c.y - w * size.height / size.width / 2, w };
+        const roadAt = roadShields(roads, v, size);
+        assert.deepEqual(roadAt, roadShields(without.roads, v, size));
+        const shields = highwayShields(highways, roads, roadAt, v, size);
+        const boxes = [...roadAt].map(([n, i]) => roadBox(roads.find(r => r.n === n), i, v, size.width));
+        for (const [id, at] of shields) {
+          const h = highways.find(x => x.id === id), box = hwBox(h, at, v, size.width);
+          seen.add(id);
+          if (at.side) paired++;
+          else assert.ok(!crosses(segments, box, v, size.width), `${id} on an interstate at ${lat},${lon} ${km} km`);
+          assert.ok(boxes.every(b => boxesApart(b, box)), `${id} overlaps at ${lat},${lon} ${km} km`);
+          boxes.push(box);
+        }
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['s128', 's2', 's24', 's3', 'u1', 'u3']);
+  assert.ok(paired > 0);
+});
+
+// The shields keep off the part of the trip you ride (2027-01-01). Legs in meters from the map's
+// middle, in the 3 km view (0.1 px/m); 4.5 px: half the ridden line's 5 px and the 2 px gap.
+const rideOf = (...legs) => ({ lines: rideLines({ legs: legs.map(([pts, more]) => ({ path: pts.map(([x, y]) => ({ x, y })), ...more })) }) });
+const upDown = (x, more) => [[[x, -9000], [x, 9000]], more];
+const leftRight = (y, more) => [[[-9000, y], [9000, y]], more];
+// Whether a box (px) is within reach of the ridden line.
+const onRide = ({ lines }, { x0, x1, y0, y1 }, v, width = HW_SIZE.width) => crosses(lines.flatMap(l => l.pts.slice(1).map((p, i) => [l.pts[i], p])),
+  { x0: x0 - 4.5, x1: x1 + 4.5, y0: y0 - 4.5, y1: y1 + 4.5 }, v, width);
+
+test('roadShields: off the line you ride and its drawn stops; on a bus line\'s faded ends; no trip line, as before', () => {
+  const v = hwView(3000), roads = roadsOf([NS]), [r] = roads;
+  const at = (opts = {}) => roadShields(roads, v, HW_SIZE, opts);
+  const first = at(), middle = first.get('93');
+  // Across the road at the middle: the nearest spot clear of it, a kept one too.
+  const ride = rideOf(leftRight(0)), moved = at(ride), i = moved.get('93');
+  assert.ok(onRide(ride, roadBox(r, middle, v), v));
+  assert.ok(!onRide(ride, roadBox(r, i, v), v));
+  const far = k => Math.abs(r.xy[2 * k + 1]);
+  for (let k = 0; k < r.xy.length / 2; k++) if (far(k) < far(i)) assert.ok(onRide(ride, roadBox(r, k, v), v), `${k}`);
+  assert.deepEqual(at({ ...ride, kept: first }), moved);
+  // A kept spot that is clear stays, though not the nearest to the middle.
+  const kept = new Map([['93', middle + 10]]);
+  assert.deepEqual(at({ ...ride, kept }), kept);
+  // A finished leg counts (drawn faded); a bus line's ends don't (`off`).
+  assert.deepEqual(at(rideOf(leftRight(0, { faded: true }))), moved);
+  assert.deepEqual(at(rideOf(leftRight(0, { off: true }))), first);
+  // Along the road: hidden, kept or not; back once the line is gone.
+  assert.equal(at(rideOf(upDown(0))).size, 0);
+  assert.equal(at({ ...rideOf(upDown(0)), kept: first }).size, 0);
+  // A drawn stop of the ride, 2 px clear; not a hidden one, nor one on a faded end.
+  const stop = { x: 0, y: 0, major: false, off: false };
+  const dots = (st, shown = new Set([0])) => ({ dots: rideStopBoxes([st], shown, v, 0.1) });
+  const off = roadBox(r, at({ ...dots(stop), kept: first }).get('93'), v);
+  assert.ok(off.y1 <= 293 || off.y0 >= 307, JSON.stringify(off));
+  assert.deepEqual(at(dots(stop, new Set())), first);
+  assert.deepEqual(at(dots({ ...stop, off: true })), first);
+  // No trip.
+  assert.deepEqual(at({ lines: rideLines(null), dots: [] }), first);
+});
+
+test('highwayShields: off the line you ride and its drawn stops; on a bus line\'s faded ends; no trip line, as before', () => {
+  const v = hwView(3000), { roads, highways } = layersOf([NS], [{ n: '2', k: 's', p: EW.p }]), [h] = highways;
+  const roadAt = roadShields(roads, v, HW_SIZE);
+  const at = (opts = {}) => highwayShields(highways, roads, roadAt, v, HW_SIZE, opts);
+  const first = at(), box = hwBox(h, first.get('s2'), v), x = first.get('s2').x;
+  const ride = rideOf(upDown(x));
+  assert.ok(onRide(ride, box, v));
+  for (const kept of [new Map(), first]) {
+    const moved = at({ ...ride, kept }).get('s2');
+    assert.ok(!onRide(ride, hwBox(h, moved, v), v));
+    assert.equal(moved.side, null);
+  }
+  const clear = new Map([['s2', at(ride).get('s2')]]);
+  assert.deepEqual(at({ kept: clear }), clear); // stays once the line is gone
+  assert.deepEqual(at(rideOf(upDown(x, { off: true }))), first);
+  assert.equal(at({ ...rideOf(leftRight(first.get('s2').y)), kept: first }).size, 0); // along it
+  const dots = rideStopBoxes([{ x, y: first.get('s2').y }], new Set([0]), v, 0.1);
+  assert.ok(boxesApart(hwBox(h, at({ dots, kept: first }).get('s2'), v), dots[0]));
+  assert.deepEqual(at({ lines: [], dots: [] }), first);
+});
+
+test('highwayShields: 128 beside the 95 off the line you ride: right, else left, else its own road, else hidden; the 95 stays', () => {
+  const I95 = { n: '95', p: NS.p }, v = hwView(3000);
+  const { roads, highways } = layersOf([I95], [{ n: '128', k: 's', p: [north(-71.06)], shared: { n: '95', p: [north(-71.07)] } }]);
+  const [r] = roads, [h] = highways, free = roadShields(roads, v, HW_SIZE), none = new Map();
+  // Lines 265 m (26.5 px) right and left of the 95: through 128's two spots beside it, clear of the
+  // 95's. 128's own road is 821 m right.
+  const right = upDown(265), left = upDown(-265), own = upDown(821);
+  const place = (legs, kept = none, dots = []) => {
+    const ride = { ...rideOf(...legs), dots }, roadAt = roadShields(roads, v, HW_SIZE, { ...ride, kept: free });
+    assert.deepEqual(roadAt, free); // never moves for 128
+    const at = highwayShields(highways, roads, roadAt, v, HW_SIZE, { ...ride, kept }).get('s128');
+    if (at) assert.ok(!onRide(ride, hwBox(h, at, v), v));
+    return at;
+  };
+  const beside = place([]);
+  assert.equal(beside.side, 'right');
+  assert.equal(place([right]).side, 'left');
+  assert.equal(place([right], new Map([['s128', beside]])).side, 'left'); // a kept side that's covered
+  assert.equal(place([left], new Map([['s128', place([right])]])).side, 'right');
+  const alone = place([right, left]);
+  assert.deepEqual([alone.side, Math.round(alone.x)], [null, 821]);
+  assert.equal(place([right, left, own]), undefined);
+  assert.equal(place([upDown(265, { off: true })]).side, 'right'); // a faded end
+  const stop = { x: 265, y: r.xy[2 * free.get('95') + 1] };
+  assert.equal(place([], none, rideStopBoxes([stop], new Set([0]), v, 0.1)).side, 'left');
+});
+
+test('shields on the committed base map: none on a line you ride, along every transit line', async () => {
+  const { readFileSync } = await import('node:fs');
+  const base = JSON.parse(readFileSync(new URL('../basemap.json', import.meta.url), 'utf8'));
+  const o = { lat: 42.4, lon: -71.07 }, proj = projector(o.lat, o.lon), { roads, highways } = basemapLayers(base, o);
+  let changed = 0, shown = 0;
+  for (const line of base.lines) {
+    const paths = line.p.map(e => decodePolyline(e).map(p => proj.toXY(p))), ride = { lines: rideLines({ legs: paths.map(path => ({ path })) }) };
+    const pts = paths.flat(), step = Math.ceil(pts.length / 12);
+    for (const km of [4, 15, 60]) {
+      for (let k = 0; k < pts.length; k += step) {
+        const w = km * 1000, v = { x: pts[k].x - w / 2, y: pts[k].y - w, w, h: w * 2 };
+        const before = roadShields(roads, v, HW_SIZE), roadAt = roadShields(roads, v, HW_SIZE, { ...ride, kept: before });
+        const plain = highwayShields(highways, roads, before, v, HW_SIZE), ours = highwayShields(highways, roads, roadAt, v, HW_SIZE, { ...ride, kept: plain });
+        const boxes = [...roads.filter(r => roadAt.has(r.n)).map(r => roadBox(r, roadAt.get(r.n), v)), ...highways.filter(h => ours.has(h.id)).map(h => hwBox(h, ours.get(h.id), v))];
+        for (const b of boxes) assert.ok(!onRide(ride, b, v), `${line.k} ${line.c} ${km} km ${k}`);
+        shown += boxes.length;
+        for (const [n, i] of before) if (roadAt.get(n) !== i) changed++; else assert.ok(!onRide(ride, roadBox(roads.find(r => r.n === n), i, v), v));
+      }
+    }
+  }
+  assert.ok(changed > 50 && shown > 200, `${changed} ${shown}`);
 });
 
 test('mapObstacles: main stops, the selected stop and pins, with their labels', () => {

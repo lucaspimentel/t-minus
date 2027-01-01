@@ -137,7 +137,7 @@ test('tracking another trip while riding asks first; Replace ends the ride and t
   await expect.poll(() => deletes(server)).toEqual(['/rides/ride1']);
   expect(await tracked(page)).toEqual(['office']);
   expect((await stored(page, 'en-route')).office.bell).toBe(true);
-  await expect.poll(async () => Object.keys(await stored(page, 'reminders')).map(k => k.split('/')[0])).toEqual(['office']);
+  await expect.poll(async () => Object.keys(await stored(page, 'reminders') ?? {}).map(k => k.split('/')[0])).toEqual(['office']);
   expect(calls(server, 'POST', '/reminders')).toHaveLength(1);
 });
 
@@ -205,7 +205,7 @@ test('the text says where you are: on the way to the stop, at the stop', async (
 test('no dialog: the other trip only belled (its bell and reminder go)', async ({ page }) => {
   const server = await start(page);
   await track(page);
-  await expect.poll(async () => Object.keys(await stored(page, 'reminders')).length).toBe(1);
+  await expect.poll(async () => Object.keys(await stored(page, 'reminders') ?? {}).length).toBe(1);
   await select(page, 1);
   await inBar(page, 'At the stop');
   await expect(dialog(page)).toBeHidden();
@@ -464,7 +464,7 @@ test('picking another trip while the ride is being posted: kept', async ({ page 
 test('a server bell whose DELETE is still queued is not adopted again', async ({ page }) => {
   const server = await start(page);
   await track(page);
-  await expect.poll(async () => Object.keys(await stored(page, 'reminders')).length).toBe(1);
+  await expect.poll(async () => Object.keys(await stored(page, 'reminders') ?? {}).length).toBe(1);
   const state = (await stored(page, 'en-route')).home;
   server.failDeletes = true;
   await page.locator('.row.tracked').getByRole('button', { name: 'Tracking' }).click();

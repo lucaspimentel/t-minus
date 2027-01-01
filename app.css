@@ -16,7 +16,7 @@
     --press: rgba(0, 0, 0, .07); /* pressed overlay */
     --map-water: #dbe7f0; --map-land: var(--card); --map-line: var(--border); /* the route map's base map */
     --here: #1a73e8; /* your location on the maps (both themes): the dot, your vehicle at your GPS position */
-    --map-road: #b4bac2; /* interstates (2026-12-23) */
+    --map-road: #b4bac2; /* interstates (2026-12-23) and the other highways */
     --map-green: #e4efdc; /* parks: softer in light, stronger in dark (2026-11-09) */
     --map-water-name: #2f5f86; --map-green-name: #3d6b35; /* the base map's water and park names */
   }
@@ -698,6 +698,10 @@
   .map-road { stroke: var(--map-road); stroke-width: 2; }
   .map-shield path { fill: #3f6296; stroke: var(--card); stroke-width: 1.2; }
   .map-shield text { font-size: 9.5px; font-weight: 700; fill: #fff; text-anchor: middle; }
+  /* The other highways (2026-12-30): thinner lines, white shields, the same in both themes. */
+  .map-road.hwy { stroke-width: 1.5; }
+  .map-shield.us path, .map-shield.state rect { fill: #fff; stroke: #59616c; stroke-width: 1.2; }
+  .map-shield.us text, .map-shield.state text { fill: #22262c; }
   .map-name { fill: var(--muted); fill-opacity: .8; text-anchor: middle; }
   .map-name.town { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
   .map-name.hood { font-size: 10px; font-style: italic; }

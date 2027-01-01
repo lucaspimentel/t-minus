@@ -10,8 +10,8 @@ import {
   reverseTrip, sameLegsAs, newTripId, withTripIds, withoutTripIds, nearestStop, windowLabel, autoBellLabel, AUTO_BELL_DAYS, dayName, withoutArrived, lineLabel, NO_TRIPS_HELP, EXCLUDED_ROUTES,
   autoBellSummary, clampNumber, stepNumber, permissionsSummary, shareNameOk, MAX_DEPARTURE_COUNT,
   scheduleWindow, formatDistance, routeDistances, byDistance, NEARBY_ME_METERS, NEARBY_ME_DEGREES, trimStopsDoc, isStale,
-} from './core.js?v=3ec0048a87';
-import { svgEl, toolIcon } from './ui.js?v=a4198b535a';
+} from './core.js?v=17f17ffde6';
+import { svgEl, toolIcon } from './ui.js?v=977464d865';
 
 const ROUTE_LIMIT = 60;
 const PLACE_MIN_CHARS = 3; // auto-route's place search: the server's minimum
