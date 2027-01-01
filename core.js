@@ -5924,7 +5924,7 @@ function shieldPlacer(view, { width, height }, { taken = [], lines = [], dots = 
 // each other, and off the line you ride and its drawn stops (`lines`, `dots`, as for
 // basemapNames). A shield stays where it was (`kept`, the last answer) while that spot is visible,
 // free and off the ride, so it doesn't slide along the road during a pan; otherwise it goes to the
-// such candidate nearest the view's middle. → Map(n → candidate index), without the roads that
+// clear candidate nearest the view's middle. → Map(n → candidate index), without the roads that
 // have none.
 export function roadShields(roads, view, size, { kept = new Map(), ...off } = {}) {
   const out = new Map();

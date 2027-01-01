@@ -187,10 +187,9 @@ test('vehicles on the legs every 10 s while open, yours outlined; nothing after 
   await expect(svg(page).locator('.map-vehicle.mine')).toHaveCount(1);
   await expect(svg(page).locator('.map-vehicle.mine')).toHaveAttribute('data-vehicle', 'mine');
   await expect(svg(page).locator('.map-vehicle text').first()).toHaveText('132');
-  const first = vehicleHits(mbta).length;
-  expect(first).toBe(base + 2); // one per leg at opening
+  await expect.poll(() => vehicleHits(mbta).length).toBe(base + 2); // one per leg at opening
   await tick(page, 10_000);
-  expect(vehicleHits(mbta).length).toBe(base + 4); // the sheet's only: the main map's wait
+  await expect.poll(() => vehicleHits(mbta).length).toBe(base + 4); // the sheet's only: the main map's wait
   // Route and direction only, never a position.
   for (const h of vehicleHits(mbta)) expect([...h.query.keys()].sort()).toEqual(['fields[vehicle]', 'filter[direction_id]', 'filter[route]']);
   // The bus moves on.
@@ -592,7 +591,9 @@ test('a base map file with garbled highways draws the interstates alone', async 
 test('without the base map the map draws as today; the next opening tries again', async ({ page }) => {
   const served = await serveBase(page, { fail: true });
   await openApp(page, { map: true, time: '07:00', init: DENIED });
+  await expect.poll(() => served.hits).toBe(1); // the main screen's map's, before the sheet asks again
   await openMap(page);
+  await expect.poll(() => served.hits).toBe(2);
   await expect(legs(svg(page))).toHaveCount(2);
   await expect(svg(page).locator('.map-base')).toHaveCount(0);
   await expect(page.locator('#map-credit')).toBeHidden();
@@ -800,13 +801,13 @@ test('the main screen\'s map: above the rows, 26% of the screen, vehicles every 
   await tick(page, 1000);
   const polled = vehicleHits(mbta).length;
   await tick(page, 10_000);
-  expect(vehicleHits(mbta).length).toBe(polled + 2);
+  await expect.poll(() => vehicleHits(mbta).length).toBe(polled + 2);
   const beforeSheet = vehicleHits(mbta).length;
   await openMap(page);
   await expect.poll(() => vehicleHits(mbta).length).toBe(beforeSheet + 2); // the sheet's first poll
   const sheetOpen = vehicleHits(mbta).length;
   await tick(page, 10_000);
-  expect(vehicleHits(mbta).length).toBe(sheetOpen + 2); // the sheet's only
+  await expect.poll(() => vehicleHits(mbta).length).toBe(sheetOpen + 2); // the sheet's only
   await expect(page.locator('#map-credit')).toHaveText('Base map: test credit');
   await closeMap(page);
   await expect(mapSvg(page)).toBeVisible();
@@ -889,7 +890,7 @@ test('in the background: no vehicle polls and no location watch; back: both agai
   await page.evaluate(() => window.setHidden(false));
   await expect.poll(() => page.evaluate(() => window.watches)).toBe(1);
   await tick(page, 10_000);
-  expect(vehicleHits(mbta).length).toBeGreaterThan(hits);
+  await expect.poll(() => vehicleHits(mbta).length).toBeGreaterThan(hits);
 });
 
 test('riding: the map stays above the ride card, the ridden leg faded, fitted to the rest of the ride', async ({ page }) => {
@@ -993,7 +994,7 @@ test('zoomed out with a ride: your vehicle stays, the others hide, polls go on',
   await expect(svg(page).locator('[data-vehicle="inside"]')).toBeHidden();
   const was = vehicleHits(mbta).length;
   await tick(page, 10_000);
-  expect(vehicleHits(mbta).length).toBe(was + 2);
+  await expect.poll(() => vehicleHits(mbta).length).toBe(was + 2);
 });
 
 // A bus leg's whole line (2026-11-09): faded outside your stretch, its other stops as faded dots,
@@ -1321,9 +1322,9 @@ test('a leg\'s other routes: each branch\'s trains on its own line, labeled by l
   await expect(svg(page).locator('.map-stop[aria-label="Kenmore"]')).toHaveCount(1);
   await expect(svg(page).locator('polyline.map-leg.off')).toHaveCount(0);
   // One /vehicles request per leg and poll, as before.
-  expect(vehicleHits(mbta).length).toBe(base + 1);
+  await expect.poll(() => vehicleHits(mbta).length).toBe(base + 1);
   await tick(page, 10_000);
-  expect(vehicleHits(mbta).length).toBe(base + 2);
+  await expect.poll(() => vehicleHits(mbta).length).toBe(base + 2);
   // One shapes request per route and direction, kept across a reload.
   const routesAsked = () => shapeHits(mbta).map(h => h.query.get('filter[route]')).sort();
   expect(routesAsked()).toEqual(['Green-B', 'Green-C', 'Green-D']);

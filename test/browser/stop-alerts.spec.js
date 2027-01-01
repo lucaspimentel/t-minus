@@ -131,7 +131,7 @@ test('opened again: the server is asked for its ride before anything is written 
     localStorage.setItem('t-minus:en-route', JSON.stringify(all));
   });
   await page.reload();
-  await expect.poll(() => calls.some(c => c.method === 'GET')).toBe(true);
+  await expect.poll(() => rideCalls(calls).some(c => c.method === 'GET')).toBe(true);
   await tick(page, 2000);
   expect(rideCalls(calls).map(c => c.method)).toEqual(['POST', 'GET']);
   release();
