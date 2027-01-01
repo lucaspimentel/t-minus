@@ -2,7 +2,8 @@
 // focus kept across the once-a-second redraw, and the screen-reader announcements (#announce).
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute, cancelTrip, seedCancelled, tripOf, openSetupPage, walkSetup, AUTO_BELL_STUB } from './helpers.js';
+import { openApp, tick, tickTo, at, planOptions, expandOption, pickOption, CR_CONFIG, crCommute, commute, cancelTrip, seedCancelled, tripOf, openSetupPage, AUTO_BELL_STUB } from './helpers.js';
+import { walkSetup } from './walk-setup.js';
 
 test.beforeEach(({ page }) => {
   page.on('pageerror', e => { throw e; });

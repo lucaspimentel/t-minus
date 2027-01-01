@@ -5,7 +5,8 @@
 // Every state is reached through the fake MBTA API's scenarios (helpers.js), with an
 // assertion that the state is on screen before it is measured.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding, cancelTrip, seedCancelled, tripOf, openSetupPage, walkSetup, AUTO_BELL_STUB, stubPushServer } from './helpers.js';
+import { openApp, tick, tickTo, at, commute, planOptions, expandOption, pickOption, CR_CONFIG, CONFIG, crCommute, riding, cancelTrip, seedCancelled, tripOf, openSetupPage, AUTO_BELL_STUB, stubPushServer } from './helpers.js';
+import { walkSetup } from './walk-setup.js';
 import { series } from './fake-mbta.js';
 import { expectLayout } from './layout-checks.js';
 
