@@ -907,10 +907,8 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
   // served in the other direction (the stop across the street is), so each stop missing from
   // the new direction's list is replaced by that list's nearest stop.
   async function addReturnTrip() {
-    const { idx, form, suggested } = editing;
+    const ed = editing, { idx, form } = ed;
     const back = tripToForm(reverseTrip(formToTrip(form)));
-    // A name from the stops is suggested again from the reversed (maybe replaced) stops.
-    if (!form.name.trim() || form.name === suggested || form.name === stopSuggestion(form)) back.name = '';
     const replaced = [];
     try {
       for (const leg of back.transit) {
@@ -927,6 +925,9 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
         }
       }
     } catch { /* offline: keep the reversed ids; Save's stop check reports them */ }
+    // A name from the stops is suggested again from the reversed (maybe replaced) stops. Checked
+    // only now: the suggestion to compare with needs the stop lists loaded above.
+    if (!form.name.trim() || form.name === ed.suggested || form.name === stopSuggestion(form)) back.name = '';
     editing = {
       idx: null, insertAt: idx + 1, form: back, initial: null, // a generated draft: Cancel offers Undo
       messages: [info(`Return trip for "${form.name}".` +
@@ -1087,12 +1088,13 @@ export function openSetup({ root, config, api, onSave, onClose, timingFor = () =
     if (prev) picker.arrived = legRoutes(prev);
     const opened = picker;
     loadRailNetwork().then(net => {
+      if (!picker) return; // closed while it loaded
       const st = prev && networkStation(net, prev.alight);
       // Only if another line leaves from there (at Oak Grove after the Orange Line, the nearby
       // stations and routes instead: the buses).
       const other = st && withoutArrived(reachableFrom(net, st.id), picker.arrived).shown.length > 0;
       if (other && picker === opened && !picker.query) picker = { ...picker, step: 'to', from: st.id, dropOff: st.id };
-      if (picker) render();
+      render();
     }, () => {});
     if (prev) {
       picker.nearLoading = true;
