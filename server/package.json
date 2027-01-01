@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "dd-trace": "^6.21.0",
-    "web-push": "^3.6.7"
+    "web-push": "^4.0.0"
   }
 }
