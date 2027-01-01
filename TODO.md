@@ -43,6 +43,14 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 - Later, if timed options prove wrong: a full time-dependent search (every departure) instead of
   timing the route-only search's candidates.
 
+## Setup bugs (2027-01-01, found in a code review with slowed MBTA answers)
+
+- "Add return trip" on a slow connection, then Cancel before it loads: the return trip should still
+  open afterwards (from reading the code, not reproduced). `addReturnTrip` in `setup.js` sets
+  `editing` after its `await`s without checking that the same trip is still open. Likely fix:
+  return there if `editing` is no longer the trip it started from, with a browser spec that holds
+  the `/stops` answers (`holdAnswers` in `setup.spec.js`).
+
 ## iOS app (see `IOS.md`)
 
 - Answer "Did you get on?" from the card or the widget without opening the app (App Intents
