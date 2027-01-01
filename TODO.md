@@ -45,6 +45,10 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 
 ## Setup bugs (2027-01-01, found in a code review with slowed MBTA answers)
 
+The first two are fixed, with browser tests, in `a47814c` on branch
+`claude/affectionate-pasteur-iqq0u7`, not merged yet (it also takes them off this list): open a
+pull request to `main` and merge it.
+
 - Tapping Back in a new leg's picker while the rail network is still loading throws an uncaught
   error ("Cannot read properties of null (reading 'arrived')"): `setup.js`, the
   `loadRailNetwork().then` after a leg, reads `picker.arrived` before checking that the picker is
@@ -52,7 +56,13 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 - On a slow connection, "Add return trip" can keep a suggested name with the original stop
   ("Washington St opp Oak Grove Sta → …") instead of the matched stop across the street
   ("Washington St @ Oak Grove Station → …"). Seen with the fake MBTA's answers delayed 400 ms in
-  `setup.spec.js` ("Add return trip: a name from the stops is suggested again…"); cause not traced.
+  `setup.spec.js` ("Add return trip: a name from the stops is suggested again…"); cause: the name is
+  compared with the stops' suggestion before the stop lists have loaded.
+- "Add return trip" on a slow connection, then Cancel before it loads: the return trip should still
+  open afterwards (from reading the code, not reproduced). `addReturnTrip` in `setup.js` sets
+  `editing` after its `await`s without checking that the same trip is still open. Likely fix:
+  return there if `editing` is no longer the trip it started from, with a browser spec that holds
+  the `/stops` answers (`holdAnswers` in `setup.spec.js`, added in `a47814c`).
 
 ## iOS app (see `IOS.md`)
 
