@@ -13,3 +13,7 @@ updates:
       capacitor: # @capacitor/ios needs a matching core: one PR for all of them
         patterns:
           - "@capacitor/*"
+  - package-ecosystem: "npm" # the server's own lockfile
+    directory: "/server"
+    schedule:
+      interval: "weekly"
