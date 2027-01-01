@@ -207,6 +207,7 @@ test('the Undo of Cancel trip waits for the Cancel\'s own DELETE: the resume nev
   });
   await bar(page).getByRole('button', { name: 'Cancel' }).click();
   await page.locator('#toast button').click();
+  await expect.poll(() => order).toContain('DELETE start');
   await tick(page, 21_000); // the changes would go by now
   expect(order).toEqual(['DELETE start']); // the resume waits
   release();
@@ -593,19 +594,19 @@ test('a DELETE the server did not acknowledge is sent again until it does; the l
   await page.locator('.row.tracked').getByRole('button', { name: 'Sharing', exact: true }).click();
   await page.locator('#share-stop').click();
   await tick(page, 1000);
-  expect(deletes).toHaveLength(1);
+  await expect.poll(() => deletes).toHaveLength(1);
   await tick(page, 21_000);
   expect(deletes).toHaveLength(1); // not before 30 s
   await expect(head(rp)).not.toHaveText('This ride has ended'); // the server never heard
   await tick(page, 21_000);
-  expect(deletes).toHaveLength(2);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:share')).pending)).toEqual([]);
+  await expect.poll(() => deletes).toHaveLength(2);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('t-minus:share')).pending)).toEqual([]);
   await tick(page, 21_000);
   await expect(head(rp)).toHaveText('This ride has ended');
 });
 
 test('the page keeps asking for a minute after Cancel trip: an Undo brings the ride back', async ({ page, context }) => {
-  const { mbta } = await openShareApp(page, context);
+  const { mbta, server } = await openShareApp(page, context);
   await belled(page);
   const url = await share(page, 'Lucas');
   const rp = await recipient(context, mbta, url, page);
@@ -616,6 +617,7 @@ test('the page keeps asking for a minute after Cancel trip: an Undo brings the r
   await expect(head(rp)).toHaveText('This ride has ended');
   await page.locator('#toast button').click();
   await tick(page, 21_000); // the resume goes out
+  await expect.poll(async () => (await server.store.shareGet(url.split('/').at(-1))).end ?? null).toBeNull();
   await tick(page, 21_000); // the page asks again
   await expect(head(rp)).toHaveText(/^Arrives in /);
 });

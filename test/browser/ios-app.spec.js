@@ -4,7 +4,7 @@
 // server is stubbed at https://push.test. Home to office at 6:50: the 7:08 bus 132, leave by 7:02.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { openApp, tick, tickTo, at, riding, commute, pauseClock, cancelTrip, tripOf } from './helpers.js';
+import { openApp, tick, tickTo, at, riding, commute, pauseClock, cancelTrip, tripOf, remindersStored } from './helpers.js';
 
 const PUSH = 'https://push.test';
 const TOKEN = 'AB'.repeat(32);
@@ -146,6 +146,7 @@ test('the bell asks iOS for permission, registers, and posts the device token; n
   await firstRow(page).getByRole('button', { name: 'Track', exact: true }).click();
   await tick(page, 200);
   await expect(firstRow(page).locator('.track-btn.on')).toHaveText('Tracking');
+  await expect.poll(() => remindersStored(page)).toBe(1);
   const post = calls.find(c => c.path === '/reminders');
   expect(post.body.subscription).toEqual({ endpoint: `apns:${TOKEN.toLowerCase()}` });
   expect(await nativeCalls(page)).toEqual(['requestPermissions', 'register']);
@@ -159,8 +160,9 @@ test('a registration error: a toast, and the error in the app log for this devic
   await openApp(page, { time: '06:50' });
   await notifyMe(page);
   await expect(page.locator('#toast')).toContainText("Couldn't set the reminder: registration failed: no valid aps-environment");
-  const log = calls.filter(c => c.path === '/log');
-  expect(log).toHaveLength(1);
+  const logs = () => calls.filter(c => c.path === '/log');
+  await expect.poll(logs).toHaveLength(1);
+  const log = logs();
   expect(log[0].body).toMatchObject({ source: 'push', message: 'registration failed: no valid aps-environment' });
   expect(log[0].body.device).toMatch(/^[0-9a-f-]{36}$/);
   expect(calls.some(c => c.path === '/reminders')).toBe(false);
@@ -173,7 +175,7 @@ test('notifications refused: no registration, a toast pointing to Settings', asy
   await notifyMe(page);
   await expect(page.locator('#toast')).toContainText('notifications are off for this app in Settings');
   expect(await nativeCalls(page)).toEqual(['requestPermissions']);
-  expect(calls.filter(c => c.path === '/log').map(c => c.body.message)).toEqual(['notifications are off for this app in Settings']);
+  await expect.poll(() => calls.filter(c => c.path === '/log').map(c => c.body.message)).toEqual(['notifications are off for this app in Settings']);
   // A build without openSettings: Retry.
   await expect(page.locator('#toast').getByRole('button')).toHaveText('Retry');
 });
@@ -350,6 +352,7 @@ test('the bell sends the push-to-start token; a new token goes to the pending re
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, leave: true });
   await openApp(page, { time: '06:50' });
   await notifyMe(page);
+  await expect.poll(() => remindersStored(page)).toBe(1);
   expect(calls.find(c => c.path === '/reminders').body.startToken).toBe('ef'.repeat(40));
   await page.evaluate(() => window.emitStartToken('AA'.repeat(40)));
   await expect.poll(() => calls.find(c => c.method === 'PUT' && c.path === '/reminders/r1')?.body).toEqual({ startToken: 'aa'.repeat(40) });
@@ -360,6 +363,7 @@ test('a build without the leave-card methods: the reminder posts without a start
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN });
   await openApp(page, { time: '06:50' });
   await notifyMe(page);
+  await expect.poll(() => remindersStored(page)).toBe(1);
   const post = calls.find(c => c.path === '/reminders');
   expect(post.body.subscription).toBeTruthy();
   expect(post.body.startToken).toBeUndefined();
@@ -718,7 +722,7 @@ test('with the setting on, a belled ride is armed: its window and state, the cor
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, locStatus: 'always' });
   await openApp(page, { time: '06:50' });
   await notifyMe(page);
-  await expect.poll(async () => (await boardingCalls(page, 'arm')).length).toBeGreaterThan(0);
+  await expect.poll(async () => (await boardingCalls(page, 'arm')).at(-1)?.session?.reminderId).toBe('r1');
   const { session, coreUrl } = (await boardingCalls(page, 'arm')).at(-1);
   expect(coreUrl).toMatch(/\/core\.js\?v=[0-9a-f]{10}$/);
   expect(session).toMatchObject({ on: true, tripRef: 'home', reminderId: 'r1', window: { from: at('07:02') - 15 * 60_000, to: at('07:08') + 30 * 60_000 } });
@@ -956,6 +960,7 @@ test('a boarding from location on another trip asks; Cancel undoes it and delete
   const calls = await ridingWithBelledOffice(page, { opts: boarding });
   // Without the last minute the rider was seen waiting, which moves on by itself.
   const rides = async () => { const all = await enRoute(page); delete all.home.ride.since?.at; return all; };
+  await expect.poll(async () => (await enRoute(page)).home.alert?.sync ?? '').toContain('cd'.repeat(40)); // the card's token sent too
   const before = await rides();
   await detectOffice(page);
   await expect(replaceDialog(page)).toBeVisible();
@@ -1110,7 +1115,7 @@ async function suspendedPastDeparture(page, { cancelled = false, other = false, 
   await page.addInitScript(capacitorStub, { server: PUSH, permission: 'granted', token: TOKEN, boarding: true, locStatus: 'whenInUse' });
   await openApp(page, { time: '06:50' });
   await notifyMe(page);
-  await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('t-minus:reminders') ?? '{}')).length)).toBe(1);
+  await expect.poll(() => remindersStored(page)).toBe(1);
   if (other) await page.locator('#toggle select').selectOption({ label: 'Office to home' });
   await tick(page, 1000);
   await pauseClock(page);
@@ -1329,6 +1334,7 @@ test('a known cancelled bus goes with the widget\'s request, for half an hour, a
   const last = async () => (await page.evaluate(() => window.widgetBodies ?? [])).at(-1);
   await expect.poll(async () => (await last())?.state?.pinned).toBe(true);
   expect((await last()).dropped).toBeUndefined();
+  await expect.poll(() => remindersStored(page)).toBe(1);
   expect(calls.find(c => c.path === '/reminders').body.dropped).toBeUndefined();
   cancelTrip(tripOf(scenario, '132in-0708'));
   await tickTo(page, '06:55');

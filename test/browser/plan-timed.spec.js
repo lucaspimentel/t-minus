@@ -48,7 +48,7 @@ test('Plan a trip…: timed options, best 3, not refreshed', async ({ page }) =>
   await page.locator('#toggle select').selectOption({ label: 'Plan a trip…' });
   await pickStation(page, 'from', 'oak gr', 'Oak Grove');
   await pickStation(page, 'to', 'state', 'State');
-  expect(calls).toEqual(['?from=place-ogmnl&to=place-state&now=1&wb=5&wa=5&slack=1']);
+  await expect.poll(() => calls).toEqual(['?from=place-ogmnl&to=place-state&now=1&wb=5&wa=5&slack=1']);
   await expect(options(page)).toHaveCount(3);
   // Collapsed: arrival, leave-by, the routes and the first ride's badge.
   await expect(lines(page, 0)).toHaveText(['Arrive 7:35am · ~31 min', 'Leave 7:04am (in 4 min)', /^Orange$/]);

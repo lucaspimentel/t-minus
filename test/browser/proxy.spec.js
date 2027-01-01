@@ -31,6 +31,6 @@ test('a refusing proxy (503): the MBTA directly, and the proxy skipped for a whi
   await page.locator('#refresh').click();
   await tick(page, 1000);
   await expect(page.locator('#status-text')).toHaveText('Updated 6:55am');
-  expect(mbta.hits.length).toBeGreaterThan(direct);
+  await expect.poll(() => mbta.hits.length).toBeGreaterThan(direct);
   expect(mbta.proxyHits).toHaveLength(proxied);
 });

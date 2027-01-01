@@ -43,6 +43,17 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 - Later, if timed options prove wrong: a full time-dependent search (every departure) instead of
   timing the route-only search's candidates.
 
+## Setup bugs (2027-01-01, found in a code review with slowed MBTA answers)
+
+- Tapping Back in a new leg's picker while the rail network is still loading throws an uncaught
+  error ("Cannot read properties of null (reading 'arrived')"): `setup.js`, the
+  `loadRailNetwork().then` after a leg, reads `picker.arrived` before checking that the picker is
+  still open. Likely fix: `picker?.arrived`, with a browser spec that delays the network.
+- On a slow connection, "Add return trip" can keep a suggested name with the original stop
+  ("Washington St opp Oak Grove Sta → …") instead of the matched stop across the street
+  ("Washington St @ Oak Grove Station → …"). Seen with the fake MBTA's answers delayed 400 ms in
+  `setup.spec.js` ("Add return trip: a name from the stops is suggested again…"); cause not traced.
+
 ## iOS app (see `IOS.md`)
 
 - Answer "Did you get on?" from the card or the widget without opening the app (App Intents
@@ -78,8 +89,8 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 
 ## Deferred
 
-- Route map: other major highways (Routes 1, 2, 3, 24, 128…), if the interstates (2026-12-23) prove
-  useful; the same Census layer has them (`RTTYP` U and S).
+- Route map: the surface arterials 1A, 9, 16 and 28, left out when the other highways were added
+  (2026-12-30): about +6 KB gzipped, and more competition with the transit lines.
 - One trip at a time: a location-detected start is lost if the app is killed while its "Replace?"
   dialog is open (`boardingPending` consumed it); a ride the native code posted stays on the server
   up to 3 h.
