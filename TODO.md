@@ -72,6 +72,16 @@ planner for saved and one-off trips ("Plan a trip", 2026-10-28) are done.
 - Deferred (2026-11-24): the departure ("Departs in") and riding countdowns count to exact vehicle
   times and could drift between surfaces the same way the leave-by did; revisit if it shows up.
 
+## Slow browser tests (2027-01-01)
+
+Two specs run close to the 60 s test limit and time out when the machine is busy (four spec files
+at a time in the cloud sandbox), before and after the setup refresh. With two at a time they took
+50 s and 40 s. Both jump the page clock a long way with `tickTo`, which fires every timer on the way.
+
+- `ios-app.spec.js` "a ride card whose ride is over (another trip shown)": 7:12 to 10:00 in one jump.
+- `share.spec.js` "the recipient's page": 7:00 to 8:52 in three jumps, with two pages open.
+- Likely fix, not tried: `hopTo` for those jumps (`helpers.js`; 10 s hops, each due timer once per hop).
+
 ## Ideas (2026-11-06, to grill one by one)
 
 - UI refresh of the top of the main screen. Mockups first.
