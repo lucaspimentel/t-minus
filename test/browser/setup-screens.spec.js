@@ -204,6 +204,35 @@ test('Save hides a pending Undo while it checks stops', async ({ page }) => {
   await expect.poll(() => transitLegs(page)).toBe(1);
 });
 
+test('while Save checks stops, Cancel is off and the edit is saved', async ({ page }) => {
+  const { release } = await openHeld(page, ['stops']);
+  await openTrip(page);
+  await setup(page).getByLabel('Trip name').fill('Renamed');
+  await button(page, 'Save').click();
+  await expect(setup(page)).toContainText('Checking stops…');
+  await expect(button(page, 'Cancel')).toBeDisabled();
+  await clickInPlace(page, 'Cancel');
+  await expect(setup(page)).toContainText('Edit trip');
+  release();
+  await expect(button(page, '+ Plan a trip')).toBeVisible();
+  await expect(toast(page)).toBeHidden();
+  expect((await stored(page)).trips[0].name).toBe('Renamed');
+});
+
+test('setup closed while stop names load does not draw over setup opened again', async ({ page }) => {
+  const { release, hold, requests, settled } = await openHeld(page, ['stops']);
+  await expect.poll(requests).toBeGreaterThan(0);
+  await page.locator('#setup-done').click();
+  hold(); // the second view's own requests stay held: only the closed view gets its answers
+  await page.locator('#open-setup').click();
+  await openTrip(page);
+  await setup(page).getByLabel('Trip name').fill('Half typed');
+  release();
+  await settled();
+  await expect(setup(page)).toContainText('Edit trip');
+  await expect(setup(page).getByLabel('Trip name')).toHaveValue('Half typed');
+});
+
 test('an import hides a pending Undo while it checks stops', async ({ page }) => {
   const { release } = await openHeld(page, ['stops', 'routes']);
   await button(page, 'Edit trips').click();
