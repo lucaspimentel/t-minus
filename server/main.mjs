@@ -1,6 +1,6 @@
 // Railway entry point: env, web-push, APNs, the SQLite store, the app's files (the repo root), and the 5 s loop.
 import { createServer } from 'node:http';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { createApp, APNS_PREFIX } from './app.mjs';
 import { apnsClient, APNS_HOSTS } from './apns.mjs';
 import { openStore } from './store.mjs';
