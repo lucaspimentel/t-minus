@@ -22,7 +22,9 @@ export const DEFAULT_OVERLAP = [
   { container: '.trip-row', parts: [':scope > *'] },
   { container: '.leg-row', parts: [':scope > *'] },
   { container: '.btns', parts: [':scope > *'] },
-  { container: '.field-pair', parts: [':scope > *'] },
+  { container: '.group-row', parts: [':scope > *'] },
+  { container: '.group-head', parts: [':scope > *'] },
+  { container: '.num', parts: [':scope > *'] },
   { container: '.perm-row', parts: [':scope > *'] },
   { container: '.item.has-dist', parts: [':scope > *'] },
 ];

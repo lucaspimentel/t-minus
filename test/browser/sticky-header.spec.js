@@ -1,7 +1,7 @@
 // The pinned header row (2026-11-15): the main screen's header and setup's header stay at the top
 // while the page scrolls under them.
 import { test, expect } from '@playwright/test';
-import { openApp } from './helpers.js';
+import { openApp, openSetupPage } from './helpers.js';
 
 test.beforeEach(({ page }) => { page.on('pageerror', e => { throw e; }); });
 
@@ -35,7 +35,7 @@ test('the main header stays at the top while the rows scroll under it', async ({
 });
 
 test('setup\'s header stays at the top while its list scrolls', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 500 });
+  await page.setViewportSize({ width: 390, height: 300 });
   await openApp(page, { time: '07:20' });
   await page.locator('#open-setup').click();
   await expect(page.locator('#setup-done')).toBeVisible();
@@ -49,13 +49,14 @@ test('setup\'s header stays at the top while its list scrolls', async ({ page })
 });
 
 test('"Reload app" from far down setup opens the main screen at the top', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 500 });
+  await page.setViewportSize({ width: 390, height: 300 });
   await openApp(page, { time: '07:20' });
   expect(await page.evaluate(() => history.scrollRestoration)).toBe('manual');
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-  await page.locator('#setup').getByRole('button', { name: 'Reload app' }).click();
+  // Clicked in place (a real click would scroll the button into view first).
+  await page.evaluate(() => [...document.querySelectorAll('#setup button')].find(b => b.textContent === 'Reload app').click());
   await page.locator('.row').first().waitFor();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   expect(await page.evaluate(() => history.scrollRestoration)).toBe('manual');

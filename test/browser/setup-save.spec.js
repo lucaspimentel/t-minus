@@ -3,7 +3,7 @@
 // the one-off; the rest is dropped. Saving a trip with another's legs notes it. Home to office:
 // bus 132 7:08 → 7:22, Orange 7:32 → 7:47; the one-off: Oak Grove → State on the Orange Line.
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, at, pickOption } from './helpers.js';
+import { openApp, tick, tickTo, at, pickOption, numberInput } from './helpers.js';
 
 const PUSH = 'https://push.test';
 
@@ -95,7 +95,7 @@ test('a ride on a saved one-off: renamed with a longer walk in setup, it keeps g
   await expect(toast(page)).toHaveText(/^Trip saved/);
   await editTrip(page, 2);
   await setup(page).getByLabel('Trip name').fill('To work');
-  await setup(page).getByLabel('Minutes from last stop').fill('12');
+  await numberInput(page, 'Walk from last stop').fill('12');
   await button(page, 'Save').click();
   await expect(setup(page).locator('.trip-row .item b')).toHaveText(['Home to office', 'Office to home', 'To work']);
   await page.locator('#setup-done').click();

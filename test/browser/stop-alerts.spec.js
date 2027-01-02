@@ -3,7 +3,7 @@
 // the ride card offers "Turn on stop alerts". Home to office: bus 132 7:08 → 7:22, Orange
 // 7:32 → 7:47 (every 6 min).
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, riding } from './helpers.js';
+import { openApp, tick, tickTo, riding, openSetupPage } from './helpers.js';
 
 const PUSH = 'https://push.test';
 
@@ -93,13 +93,14 @@ test('with notifications denied, no button and nothing posted', async ({ page })
 test('deleting a ride\'s alerts in Pending notifications keeps them off until Turn on stop alerts', async ({ page }) => {
   const calls = await ride(page, 'granted');
   await expect.poll(() => rideCalls(calls).map(c => `${c.method} ${c.path}`)).toEqual(['POST /rides']);
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'developer');
   await page.locator('#setup').getByRole('button', { name: 'Pending notifications' }).click();
   // No subscription on this stub: the ride's alert is the app's own copy only.
   const localCard = page.locator('#setup .card.pn.warn');
   await expect(localCard.locator('.det')).toHaveText('The server isn\'t following this ride (lost or already done).');
   await localCard.getByRole('button', { name: 'Delete stop alerts for Home to office' }).click();
   await expect(localCard).toHaveCount(0);
+  await page.locator('#setup').getByRole('button', { name: 'Back' }).click(); // to Developer
   await page.locator('#setup').getByRole('button', { name: 'Back' }).click();
   await page.locator('#setup-done').click();
   await tick(page, 30_000);

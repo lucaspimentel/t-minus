@@ -228,3 +228,27 @@ export const cssColor = (page, v) => page.evaluate(v => {
 // A row's state bar as its computed box-shadow (app.css .row: a 3 px inset shadow); NO_BAR: none.
 export const stateBar = color => `${color} 3px 0px 0px 0px inset`;
 export const NO_BAR = stateBar('rgba(0, 0, 0, 0)');
+
+// Setup's sub-screens ('ride', 'permissions', 'data', 'developer'), opening setup if it's closed.
+export async function openSetupPage(page, id) {
+  if (await page.locator('#setup').isHidden()) await page.locator('#open-setup').click();
+  await page.locator(`#setup-${id}`).click();
+}
+// A number control's input ("Walk to first stop"); exact: its buttons' names contain the label.
+export const numberInput = (page, name) => page.locator('#setup').getByLabel(name, { exact: true });
+
+// The Push API with a subscription already made, and the push server's address (unreachable):
+// what setup needs to offer Auto-bell. An init script.
+export const AUTO_BELL_STUB = () => {
+  localStorage.setItem('t-minus:push-server', JSON.stringify('https://push.test'));
+  if (!('PushManager' in window)) window.PushManager = class {}; // Playwright's WebKit has no Push API
+  if (!window.Notification) window.Notification = class {};
+  Object.defineProperty(window.Notification, 'permission', { configurable: true, get: () => 'granted' });
+  window.Notification.requestPermission = async () => 'granted';
+  const sub = { endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } };
+  const pushManager = { getSubscription: async () => ({ toJSON: () => sub }), subscribe: async () => ({ toJSON: () => sub }) };
+  Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', { get: () => Promise.resolve({ pushManager }) });
+};
+
+// The push server answers everything with {}.
+export const stubPushServer = page => page.context().route('https://push.test/**', route => route.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));

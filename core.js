@@ -4314,11 +4314,23 @@ export function autoBellRow(rows, targetMs) {
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const AUTO_BELL_DAYS = [1, 2, 3, 4, 5, 6, 0]; // Monday first
 export const dayName = d => DAY_NAMES[d];
+const dayList = days => AUTO_BELL_DAYS.filter(d => days.includes(d)).map(dayName).join(' ');
+// "09:00" as "9:00am".
+function clock12(s) {
+  const [h, m] = s.split(':').map(Number);
+  return `${h % 12 || 12}:${pad(m)}${h % 24 < 12 ? 'am' : 'pm'}`;
+}
 export function autoBellLabel(ab) {
   if (!validAutoBell(ab)) return '';
-  const days = AUTO_BELL_DAYS.filter(d => ab.days.includes(d)).map(dayName).join(' ');
-  const [h, m] = ab.arriveBy.split(':').map(Number);
-  return `🔔 ${days} · by ${h % 12 || 12}:${pad(m)}${h < 12 ? 'am' : 'pm'}`;
+  return `🔔 ${dayList(ab.days)} · by ${clock12(ab.arriveBy)}`;
+}
+
+// The trip editor's Auto-bell row: "Off", or the days and the arrive-by time ("Weekdays, 9:00am").
+export function autoBellSummary(ab) {
+  if (!validAutoBell(ab)) return 'Off';
+  const set = [...ab.days].sort().join('');
+  const days = set === '12345' ? 'Weekdays' : set === '06' ? 'Weekends' : set === '0123456' ? 'Every day' : dayList(ab.days);
+  return `${days}, ${clock12(ab.arriveBy)}`;
 }
 
 // What the app sends the server (`PUT /auto-bells`): the saved trips with an auto-bell, by id.
@@ -4345,10 +4357,41 @@ export function windowLabel(window) {
   if (!window) return 'When chosen';
   const clock = s => {
     const [h, m] = s.split(':').map(Number);
-    if (h % 24 === 0 && m === 0) return 'midnight';
-    return `${h % 12 || 12}:${pad(m)}${h % 24 < 12 ? 'am' : 'pm'}`;
+    return h % 24 === 0 && m === 0 ? 'midnight' : clock12(s);
   };
   return `${clock(window.from)}–${clock(window.to)}`;
+}
+
+// ---------- setup's number controls and rows ----------
+
+// Typed text as a whole number in [min, max]: the first number in it ("7 min", "2,5"), rounded;
+// null when there is none.
+export function clampNumber(text, min, max) {
+  const m = String(text).match(/-?(\d+([.,]\d*)?|[.,]\d+)/);
+  if (!m) return null;
+  return Math.min(max, Math.max(min, Math.round(Number(m[0].replace(',', '.')))));
+}
+
+// One tap of − or + (`delta` -1 or 1): a fraction (imported) goes to the next whole number that way.
+export function stepNumber(value, delta, min, max) {
+  if (!Number.isFinite(value)) return min;
+  const next = Number.isInteger(value) ? value + delta : delta > 0 ? Math.ceil(value) : Math.floor(value);
+  return Math.min(max, Math.max(min, next));
+}
+
+// Setup's Permissions row (the iOS app): what is off ("Location off", "2 off"; `off`: amber),
+// else whether something has not been asked yet, else "All on".
+export function permissionsSummary(p) {
+  const located = p.location === 'always' || p.location === 'whenInUse';
+  const off = [
+    p.notifications === 'denied' && 'Notifications',
+    !p.liveActivities && 'Live Activities',
+    p.location === 'denied' && 'Location',
+    located && !p.precise && 'Precise Location',
+  ].filter(Boolean);
+  if (off.length) return { text: off.length === 1 ? `${off[0]} off` : `${off.length} off`, off: true };
+  const unasked = p.notifications === 'notDetermined' || p.location === 'notDetermined';
+  return { text: unasked ? 'Not set' : 'All on', off: false };
 }
 
 // The parts of the status line worth announcing to a screen reader: errors, the rate limit,

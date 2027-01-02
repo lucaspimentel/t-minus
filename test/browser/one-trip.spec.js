@@ -4,7 +4,7 @@
 // trip id and boarding time. Home to office: bus 132 7:08 → 7:22, Orange 7:32 → 7:47, a 10-min
 // walk; the other trip is "Office to home".
 import { test, expect } from '@playwright/test';
-import { openApp, tick, tickTo, at, pickOption, commute, CONFIG } from './helpers.js';
+import { openApp, tick, tickTo, at, pickOption, commute, CONFIG, openSetupPage } from './helpers.js';
 import { series } from './fake-mbta.js';
 
 const PUSH = 'https://push.test';
@@ -511,7 +511,7 @@ test('"Delete all trips and settings" with DELETEs failing: sent by the next lau
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect.poll(async () => Object.keys(await stored(page, 'reminders') ?? {}).length).toBe(1);
   server.failDeletes = true;
-  await page.locator('#open-setup').click();
+  await openSetupPage(page, 'data');
   page.once('dialog', d => d.accept());
   server.bells = [];
   await page.locator('#setup').getByRole('button', { name: 'Delete all trips and settings' }).click();
