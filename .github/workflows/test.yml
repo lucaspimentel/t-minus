@@ -15,6 +15,37 @@ jobs:
           node-version: 24
       - run: npm test
 
+  # The server's real packages and entry point, started as on Railway (server/README.md): the unit
+  # tests import app.mjs without them, so an update that breaks the start passed CI (#67).
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: npm ci --prefix server
+      - name: The server starts and answers
+        env:
+          DRY_RUN: '1'
+          PORT: '8790'
+          VAPID_SUBJECT: https://example.com
+        run: |
+          keys=$(node server/node_modules/web-push/src/cli.js generate-vapid-keys --json)
+          export VAPID_PUBLIC_KEY=$(jq -r .publicKey <<< "$keys") VAPID_PRIVATE_KEY=$(jq -r .privateKey <<< "$keys")
+          export DATA_DIR=$(mktemp -d)
+          node --import ./server/node_modules/dd-trace/initialize.mjs server/main.mjs > server.log 2>&1 &
+          pid=$!
+          for _ in $(seq 30); do
+            if curl -fsS "http://localhost:$PORT/api/health"; then kill $pid; exit 0; fi
+            kill -0 $pid 2>/dev/null || break # it exited
+            sleep 1
+          done
+          cat server.log
+          echo "::error::The server did not start: $(grep -m1 Error server.log || echo 'no answer in 30 s')"
+          exit 1
+
   browser:
     # Pinned (2026-11-19): Playwright's browsers and --with-deps target Ubuntu 24.04; on a newer
     # ubuntu-latest image the install failed and WebKit lacked libicudata.so.74.
