@@ -28,6 +28,15 @@ async function startFirstTrip(page) {
   await button(page, 'Build it by hand').click();
 }
 
+// Holds the MBTA's answers to `path` until `release()`; `asked` counts them.
+async function holdAnswers(page, path) {
+  let release;
+  const released = new Promise(r => { release = r; });
+  const held = { asked: 0, release };
+  await page.route(url => url.pathname.endsWith(path), async route => { held.asked++; await released; return route.fallback(); });
+  return held;
+}
+
 async function openSetup(page) {
   await openApp(page, { time: '07:00' });
   await page.locator('#open-setup').click();
@@ -355,6 +364,23 @@ test('a saved trip shows its time window on the "When to show" row; removing eve
   await expect(button(page, 'Save')).toBeDisabled();
 });
 
+test("a new leg's picker closed before the rail network loads: no error, the trip stays open", async ({ page }) => {
+  await openApp(page, { time: '07:00' });
+  const network = await holdAnswers(page, '/route_patterns');
+  await page.locator('#open-setup').click();
+  await setup(page).locator('.trip-row .item').first().click();
+  await button(page, '+ Add transit leg').click();
+  await button(page, 'Back').click();
+  await expect(setup(page).locator('.leg-row')).toHaveCount(2);
+  await expect.poll(() => network.asked).toBeGreaterThan(0);
+  network.release();
+  // Kept on the phone once loaded; then a turn for the closed picker's code (an error fails the
+  // test: `pageerror` above).
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some(k => /rail/.test(k)))).toBe(true);
+  await page.evaluate(() => new Promise(r => setTimeout(r)));
+  await expect(setup(page).locator('.leg-row')).toHaveCount(2);
+});
+
 test('legs: tap to change (Remove leg is in there, with Undo), ↑↓ to reorder', async ({ page }) => {
   await openSetup(page);
   await setup(page).locator('.trip-row .item').first().click();
@@ -370,6 +396,7 @@ test('legs: tap to change (Remove leg is in there, with Undo), ↑↓ to reorder
   // A new leg's picker has nothing to remove.
   await button(page, '+ Add transit leg').click();
   await expect(button(page, 'Remove leg')).toHaveCount(0);
+  await expect(setup(page).locator('.setup-head b')).toHaveText('Where do you get off?'); // once the rail network loads
   await button(page, 'Back').click(); // the To list from State, then the search
   await button(page, 'Back').click();
   await setup(page).getByRole('button', { name: 'Change leg 2' }).click();
@@ -424,6 +451,54 @@ test('Add return trip: a name from the stops is suggested again from the stops a
   await button(page, 'Save').click();
   await expect(setup(page).locator('.trip-row')).toHaveCount(2);
   expect((await storedNames(page)).at(-1)).toBe('Washington St @ Oak Grove Station → Main St @ South St');
+});
+
+test('Add return trip before the stop names load: the name is still suggested from the stops across the street', async ({ page }) => {
+  const bus = { kind: 'transit', route: '132', direction_id: 1, stop: '25996', alight: '5991', label: 'Bus 132', color: 'FFC72C' };
+  const trip = { name: 'Main St @ South St → Washington St opp Oak Grove Sta', legs: [bus] };
+  await openApp(page, { time: '07:00', config: { ...CONFIG, trips: [trip] } });
+  const stops = await holdAnswers(page, '/stops');
+  await page.locator('#open-setup').click();
+  await setup(page).locator('.trip-row .item').first().click();
+  await expect(setup(page).locator('.leg-text')).toContainText('to 5991'); // no names yet
+  await button(page, 'Add return trip').click();
+  await expect.poll(() => stops.asked).toBeGreaterThan(0);
+  stops.release();
+  await expect(setup(page).locator('.setup-head b')).toHaveText('New trip');
+  await expect(setup(page).getByLabel('Trip name')).toHaveValue('Washington St @ Oak Grove Station → Main St @ South St');
+});
+
+// Every stop list (132 and Orange, both directions) is kept on the phone, so addReturnTrip has continued.
+async function stopsLoaded(page) {
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('t-minus:stops:')).length)).toBe(4);
+  await page.evaluate(() => new Promise(r => setTimeout(r)));
+}
+
+test('Add return trip, then Cancel before the stops load: the return trip does not open', async ({ page }) => {
+  await openApp(page, { time: '07:00' });
+  const stops = await holdAnswers(page, '/stops');
+  await page.locator('#open-setup').click();
+  await setup(page).locator('.trip-row .item').first().click();
+  await button(page, 'Add return trip').click();
+  await button(page, 'Cancel').click();
+  await expect(setup(page).locator('.trip-row')).toHaveCount(2);
+  stops.release();
+  await stopsLoaded(page);
+  await expect(setup(page).locator('.trip-row')).toHaveCount(2);
+});
+
+test('Add return trip, then a leg opened before the stops load: the picker stays on the original trip', async ({ page }) => {
+  await openApp(page, { time: '07:00' });
+  const stops = await holdAnswers(page, '/stops');
+  await page.locator('#open-setup').click();
+  await setup(page).locator('.trip-row .item').first().click();
+  await button(page, 'Add return trip').click();
+  await setup(page).getByRole('button', { name: 'Change leg 1' }).click();
+  stops.release();
+  await stopsLoaded(page);
+  await button(page, 'Back').click();
+  await expect(setup(page).locator('.setup-head b')).toHaveText('Edit trip');
+  await expect(setup(page).getByLabel('Trip name')).toHaveValue('Home to office');
 });
 
 test('the last trip can be deleted: settings stay, Done shows the empty main screen, setup reopens as first run', async ({ page }) => {
